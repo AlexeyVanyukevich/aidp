@@ -265,15 +265,24 @@ describe('resolveExecutable on Windows', () => {
     ).toBe('C:\\tools\\gh.exe')
   })
 
-  it('says how to fix a shim', () => {
+  // Each variable's refusal names the installer that gives its own .exe, and no other.
+  it.each([
+    {
+      name: 'CLAUDE_BIN',
+      value: 'claude',
+      names: "Claude Code's native installer gives claude.exe",
+    },
+    {
+      name: 'GH_BIN',
+      value: 'C:\\npm\\claude.cmd',
+      names: "the GitHub CLI's installer gives gh.exe",
+    },
+  ])('says how to fix a shim in $name', ({ name, value, names }) => {
     const message = refusal(() =>
-      resolveExecutable('CLAUDE_BIN', 'claude', {
-        platform: 'win32',
-        env: { PATH: 'C:\\npm' },
-        stat,
-      }),
+      resolveExecutable(name, value, { platform: 'win32', env: { PATH: 'C:\\npm' }, stat }),
     )
     expect(message).toContain('without a shell')
-    expect(message).toContain('claude.exe')
+    expect(message).toContain(names)
+    expect(message).not.toContain(name === 'GH_BIN' ? 'claude.exe)' : 'gh.exe')
   })
 })

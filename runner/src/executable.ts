@@ -65,18 +65,26 @@ export function envValue(env: NodeJS.ProcessEnv, key: string): string | undefine
 const STARTABLE = new Set(['.exe', '.com'])
 const SHIMS = new Set(['.cmd', '.bat'])
 
+/** Where each variable's `.exe` comes from, for the refusal of a shim. */
+const INSTALLERS: Record<string, string> = {
+  CLAUDE_BIN: "Claude Code's native installer gives claude.exe",
+  GH_BIN: "the GitHub CLI's installer gives gh.exe",
+}
+
 /** An absolute Windows path with its drive or UNC share, not one relative to a drive or root. */
 const windowsAbsolute = (value: string) => /^([a-z]:[\\/]|[\\/]{2}[^\\/])/i.test(value)
 
 function startable(name: string, value: string, file: string): string {
   const extension = win32.extname(file).toLowerCase()
   if (STARTABLE.has(extension)) return file
-  if (SHIMS.has(extension))
+  if (SHIMS.has(extension)) {
+    const installer = INSTALLERS[name]
     refuse(
       name,
       value,
-      `${file} is a ${extension} shim, which Node cannot start without a shell; point ${name} at an .exe (Claude Code's native installer gives claude.exe)`,
+      `${file} is a ${extension} shim, which Node cannot start without a shell; point ${name} at an .exe${installer === undefined ? '' : ` (${installer})`}`,
     )
+  }
   refuse(name, value, `${file} is not an .exe`)
 }
 
