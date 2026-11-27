@@ -27,6 +27,11 @@ type Step =
 type Script = Record<string, Step[][]> & { byTitle?: Record<string, Record<string, Step[][]>> }
 
 const args = process.argv.slice(2)
+// The runner's start check asks for the version before it claims anything.
+if (args[0] === '--version') {
+  process.stdout.write('2.1.332 (Claude Code)\n')
+  process.exit(0)
+}
 const flag = (name: string) => (args.includes(name) ? (args[args.indexOf(name) + 1] ?? '') : '')
 const agent = flag('--agent')
 const resumed = args.includes('--resume')

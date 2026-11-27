@@ -6,6 +6,7 @@ import type { RunKind, Work } from './contract.js'
 import { carryOut, cleanUp, type Outcome, type Phases } from './delivery.js'
 import { draftSpec } from './drafting.js'
 import { realExec } from './exec.js'
+import { checkClaudeVersion } from './claude-version.js'
 import { resolveExecutable } from './executable.js'
 import { runnerCode } from './fingerprint.js'
 import { carryHelp, clearEndedHelps, HELP_SLOTS, helpLeftovers } from './help.js'
@@ -529,6 +530,7 @@ export async function main(): Promise<void> {
       claudeBin: resolveExecutable('CLAUDE_BIN', loaded.claudeBin, where),
       ghBin: resolveExecutable('GH_BIN', loaded.ghBin, where),
     }
+    await checkClaudeVersion(config.claudeBin)
   } catch (error) {
     if (!(error instanceof ConfigurationError)) throw error
     console.error(`board-cli: ${error.message}`)
