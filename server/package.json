@@ -16,6 +16,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@board/platform": "*",
     "@fastify/static": "^10.1.3",
     "@fastify/type-provider-typebox": "^6.1.0",
     "@modelcontextprotocol/sdk": "^1.32.1",

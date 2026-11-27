@@ -346,6 +346,9 @@ path_steps() {
   esac
   if [[ "$p" != */* && "$p" == *.md ]]; then echo "formatting"; return 0; fi
   case "$p" in
+    platform/*)
+      keys="types_platform suite_platform types_server suite_server types_runner suite_runner formatting"
+      case "$p" in platform/tests/*) journeys=0 ;; esac ;;
     server/*)
       keys="types_server suite_server types_runner suite_runner formatting"
       case "$p" in server/tests/unit/* | server/tests/integration/*) journeys=0 ;; esac ;;
@@ -418,6 +421,7 @@ scenario_test() {
   [ -z "${STEPS_DIR:-}" ] || own=0
   steps_begin
   if [ "$own" = 1 ]; then choose_steps; fi
+  step_gated suite_platform "Platform suite" "Platform suite" npm run --workspace platform test
   step_gated suite_server "Server suite" "Server suite" npm run --workspace server test
   step_gated suite_runner "Runner suite" "Runner suite" npm run --workspace runner test
   step_gated suite_web "Web suite" "Web suite" npm run --workspace web test
@@ -436,15 +440,16 @@ scenario_check() {
   [ -z "${STEPS_DIR:-}" ] || own=0
   steps_begin
   if [ "$own" = 1 ]; then choose_steps; fi
-  if step_wanted types_server || step_wanted types_runner || step_wanted types_web; then
+  if step_wanted types_platform || step_wanted types_server || step_wanted types_runner || step_wanted types_web; then
     step "Types"
   fi
+  step_gated types_platform "" "Types (platform)" in_dir platform npx tsc --noEmit
   step_gated types_server "" "Types (server)" in_dir server npx tsc --noEmit
   step_gated types_runner "" "Types (runner)" in_dir runner npx tsc --noEmit
   step_gated types_web "" "Types (web)" in_dir web npx tsc --noEmit
   step_gated lint "Lint" "Lint" in_dir web npx oxlint --deny-warnings
   step_gated formatting "Formatting" "Formatting" npx prettier --check .
-  if step_wanted suite_server || step_wanted suite_runner || step_wanted suite_web; then
+  if step_wanted suite_platform || step_wanted suite_server || step_wanted suite_runner || step_wanted suite_web; then
     step "Tests"
   fi
   scenario_test

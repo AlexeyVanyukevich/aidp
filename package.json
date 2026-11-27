@@ -6,6 +6,7 @@
   "description": "A board where Claude carries out each task through Spec, Plan, Build and Verify",
   "license": "UNLICENSED",
   "workspaces": [
+    "platform",
     "server",
     "runner",
     "web"

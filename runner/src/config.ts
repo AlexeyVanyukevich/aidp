@@ -1,5 +1,6 @@
 import { homedir, hostname } from 'node:os'
 import { join } from 'node:path'
+import { ConfigurationError } from '@board/platform'
 
 export interface RunnerConfig {
   boardUrl: string
@@ -29,13 +30,11 @@ export interface RunnerConfig {
   runSlots: number
 }
 
-/** A refusal of the start configuration: the daemon reports it in one line and exits 1. */
-export class ConfigurationError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'ConfigurationError'
-  }
-}
+/**
+ * A refusal of the start configuration: the daemon reports it in one line and exits 1. It lives in
+ * `@board/platform`, whose helpers throw it, so the daemon's check matches what they throw.
+ */
+export { ConfigurationError }
 
 function positiveInt(env: NodeJS.ProcessEnv, key: string, fallback: number): number {
   const raw = env[key]?.trim()

@@ -1,5 +1,6 @@
 {
   "workspaces": {
+    "platform": ["typescript", "node", "vitest"],
     "server": ["backend", "typescript", "node", "vitest"],
     "runner": ["typescript", "node", "vitest"],
     "web": ["frontend", "typescript", "react", "vitest", "playwright"],

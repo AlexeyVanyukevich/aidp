@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ConfigurationError } from '../../src/config.js'
-import type { FileKind } from '../../src/executable.js'
-import { gitBashPath, projectShell } from '../../src/git-bash.js'
+import { ConfigurationError, gitBashPath, projectShell, type FileKind } from '../../src/index.js'
 
 /** Files as a case-insensitive Windows disk would hold them. */
 function disk(...files: string[]): (file: string) => FileKind | null {
@@ -71,6 +69,22 @@ describe('gitBashPath on Windows', () => {
     }
     expect(find).toThrow(ConfigurationError)
     expect(find).toThrow(/CLAUDE_CODE_GIT_BASH_PATH/)
+  })
+})
+
+describe('gitBashPath names whose PATH it searched', () => {
+  it.each([
+    { whose: undefined, says: "git is not on the runner's PATH" },
+    { whose: 'server', says: "git is not on the server's PATH" },
+  ])('$says', ({ whose, says }) => {
+    expect(() =>
+      gitBashPath({
+        platform: 'win32',
+        env: { PATH: 'C:\\Windows\\System32' },
+        stat: disk(),
+        ...(whose === undefined ? {} : { whose }),
+      }),
+    ).toThrow(says)
   })
 })
 

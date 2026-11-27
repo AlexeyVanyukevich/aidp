@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { childEnv } from './child-env.js'
-import { projectShell } from './git-bash.js'
+import { projectShell } from '@board/platform'
 import type { Refusal } from './refusal.js'
 
 export interface TestRun {

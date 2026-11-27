@@ -7,7 +7,10 @@ Everything below is this repository's own.
 
 ## Layout
 
-`server/`, `runner/` and `web/` are npm workspaces. The server follows the kit's backend
+`platform/`, `server/`, `runner/` and `web/` are npm workspaces. `platform/` (`@board/platform`)
+holds what the server and the runner both need to know about the OS they run on: how a program
+and a project's shell are found. It is one TypeScript file with no relative imports, which every
+loader here takes as source. The server follows the kit's backend
 layout; tests sit in each workspace's `tests/{unit,integration}/`, and the browser journeys,
 which drive the whole product, at the root in `tests/ui/`.
 
@@ -50,7 +53,7 @@ groups, change the list there.
 
 ## Commit scopes
 
-`db`, `server`, `mcp`, `runner`, `web`, `ui` for the browser journeys, `deps`. Omit the scope
+`db`, `server`, `mcp`, `runner`, `platform`, `web`, `ui` for the browser journeys, `deps`. Omit the scope
 when the change is repository-wide.
 
 ## Before committing

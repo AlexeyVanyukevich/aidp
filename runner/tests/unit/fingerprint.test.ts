@@ -1,11 +1,13 @@
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { RUNNER_DIR, runnerCode } from '../../src/fingerprint.js'
 
+/** A checkout's two parts that count: `runner/` and, beside it, `platform/`. Returns the runner. */
 function copy(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'fp-'))
+  const checkout = mkdtempSync(join(tmpdir(), 'fp-'))
+  const dir = join(checkout, 'runner')
   mkdirSync(join(dir, 'src', 'sub'), { recursive: true })
   mkdirSync(join(dir, 'bin'))
   mkdirSync(join(dir, 'tests'))
@@ -14,6 +16,10 @@ function copy(): string {
   writeFileSync(join(dir, 'src', 'sub', 'b.ts'), 'b')
   writeFileSync(join(dir, 'bin', 'board-cli.mjs'), '#!/usr/bin/env node')
   writeFileSync(join(dir, 'tests', 't.ts'), 't')
+  mkdirSync(join(checkout, 'platform', 'src'), { recursive: true })
+  mkdirSync(join(checkout, 'platform', 'tests'))
+  writeFileSync(join(checkout, 'platform', 'src', 'index.ts'), 'p')
+  writeFileSync(join(checkout, 'platform', 'tests', 'p.test.ts'), 'pt')
   return dir
 }
 
@@ -36,6 +42,21 @@ const rows: { name: string; edit: (dir: string) => void; changes: boolean }[] = 
   {
     name: 'AC4: a leftover bin/board-cli is not hashed',
     edit: (d) => writeFileSync(join(d, 'bin', 'board-cli'), '#!/bin/sh'),
+    changes: false,
+  },
+  {
+    name: 'AC3: a .ts file under platform/src changes',
+    edit: (d) => writeFileSync(join(d, '..', 'platform', 'src', 'index.ts'), 'p2'),
+    changes: true,
+  },
+  {
+    name: 'AC3: a .ts file is added under platform/src',
+    edit: (d) => writeFileSync(join(d, '..', 'platform', 'src', 'more.ts'), 'm'),
+    changes: true,
+  },
+  {
+    name: 'AC3: a file under platform/tests changes',
+    edit: (d) => writeFileSync(join(d, '..', 'platform', 'tests', 'p.test.ts'), 'pt2'),
     changes: false,
   },
   {
@@ -71,15 +92,26 @@ describe('runnerCode', () => {
   it('ignores a second copy standing in for a worktree, and is stable', () => {
     const dir = copy()
     const other = mkdtempSync(join(tmpdir(), 'fp-'))
-    cpSync(dir, other, { recursive: true })
+    cpSync(join(dir, '..'), other, { recursive: true })
     const before = runnerCode(dir)
-    writeFileSync(join(other, 'src', 'a.ts'), 'changed')
+    writeFileSync(join(other, 'runner', 'src', 'a.ts'), 'changed')
+    writeFileSync(join(other, 'platform', 'src', 'index.ts'), 'changed')
     expect(runnerCode(dir)).toBe(before)
     expect(runnerCode(dir)).toBe(before)
   })
 
-  it('finds only .ts files under the real runner/src', () => {
-    const all = readdirSync(join(RUNNER_DIR, 'src'), { recursive: true, withFileTypes: true })
+  // The guard refuses every call when the fingerprint cannot be computed.
+  it('throws when platform/src is missing', () => {
+    const dir = copy()
+    rmSync(join(dir, '..', 'platform'), { recursive: true })
+    expect(() => runnerCode(dir)).toThrow()
+  })
+
+  it.each([
+    { name: 'runner/src', path: () => join(RUNNER_DIR, 'src') },
+    { name: 'platform/src', path: () => join(RUNNER_DIR, '..', 'platform', 'src') },
+  ])('finds only .ts files under the real $name', ({ path }) => {
+    const all = readdirSync(path(), { recursive: true, withFileTypes: true })
       .filter((e) => e.isFile())
       .map((e) => join(e.parentPath, e.name))
     const bad = all.filter((f) => !f.endsWith('.ts'))

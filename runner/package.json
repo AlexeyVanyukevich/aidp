@@ -19,5 +19,8 @@
     "testcontainers": "^12.2.1",
     "tsx": "^4.23.1",
     "vitest": "^4.1.10"
+  },
+  "dependencies": {
+    "@board/platform": "*"
   }
 }

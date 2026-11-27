@@ -2,8 +2,12 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { ConfigurationError } from '../../src/config.js'
-import { checkExecutable, resolveExecutable, type FileKind } from '../../src/executable.js'
+import {
+  checkExecutable,
+  ConfigurationError,
+  resolveExecutable,
+  type FileKind,
+} from '../../src/index.js'
 
 function refusal(run: () => unknown): string {
   let error: unknown
@@ -257,6 +261,24 @@ describe('resolveExecutable on Windows', () => {
     const message = refusal(resolve)
     expect(message).toContain(`CLAUDE_BIN=${value}: `)
     expect(message).toContain(reason ?? '')
+  })
+
+  // A refusal names whose PATH was searched: the runner's unless the caller says otherwise.
+  it.each([
+    { whose: undefined, says: "the runner's PATH" },
+    { whose: 'server', says: "the server's PATH" },
+  ])('names $says', ({ whose, says }) => {
+    const message = refusal(() =>
+      resolveExecutable('GH_BIN', 'nothing', {
+        platform: 'win32',
+        env: { PATH: 'C:\\tools' },
+        stat,
+        ...(whose === undefined ? {} : { whose }),
+      }),
+    )
+    expect(message).toContain(`not found on ${says}`)
+    expect(message).toContain(`a bare name found on ${says}`)
+    if (whose !== undefined) expect(message).not.toContain('runner')
   })
 
   it('reads the variable spelt Path', () => {
