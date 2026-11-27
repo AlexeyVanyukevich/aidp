@@ -2,7 +2,7 @@ import { buildApp } from './app.js'
 import { loadConfig } from './config.js'
 import { createDb } from './db/client.js'
 import { runMigrations } from './db/migrate.js'
-import { PrPoller, realGh } from './modules/runs/pr-poller.js'
+import { PrPoller } from './modules/runs/pr-poller.js'
 import { Sweeper } from './modules/runs/sweeper.js'
 
 const config = loadConfig(process.env)
@@ -24,7 +24,7 @@ try {
 }
 const app = await buildApp({ config, db })
 onPoolError = (error) => app.log.warn({ err: error }, 'the database ended a pooled connection')
-const poller = new PrPoller(db, realGh, app.log)
+const poller = new PrPoller(db, app.gh, app.log)
 poller.start(config.prPollMs)
 app.addHook('onClose', async () => poller.stop())
 const sweeper = new Sweeper(db, () => new Date(), config.sweepMs, app.log, {

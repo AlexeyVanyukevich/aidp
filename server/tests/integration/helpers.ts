@@ -36,6 +36,7 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     prPollMs: 180_000,
     claimWaitMs: 0,
     sweepMs: 60_000,
+    ghBin: 'gh',
     ...overrides,
   }
 }

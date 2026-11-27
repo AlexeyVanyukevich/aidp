@@ -60,6 +60,7 @@ export function useScenarioBoard(file: string): void {
         prPollMs: 180_000,
         claimWaitMs: 0,
         sweepMs: 60_000,
+        ghBin: 'gh',
       },
     })
     await app.listen({ port: 0, host: '127.0.0.1' })

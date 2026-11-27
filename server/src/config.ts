@@ -18,6 +18,8 @@ export interface Config {
    * RESUME_AT_RESET.
    */
   resumeAtReset?: boolean
+  /** The `gh` the server starts, as `GH_BIN` gives it (the runner reads the same variable). */
+  ghBin: string
 }
 
 function required(env: NodeJS.ProcessEnv, key: string): string {
@@ -71,5 +73,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     claimWaitMs: positiveInt(env, 'CLAIM_WAIT_MS', 30_000),
     sweepMs: positiveInt(env, 'SWEEP_MS', 60_000),
     resumeAtReset: optionalBoolean(env, 'RESUME_AT_RESET'),
+    ghBin: env.GH_BIN?.trim() || 'gh',
   }
 }

@@ -14,7 +14,8 @@ import { registerProjects } from './modules/projects/project.routes.js'
 import { createRepoInspector, type RepoInspector } from './modules/projects/repo-inspector.js'
 import { registerRunner } from './modules/runner/runner.routes.js'
 import { registerPrFiles } from './modules/runs/pr-files.js'
-import { realGh, type Gh } from './modules/runs/pr-poller.js'
+import { resolveGhBin } from './modules/runs/gh-bin.js'
+import { makeGh, type Gh } from './modules/runs/pr-poller.js'
 import { registerRuns } from './modules/runs/run.routes.js'
 import { registerSpecs } from './modules/specs/spec.routes.js'
 import { registerStream } from './modules/stream/stream.routes.js'
@@ -73,7 +74,18 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   })
   registerErrorHandler(app)
   app.decorate('repoInspector', deps.repoInspector ?? createRepoInspector())
-  app.decorate('gh', deps.gh ?? realGh)
+  // One gh for every call: the poller, a pull request opened, a merge or close pressed.
+  app.decorate(
+    'gh',
+    deps.gh ??
+      makeGh(
+        resolveGhBin(deps.config.ghBin, {
+          platform: process.platform,
+          env: process.env,
+          warn: (line) => app.log.warn(line),
+        }),
+      ),
+  )
 
   // No sign-in is not no protection: any page open in the owner's browser can reach 127.0.0.1.
   app.addHook('onRequest', async (request) => {

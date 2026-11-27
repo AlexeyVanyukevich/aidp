@@ -85,6 +85,32 @@ describe('starting the server', () => {
     }
   })
 
+  // AC11: a gh the server cannot find is a warning, not a reason not to start.
+  it('AC11: starts and answers when GH_BIN names nothing, logging one line about it', async () => {
+    const databaseUrl = await pendingDatabase('startup_gh_bin', false)
+    const port = await freePort()
+    const missing = fileURLToPath(new URL('../../no-such-gh/gh.exe', import.meta.url))
+    const child = spawn(process.execPath, ['--import', 'tsx', 'src/server.ts'], {
+      cwd: SERVER_DIR,
+      env: { ...env(databaseUrl, port), LOG_LEVEL: 'warn', GH_BIN: missing },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let output = ''
+    child.stdout.on('data', (chunk: Buffer) => (output += chunk.toString('utf8')))
+    child.stderr.on('data', (chunk: Buffer) => (output += chunk.toString('utf8')))
+    try {
+      const deadline = Date.now() + 60_000
+      while (!(await listening(port)) && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 200))
+      expect(await listening(port)).toBe(true)
+      const lines = output.split('\n').filter((line) => line.includes('GH_BIN='))
+      expect(lines).toHaveLength(1)
+      expect(lines[0]).toContain('does not exist')
+    } finally {
+      child.kill()
+    }
+  })
+
   it('exits without listening when a migration fails, naming it and the database’s error', () => {
     return (async () => {
       const databaseUrl = await pendingDatabase('startup_failing', true)

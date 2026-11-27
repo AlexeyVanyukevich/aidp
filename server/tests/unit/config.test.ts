@@ -19,6 +19,7 @@ describe('loadConfig', () => {
       claimWaitMs: 30_000,
       sweepMs: 60_000,
       resumeAtReset: false,
+      ghBin: 'gh',
     })
   })
 
@@ -29,6 +30,11 @@ describe('loadConfig', () => {
   ])('AC7: RESUME_AT_RESET %s', (_name, value, expected) => {
     const env = value === undefined ? BASE : { ...BASE, RESUME_AT_RESET: value }
     expect(loadConfig(env).resumeAtReset).toBe(expected)
+  })
+
+  it('reads GH_BIN, trimmed, as the gh the server starts', () => {
+    expect(loadConfig({ ...BASE, GH_BIN: ' C:\\tools\\gh.exe ' }).ghBin).toBe('C:\\tools\\gh.exe')
+    expect(loadConfig({ ...BASE, GH_BIN: '  ' }).ghBin).toBe('gh')
   })
 
   it('reads how often the sweeper runs', () => {
