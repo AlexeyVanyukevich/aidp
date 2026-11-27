@@ -1,5 +1,5 @@
 import { accessSync, constants, statSync } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
+import { isAbsolute, join, win32 } from 'node:path'
 import { ConfigurationError } from './config.js'
 
 function refuse(name: string, value: string, reason: string): never {
@@ -27,18 +27,108 @@ function problem(file: string): 'does not exist' | 'not a regular file' | 'not e
 
 /**
  * Accepts `value` when it is an absolute path to an executable file, or a bare name that an
- * absolute `PATH` entry holds as one. Never runs it; empty and relative entries are skipped.
+ * absolute `PATH` entry holds as one, and returns the path found. Never runs it; empty and
+ * relative entries are skipped. These are the rules on macOS and Ubuntu.
  */
-export function checkExecutable(name: string, value: string, path: string | undefined): void {
+export function checkExecutable(name: string, value: string, path: string | undefined): string {
   if (value.includes('/')) {
     if (!isAbsolute(value)) refuse(name, value, 'relative path')
     const why = problem(value)
     if (why !== null) refuse(name, value, why)
-    return
+    return value
   }
   for (const entry of (path ?? '').split(':')) {
     if (entry === '' || !isAbsolute(entry)) continue
-    if (problem(join(entry, value)) === null) return
+    const candidate = join(entry, value)
+    if (problem(candidate) === null) return candidate
   }
   refuse(name, value, "not found on the runner's PATH")
+}
+
+export type FileKind = 'file' | 'directory'
+
+/** What is at a path on this machine, or null when nothing is. */
+export function realStat(file: string): FileKind | null {
+  try {
+    return statSync(file).isFile() ? 'file' : 'directory'
+  } catch {
+    return null
+  }
+}
+
+/** An environment variable by name, whatever its case: Windows spells `PATH` as `Path`. */
+export function envValue(env: NodeJS.ProcessEnv, key: string): string | undefined {
+  const found = Object.keys(env).find((k) => k.toUpperCase() === key)
+  return found === undefined ? undefined : env[found]
+}
+
+const STARTABLE = new Set(['.exe', '.com'])
+const SHIMS = new Set(['.cmd', '.bat'])
+
+/** An absolute Windows path with its drive or UNC share, not one relative to a drive or root. */
+const windowsAbsolute = (value: string) => /^([a-z]:[\\/]|[\\/]{2}[^\\/])/i.test(value)
+
+function startable(name: string, value: string, file: string): string {
+  const extension = win32.extname(file).toLowerCase()
+  if (STARTABLE.has(extension)) return file
+  if (SHIMS.has(extension))
+    refuse(
+      name,
+      value,
+      `${file} is a ${extension} shim, which Node cannot start without a shell; point ${name} at an .exe (Claude Code's native installer gives claude.exe)`,
+    )
+  refuse(name, value, `${file} is not an .exe`)
+}
+
+/**
+ * Windows' rules: an absolute path to an `.exe` or `.com`, with either separator, or a bare name
+ * looked up in each absolute `;` entry of `PATH`, trying the name as given when it already carries
+ * a `PATHEXT` extension and then each extension in `PATHEXT`'s order. The first file found is the
+ * answer, and a `.cmd` or `.bat` is refused rather than run through a shell.
+ */
+function resolveOnWindows(
+  name: string,
+  value: string,
+  env: NodeJS.ProcessEnv,
+  stat: (file: string) => FileKind | null,
+): string {
+  if (/[\\/]/.test(value) || /^[a-z]:/i.test(value)) {
+    if (!windowsAbsolute(value)) refuse(name, value, 'relative path')
+    const file = win32.normalize(value)
+    const kind = stat(file)
+    if (kind === null) refuse(name, value, 'does not exist')
+    if (kind !== 'file') refuse(name, value, 'not a regular file')
+    return startable(name, value, file)
+  }
+  const extensions = (envValue(env, 'PATHEXT') || '.COM;.EXE;.BAT;.CMD')
+    .split(';')
+    .filter((extension) => extension !== '')
+  const own = win32.extname(value).toLowerCase()
+  const names = [
+    ...(extensions.some((extension) => extension.toLowerCase() === own) ? [value] : []),
+    ...extensions.map((extension) => `${value}${extension.toLowerCase()}`),
+  ]
+  for (const entry of (envValue(env, 'PATH') ?? '').split(';')) {
+    if (entry === '' || !windowsAbsolute(entry)) continue
+    for (const candidate of names) {
+      const file = win32.join(entry, candidate)
+      if (stat(file) === 'file') return startable(name, value, file)
+    }
+  }
+  refuse(name, value, "not found on the runner's PATH")
+}
+
+/** The absolute path of the program `value` names, by the rules of the platform it runs on. */
+export function resolveExecutable(
+  name: string,
+  value: string,
+  options: {
+    platform: NodeJS.Platform
+    env: NodeJS.ProcessEnv
+    stat?: (file: string) => FileKind | null
+  },
+): string {
+  if (options.platform === 'win32')
+    return resolveOnWindows(name, value, options.env, options.stat ?? realStat)
+  return checkExecutable(name, value, envValue(options.env, 'PATH'))
 }

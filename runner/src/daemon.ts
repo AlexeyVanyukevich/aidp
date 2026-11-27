@@ -6,7 +6,7 @@ import type { RunKind, Work } from './contract.js'
 import { carryOut, cleanUp, type Outcome, type Phases } from './delivery.js'
 import { draftSpec } from './drafting.js'
 import { realExec } from './exec.js'
-import { checkExecutable } from './executable.js'
+import { resolveExecutable } from './executable.js'
 import { runnerCode } from './fingerprint.js'
 import { carryHelp, clearEndedHelps, HELP_SLOTS, helpLeftovers } from './help.js'
 import { rephraseDescription } from './rephrase.js'
@@ -521,9 +521,14 @@ export class Daemon {
 export async function main(): Promise<void> {
   let config: RunnerConfig
   try {
-    config = loadRunnerConfig(process.env)
-    checkExecutable('CLAUDE_BIN', config.claudeBin, process.env.PATH)
-    checkExecutable('GH_BIN', config.ghBin, process.env.PATH)
+    const loaded = loadRunnerConfig(process.env)
+    const where = { platform: process.platform, env: process.env }
+    // Every later start uses the path the check found, never the bare name again.
+    config = {
+      ...loaded,
+      claudeBin: resolveExecutable('CLAUDE_BIN', loaded.claudeBin, where),
+      ghBin: resolveExecutable('GH_BIN', loaded.ghBin, where),
+    }
   } catch (error) {
     if (!(error instanceof ConfigurationError)) throw error
     console.error(`board-cli: ${error.message}`)

@@ -1,120 +1,279 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { ConfigurationError } from '../../src/config.js'
-import { checkExecutable } from '../../src/executable.js'
+import { checkExecutable, resolveExecutable, type FileKind } from '../../src/executable.js'
 
-const root = mkdtempSync(join(tmpdir(), 'exe-'))
-const exe = join(root, 'claude')
-writeFileSync(exe, '#!/bin/sh\n')
-chmodSync(exe, 0o755)
-const plain = join(root, 'plain')
-writeFileSync(plain, 'x')
-chmodSync(plain, 0o644)
-const dir = join(root, 'adir')
-mkdirSync(dir)
-const link = join(root, 'link')
-symlinkSync(exe, link)
-const empty = join(root, 'empty')
-mkdirSync(empty)
-const bin = join(root, 'bin')
-mkdirSync(bin)
-writeFileSync(join(bin, 'tool'), '#!/bin/sh\n')
-chmodSync(join(bin, 'tool'), 0o755)
-const here = join(root, 'cwd')
-mkdirSync(here)
-writeFileSync(join(here, 'tool'), '#!/bin/sh\n')
-chmodSync(join(here, 'tool'), 0o755)
-
-interface Row {
-  name: string
-  value: string
-  path: string
-  cwd?: string
-  refused: boolean
-  reason?: string
+function refusal(run: () => unknown): string {
+  let error: unknown
+  try {
+    run()
+  } catch (e) {
+    error = e
+  }
+  expect(error).toBeInstanceOf(ConfigurationError)
+  const message = (error as ConfigurationError).message
+  expect(message).not.toContain('\n')
+  return message
 }
-const ROWS: Row[] = [
-  { name: 'absolute executable', value: exe, path: '', refused: false },
-  { name: 'symlink to executable', value: link, path: '', refused: false },
-  {
-    name: 'bare name after a PATH entry without it',
-    value: 'tool',
-    path: `${empty}:${bin}`,
-    refused: false,
-  },
-  {
-    name: 'absolute missing',
-    value: join(root, 'nope'),
-    path: '',
-    refused: true,
-    reason: 'does not exist',
-  },
-  { name: 'directory', value: dir, path: '', refused: true, reason: 'not a regular file' },
-  {
-    name: 'no execute permission',
-    value: plain,
-    path: '',
-    refused: true,
-    reason: 'not executable',
-  },
-  {
-    name: 'relative with slash',
-    value: 'bin/claude',
-    path: bin,
-    refused: true,
-    reason: 'relative path',
-  },
-  { name: 'dot-slash', value: './claude', path: bin, refused: true, reason: 'relative path' },
-  {
-    name: 'bare name nowhere',
-    value: 'tool',
-    path: empty,
-    refused: true,
-    reason: 'not found on the runner',
-  },
-  {
-    name: 'bare name in relative entry',
-    value: 'tool',
-    path: 'cwd',
-    cwd: root,
-    refused: true,
-    reason: 'not found on the runner',
-  },
-  {
-    name: 'empty PATH entry with cwd executable',
-    value: 'tool',
-    path: `${empty}:`,
-    cwd: here,
-    refused: true,
-    reason: 'not found on the runner',
-  },
-]
 
-const original = process.cwd()
-afterEach(() => process.chdir(original))
-afterAll(() => rmSync(root, { recursive: true, force: true }))
+// A symlink and execute bits need a POSIX file system: these rows are the rules macOS and Ubuntu
+// keep, on real files.
+describe.runIf(process.platform !== 'win32')('checkExecutable on POSIX', () => {
+  let root = ''
+  const at = (...parts: string[]) => join(root, ...parts)
 
-describe('checkExecutable', () => {
-  it.each(ROWS)('$name', ({ value, path, cwd, refused, reason }) => {
-    if (cwd !== undefined) process.chdir(cwd)
-    if (!refused) {
-      expect(() => checkExecutable('CLAUDE_BIN', value, path)).not.toThrow()
+  beforeAll(() => {
+    root = mkdtempSync(join(tmpdir(), 'exe-'))
+    writeFileSync(at('claude'), '#!/bin/sh\n')
+    chmodSync(at('claude'), 0o755)
+    writeFileSync(at('plain'), 'x')
+    chmodSync(at('plain'), 0o644)
+    mkdirSync(at('adir'))
+    symlinkSync(at('claude'), at('link'))
+    mkdirSync(at('empty'))
+    mkdirSync(at('bin'))
+    writeFileSync(at('bin', 'tool'), '#!/bin/sh\n')
+    chmodSync(at('bin', 'tool'), 0o755)
+    mkdirSync(at('cwd'))
+    writeFileSync(at('cwd', 'tool'), '#!/bin/sh\n')
+    chmodSync(at('cwd', 'tool'), 0o755)
+  })
+
+  interface Row {
+    name: string
+    value: () => string
+    path: () => string
+    cwd?: () => string
+    /** The path it resolves to, or null when it is refused. */
+    resolves: (() => string) | null
+    reason?: string
+  }
+  const ROWS: Row[] = [
+    {
+      name: 'absolute executable',
+      value: () => at('claude'),
+      path: () => '',
+      resolves: () => at('claude'),
+    },
+    {
+      name: 'symlink to executable',
+      value: () => at('link'),
+      path: () => '',
+      resolves: () => at('link'),
+    },
+    {
+      name: 'bare name after a PATH entry without it',
+      value: () => 'tool',
+      path: () => `${at('empty')}:${at('bin')}`,
+      resolves: () => at('bin', 'tool'),
+    },
+    {
+      name: 'absolute missing',
+      value: () => at('nope'),
+      path: () => '',
+      resolves: null,
+      reason: 'does not exist',
+    },
+    {
+      name: 'directory',
+      value: () => at('adir'),
+      path: () => '',
+      resolves: null,
+      reason: 'not a regular file',
+    },
+    {
+      name: 'no execute permission',
+      value: () => at('plain'),
+      path: () => '',
+      resolves: null,
+      reason: 'not executable',
+    },
+    {
+      name: 'relative with slash',
+      value: () => 'bin/claude',
+      path: () => at('bin'),
+      resolves: null,
+      reason: 'relative path',
+    },
+    {
+      name: 'dot-slash',
+      value: () => './claude',
+      path: () => at('bin'),
+      resolves: null,
+      reason: 'relative path',
+    },
+    {
+      name: 'bare name nowhere',
+      value: () => 'tool',
+      path: () => at('empty'),
+      resolves: null,
+      reason: 'not found on the runner',
+    },
+    {
+      name: 'bare name in relative entry',
+      value: () => 'tool',
+      path: () => 'cwd',
+      cwd: () => root,
+      resolves: null,
+      reason: 'not found on the runner',
+    },
+    {
+      name: 'empty PATH entry with cwd executable',
+      value: () => 'tool',
+      path: () => `${at('empty')}:`,
+      cwd: () => at('cwd'),
+      resolves: null,
+      reason: 'not found on the runner',
+    },
+  ]
+
+  const original = process.cwd()
+  afterEach(() => process.chdir(original))
+  afterAll(() => rmSync(root, { recursive: true, force: true }))
+
+  it.each(ROWS)('$name', ({ value, path, cwd, resolves, reason }) => {
+    if (cwd !== undefined) process.chdir(cwd())
+    if (resolves !== null) {
+      expect(checkExecutable('CLAUDE_BIN', value(), path())).toBe(resolves())
       return
     }
-    let error: unknown
-    try {
-      checkExecutable('CLAUDE_BIN', value, path)
-    } catch (e) {
-      error = e
-    }
-    expect(error).toBeInstanceOf(ConfigurationError)
-    const message = (error as ConfigurationError).message
-    expect(message).not.toContain('\n')
-    expect(message).toContain(`CLAUDE_BIN=${value}: `)
+    const message = refusal(() => checkExecutable('CLAUDE_BIN', value(), path()))
+    expect(message).toContain(`CLAUDE_BIN=${value()}: `)
     expect(message).toContain('absolute path')
     expect(message).toContain('PATH')
     expect(message).toContain(reason ?? '')
+  })
+})
+
+// Windows' rules, on an injected file system that compares names as NTFS does, ignoring case, so
+// every row runs on any OS.
+describe('resolveExecutable on Windows', () => {
+  const FILES: Record<string, FileKind> = {
+    'c:\\tools\\claude.exe': 'file',
+    'c:\\tools\\gh.exe': 'file',
+    'c:\\npm\\claude.cmd': 'file',
+    'c:\\npm\\claude.exe.bak': 'file',
+    'c:\\bin\\other.bat': 'file',
+    'c:\\bin\\script.js': 'file',
+    'd:\\tools\\claude.exe': 'file',
+    'd:\\tools\\adir': 'directory',
+  }
+  const stat = (file: string): FileKind | null => FILES[file.toLowerCase()] ?? null
+
+  interface Row {
+    name: string
+    value: string
+    path?: string
+    pathext?: string
+    resolves?: string
+    reason?: string
+  }
+  const ROWS: Row[] = [
+    {
+      name: 'AC10: a bare name found in the second ; entry',
+      value: 'claude',
+      path: 'C:\\empty;C:\\tools',
+      resolves: 'C:\\tools\\claude.exe',
+    },
+    {
+      name: 'AC10: a .cmd earlier on PATH is refused, naming it',
+      value: 'claude',
+      path: 'C:\\npm;C:\\tools',
+      reason: 'C:\\npm\\claude.cmd',
+    },
+    {
+      name: 'AC10: an absolute path with backslashes',
+      value: 'D:\\tools\\claude.exe',
+      resolves: 'D:\\tools\\claude.exe',
+    },
+    {
+      name: 'AC10: an absolute path with forward slashes',
+      value: 'D:/tools/claude.exe',
+      resolves: 'D:\\tools\\claude.exe',
+    },
+    { name: 'AC10: a relative path', value: 'tools\\claude.exe', reason: 'relative path' },
+    {
+      name: 'AC10: a name in another case',
+      value: 'CLAUDE.EXE',
+      path: 'C:\\tools',
+      resolves: 'C:\\tools\\CLAUDE.EXE',
+    },
+    {
+      name: 'AC10: a missing name',
+      value: 'nothing',
+      path: 'C:\\tools',
+      reason: 'not found on the runner',
+    },
+    {
+      name: 'a bare name that carries its extension is tried as given',
+      value: 'claude.exe',
+      path: 'C:\\tools',
+      resolves: 'C:\\tools\\claude.exe',
+    },
+    {
+      name: 'a bare .cmd given as such is refused',
+      value: 'claude.cmd',
+      path: 'C:\\npm',
+      reason: 'C:\\npm\\claude.cmd',
+    },
+    {
+      name: 'an absolute .bat is refused',
+      value: 'C:\\bin\\other.bat',
+      reason: 'C:\\bin\\other.bat',
+    },
+    {
+      name: 'an absolute file that is not an .exe',
+      value: 'C:\\bin\\script.js',
+      reason: 'not an .exe',
+    },
+    { name: 'a drive-relative path', value: 'C:tools\\claude.exe', reason: 'relative path' },
+    { name: 'a rooted path with no drive', value: '\\tools\\claude.exe', reason: 'relative path' },
+    { name: 'an absolute missing file', value: 'C:\\tools\\nope.exe', reason: 'does not exist' },
+    { name: 'a directory', value: 'D:\\tools\\adir', reason: 'not a regular file' },
+    {
+      name: 'relative PATH entries are skipped',
+      value: 'claude',
+      path: 'tools;C:\\tools',
+      resolves: 'C:\\tools\\claude.exe',
+    },
+    {
+      name: 'PATHEXT decides the extensions tried',
+      value: 'claude',
+      path: 'C:\\npm;C:\\tools',
+      pathext: '.EXE',
+      resolves: 'C:\\tools\\claude.exe',
+    },
+  ]
+
+  it.each(ROWS)('$name', ({ value, path, pathext, resolves, reason }) => {
+    const env = { PATH: path ?? '', ...(pathext === undefined ? {} : { PATHEXT: pathext }) }
+    const resolve = () => resolveExecutable('CLAUDE_BIN', value, { platform: 'win32', env, stat })
+    if (resolves !== undefined) {
+      expect(resolve()).toBe(resolves)
+      return
+    }
+    const message = refusal(resolve)
+    expect(message).toContain(`CLAUDE_BIN=${value}: `)
+    expect(message).toContain(reason ?? '')
+  })
+
+  it('reads the variable spelt Path', () => {
+    expect(
+      resolveExecutable('GH_BIN', 'gh', { platform: 'win32', env: { Path: 'C:\\tools' }, stat }),
+    ).toBe('C:\\tools\\gh.exe')
+  })
+
+  it('says how to fix a shim', () => {
+    const message = refusal(() =>
+      resolveExecutable('CLAUDE_BIN', 'claude', {
+        platform: 'win32',
+        env: { PATH: 'C:\\npm' },
+        stat,
+      }),
+    )
+    expect(message).toContain('without a shell')
+    expect(message).toContain('claude.exe')
   })
 })

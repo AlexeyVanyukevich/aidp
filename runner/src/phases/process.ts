@@ -163,7 +163,7 @@ function asyncOutput(error: NodeJS.ErrnoException, input: ProcessInput, deps: Pr
     if (!existsSync(input.worktree)) {
       hint = `The run's worktree is missing: ${input.worktree}. Check the run, then Resume`
     } else {
-      const onPath = deps.claudeBin.includes('/') ? '' : " and that it is on the runner's PATH"
+      const onPath = /[\\/]/.test(deps.claudeBin) ? '' : " and that it is on the runner's PATH"
       hint = `Check CLAUDE_BIN in the runner's environment${onPath}, then Resume`
     }
   } else {
