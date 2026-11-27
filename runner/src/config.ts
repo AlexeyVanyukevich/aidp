@@ -7,6 +7,11 @@ export interface RunnerConfig {
   runnerId: string
   claudeBin: string
   ghBin: string
+  /**
+   * The shell that runs a project's setup and test commands, found once at start: `sh`, or Git
+   * for Windows' bash on Windows. Absent, each command finds it when it runs.
+   */
+  projectShell?: string
   /** Worktrees and run directories live here, outside every repository. */
   home: string
   testTimeoutMs: number

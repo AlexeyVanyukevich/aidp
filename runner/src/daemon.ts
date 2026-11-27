@@ -8,6 +8,7 @@ import { draftSpec } from './drafting.js'
 import { realExec } from './exec.js'
 import { checkClaudeVersion } from './claude-version.js'
 import { resolveExecutable } from './executable.js'
+import { projectShell } from './git-bash.js'
 import { runnerCode } from './fingerprint.js'
 import { carryHelp, clearEndedHelps, HELP_SLOTS, helpLeftovers } from './help.js'
 import { rephraseDescription } from './rephrase.js'
@@ -343,7 +344,12 @@ export class Daemon {
           token = next
         },
         phases: this.overrides.phases ?? PHASES,
-        runTests: this.overrides.runTests ?? runTestCommand,
+        runTests:
+          this.overrides.runTests ??
+          ((command, cwd, options) => {
+            const shell = this.config.projectShell
+            return runTestCommand(command, cwd, { ...options, ...(shell ? { shell } : {}) })
+          }),
         checkCommand: this.overrides.checkCommand ?? checkTestCommand,
         config: this.config,
         runnerCode: this.startCode,
@@ -529,6 +535,7 @@ export async function main(): Promise<void> {
       ...loaded,
       claudeBin: resolveExecutable('CLAUDE_BIN', loaded.claudeBin, where),
       ghBin: resolveExecutable('GH_BIN', loaded.ghBin, where),
+      projectShell: projectShell(where),
     }
     await checkClaudeVersion(config.claudeBin)
   } catch (error) {

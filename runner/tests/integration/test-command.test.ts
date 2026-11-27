@@ -13,6 +13,16 @@ describe('runTestCommand', () => {
     expect(run).toMatchObject({ exitCode, timedOut: false, output, truncated: false })
   })
 
+  // Git for Windows' bash on Windows, sh elsewhere: either way the shell's usual tools are there.
+  it(`AC11: runs the command in the platform's shell (${process.platform})`, async () => {
+    const run = await runTestCommand(
+      'ls . >/dev/null && echo found | grep -q found && exit 3',
+      tmpdir(),
+      { timeoutMs: 30_000 },
+    )
+    expect(run).toMatchObject({ exitCode: 3, timedOut: false })
+  })
+
   interface FloodRow {
     name: string
     command: string

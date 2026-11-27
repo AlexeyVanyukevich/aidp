@@ -223,8 +223,11 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
       },
       stdio: ['ignore', 'pipe', 'pipe'],
       // Its own process group: Ctrl-C at the daemon's terminal reaches the daemon, which stops
-      // the process itself and blocks the run, rather than the process dying under it.
-      detached: true,
+      // the process itself and blocks the run, rather than the process dying under it. On
+      // Windows `detached` gives no group, only a console of its own, whose children would each
+      // open a window; how Windows stops the process is AIDP-265's.
+      detached: process.platform !== 'win32',
+      windowsHide: true,
     })
   } catch (error) {
     throw new StartFailure(deps.claudeBin, syncOutput(error))

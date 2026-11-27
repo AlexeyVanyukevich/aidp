@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { childEnv } from './child-env.js'
+import { projectShell } from './git-bash.js'
 import type { Refusal } from './refusal.js'
 
 export interface TestRun {
@@ -21,10 +22,23 @@ export interface TestRun {
 export async function runTestCommand(
   command: string,
   cwd: string,
-  options: { timeoutMs: number; maxBytes?: number; env?: Record<string, string> },
+  options: { timeoutMs: number; maxBytes?: number; env?: Record<string, string>; shell?: string },
 ): Promise<TestRun> {
   const maxBytes = options.maxBytes ?? 1_048_576
   const started = Date.now()
+  let shell: string
+  try {
+    shell = options.shell ?? projectShell({ platform: process.platform, env: process.env })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    return {
+      exitCode: null,
+      timedOut: false,
+      output: `No shell was found to run the command, so it did not run: ${message}\n`,
+      truncated: false,
+      durationMs: Date.now() - started,
+    }
+  }
   let home: string
   try {
     home = await mkdtemp(join(tmpdir(), 'aidp-command-'))
@@ -39,10 +53,13 @@ export async function runTestCommand(
     }
   }
   return new Promise((resolve) => {
-    const child = spawn('sh', ['-c', command], {
+    const child = spawn(shell, ['-c', command], {
       cwd,
       env: { ...childEnv(process.env), ...options.env, BOARD_HOME: home },
-      detached: true,
+      // A process group of its own, for the kill below; on Windows `detached` would only give it
+      // a console window of its own, and how Windows stops it is AIDP-265's.
+      detached: process.platform !== 'win32',
+      windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     // Chunks are queued and the oldest dropped once the rest alone fill the cap, so a chunk
