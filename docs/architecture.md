@@ -5,12 +5,12 @@ decision record and says why, not what.
 
 ## The parts
 
-| Part     | Where         | What it does                                                                                                                                                                                                    |
-| -------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Server   | `server/`     | One Fastify process on 127.0.0.1: the REST API under `/api`, the board MCP server at `/mcp`, server-sent events at `/api/stream`, the PR poller, the sweeper, and the built web app                             |
-| Runner   | `runner/`     | `board-cli daemon` claims work and carries a run out in stages — a spec run's or a delivery run's — each phase one Claude Code session; `board-cli event` and `board-cli guard` are the hooks its processes run |
-| Web      | `web/`        | The board, the card and its tabs, on the zellige component kit; built into `server/public/`                                                                                                                     |
-| Database | PostgreSQL 16 | Every record; `LISTEN/NOTIFY` on channel `board` carries change notices                                                                                                                                         |
+| Part     | Where         | What it does                                                                                                                                                                                                                                |
+| -------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Server   | `server/`     | One Fastify process on 127.0.0.1: the REST API under `/api`, the board MCP server at `/mcp`, server-sent events at `/api/stream`, the PR poller, the sweeper, and the built web app                                                         |
+| Runner   | `runner/`     | `node runner/bin/board-cli.mjs daemon` claims work and carries a run out in stages — a spec run's or a delivery run's — each phase one Claude Code session; `board-cli.mjs event` and `board-cli.mjs guard` are the hooks its processes run |
+| Web      | `web/`        | The board, the card and its tabs, on the zellige component kit; built into `server/public/`                                                                                                                                                 |
+| Database | PostgreSQL 16 | Every record; `LISTEN/NOTIFY` on channel `board` carries change notices                                                                                                                                                                     |
 
 ## A task's life
 
@@ -261,7 +261,9 @@ for a malformed key, an unknown project, and a number the project has no task fo
 with the file's path. `<config dir>` is `CLAUDE_CONFIG_DIR` when it is set and not empty, and
 `~/.claude` otherwise (`runner/src/phases/config-dir.ts`, used by both rules below). The run
 directory's `settings.json` carries one `permissions.allow` rule for it,
-`Read(//<config dir>/projects/**/tool-results/**)`. The guard narrows the rule in every phase to
+`Read(//<config dir>/projects/**/tool-results/**)`; on Windows the directory is written in the
+POSIX form Claude Code matches rules in, with a lowercase drive, so `C:\Users\u\.claude` gives
+`Read(//c/Users/u/.claude/projects/**/tool-results/**)` (`rulePath`). The guard narrows the rule in every phase to
 the calling session's own results: the directory comes from the hook input's `transcript_path`
 (its directory, the transcript's name without `.jsonl`, then `tool-results`). A Read inside it is
 allowed, in a help too; a Read elsewhere under `<config dir>/projects/` is refused, as is
@@ -830,7 +832,8 @@ and any other failure is written into the form's own alert. The next claim carri
 command to the runner.
 In the `prepare`
 stage of every spec run and delivery run, once the worktree is checked out, the runner runs it
-with `sh -c` in the worktree, bounded by `TEST_TIMEOUT_MS`, before any phase starts: it is how
+with `sh -c` in the worktree (on Windows, `bash -c` with Git for Windows' bash; see "The project's
+shell"), bounded by `TEST_TIMEOUT_MS`, before any phase starts: it is how
 the repository's dependencies — and so the `charter` rules `CLAUDE.md` imports — are there when
 the agents' sessions begin. It is reported as a `tool_call` event named `setup_command`, with the
 test command's payload (exit code, timeout, the end of the output). A null command runs nothing.
@@ -1045,9 +1048,18 @@ time that saved no report at all is not marked, so its prose report does not cou
 session's review" is still given by that paragraph. A criterion on the build's closing paragraph or on "the session's review" is judged from the build
 summaries.
 
-**The environment of commands and sessions.** The setup command, the test command and the agents'
-`claude` sessions do not receive `RUNNER_KEY`, `DATABASE_URL`, `PORT` or any variable starting
-with `BOARD_`. A session keeps only the nine run variables the runner sets for it: `BOARD_URL`,
+**The environment of commands and sessions.** The setup command, the test command, the agents'
+`claude` sessions, and the runner's own `git` and `gh` do not receive `RUNNER_KEY`,
+`DATABASE_URL`, `PORT`, any variable starting with `BOARD_`, or what `npm run` adds (`childEnv`;
+below). Their `PATH` (found whatever its case, as Windows spells
+it `Path`, and split on the OS's delimiter) loses every absolute entry inside the board's own
+checkout, where npm puts the board's `node_modules/.bin`, so a project's tools are its own; the
+other entries keep their order. On Windows, `git` in all of them is given `core.longpaths=true`
+through `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`, after any entries
+the owner set there, so worktrees under the board's home may hold paths past 260 characters;
+no repository's config is written. Every `claude` process also gets
+`CLAUDE_CODE_USE_POWERSHELL_TOOL=0`, which turns off the `PowerShell` tool Claude Code offers on
+Windows. A session keeps only the nine run variables the runner sets for it: `BOARD_URL`,
 `BOARD_RUN_TOKEN`, `BOARD_RUN_ID`, `BOARD_PHASE_ID`, `BOARD_PHASE`, `BOARD_AGENT`,
 `BOARD_RUN_DIR`, `BOARD_WORKTREE` and `BOARD_RUNNER_CODE` (the runner's code fingerprint, below). The test command alone may also get `BOARD_TESTS_PASSED_AT`, the commit it last passed on in this run (see the test command's result), which `runTestCommand` takes as an extra option; the setup command never does. The setup command and the test command each get their own
 temporary `BOARD_HOME`, a fresh `aidp-command-*` directory under the OS temporary directory,
@@ -1057,8 +1069,8 @@ a null exit code, no timeout, and an output saying no temporary `BOARD_HOME` cou
 with the error's message, so the setup command blocks the run as `step_failed` and Verify sees
 that output. They also receive the owner's own PATH, not the one `npm run` built: when the
 runner's environment has `npm_lifecycle_event`, the leading entries of `PATH` that end in
-`/node_modules/.bin`, and the one entry right after them that ends in `/node-gyp-bin`, are
-removed; every other entry stays, in order. Every variable starting with lowercase `npm_`, and
+`node_modules/.bin`, and the one entry right after them that ends in `node-gyp-bin`, with either
+separator, are removed; every other entry stays, in order. Every variable starting with lowercase `npm_`, and
 `INIT_CWD`, is removed; uppercase `NPM_*` is kept. `git` and `gh`, which the runner runs through
 `realExec`, get the same environment as the test command, so a project's git hooks see it too.
 `./run dev` starts the daemon with `runner/bin/board-cli daemon`, without npm, so the daemon's own
@@ -1145,7 +1157,10 @@ by both kinds of run, in `runner/src/run-steps.ts`.
 **A phase is one Claude Code session**, carried by one or more `claude -p` processes: the first
 with `--session-id`, later ones with `--resume` and every other flag repeated. Each process has
 `--setting-sources project`, a run token in its environment, and the board MCP server as its only
-MCP server, and runs in its own process group. Its pid is kept in the run directory; a resume
+MCP server, and runs in its own process group on macOS and Ubuntu. On Windows, where there are no
+process groups, it is started neither detached nor with a window of its own (`windowsHide`, as
+every process the runner starts is), so nothing it starts opens a console window; how Windows
+stops it is AIDP-265's. Its pid is kept in the run directory; a resume
 first ends a process its pid file names, if that process is a `claude`.
 
 **Checkpoints.** The runner sends a `checkpoint` event as each stage begins and after each
@@ -2242,15 +2257,39 @@ sent on any resume, a pause's as well as a block's. The branch is never moved th
 in-place retry adds no note.
 
 **The start check.** Before it claims anything, the daemon checks that `CLAUDE_BIN` and `GH_BIN`
-each name an executable. It accepts an absolute path to an existing regular file, symlinks
-followed, that the daemon's user may execute, or a bare name (no `/`) that an absolute entry of
-the runner's `PATH` holds as one; empty and relative `PATH` entries are skipped, a relative path
-with a slash is refused, and the binary is never run. A refusal, like every configuration
+each name an executable, and from then on starts each by the absolute path the check found. On
+macOS and Ubuntu it accepts an absolute path to an existing regular file, symlinks followed, that
+the daemon's user may execute, or a bare name (no `/`) that an absolute entry of the runner's
+`PATH` holds as one; empty and relative `PATH` entries are skipped and a relative path with a
+slash is refused. On Windows (`resolveExecutable`) it accepts an absolute path, with `\` or `/`
+and a drive or UNC share, to an existing `.exe` or `.com`, or a bare name looked up in each
+absolute `;` entry of `PATH` (whatever the variable's case), trying the name as given when it
+already ends in a `PATHEXT` extension and then each `PATHEXT` extension in order (default
+`.COM;.EXE;.BAT;.CMD`), the disk's own case rules applying. The first file found is the answer:
+a `.cmd` or `.bat`, given or found first, is refused, naming the file and saying Node cannot
+start it without a shell and to point the variable at an `.exe` (Claude Code's native installer
+gives `claude.exe`); a drive-relative or rooted path without a drive is refused as relative.
+Then, on every OS, the daemon runs `CLAUDE_BIN --version` once (`checkClaudeVersion`) and
+refuses a version below 2.1.295, the first whose command hooks take `onFailure`, an answer that
+is not a version, a failed start, a non-zero exit, or no answer within 10 s, naming what it found,
+the minimum and `claude update`. On Windows it also finds the project's shell (below) and refuses
+when there is none. A refusal, like every configuration
 error, is one `board-cli: ` line on stderr with no stack trace and exit status 1, before the
 `claiming from` line: no handed-on claim is taken over and no request reaches the board. The
 wrapper returns 1 on a first start and retries every `BOARD_CLI_RETRY_SECONDS` (10 s) after a
 restart. A binary removed after start is not caught here: it is found at spawn and blocks the run
 as `step_failed`, as above.
+
+**The project's shell.** A project's setup and test commands run as `<shell> -c <command>`:
+`sh` on macOS and Ubuntu, and on Windows Git for Windows' bash (`projectShell` in
+`runner/src/git-bash.ts`). That is the file `CLAUDE_CODE_GIT_BASH_PATH` names when it is set, the
+variable Claude Code reads for its own Bash tool; a set variable naming no file is refused, never
+replaced by the bash found. Otherwise it is `<Git>\bin\bash.exe` of the Git for Windows the `git`
+on the runner's `PATH` belongs to, whether that `git` is `<Git>\cmd\git.exe` (cmd, PowerShell),
+`<Git>\mingw64\bin\git.exe` (Git Bash) or `<Git>\bin\git.exe`. That bash puts its usual tools
+(`ls`, `grep`, `sed`, `rm`) on the command's `PATH`. The daemon finds it once at start; a command
+run with no shell given finds it itself, and when it cannot, the command does not run and its
+output says why. There is no `sh` fallback on Windows.
 
 **Cancel** of a paused or blocked run withdraws its question and queues a cleanup, which the
 runner claims and answers by removing the worktree and the linked checkouts, found by its own
@@ -2379,7 +2418,7 @@ events use a separate run token, issued when it takes up the run, that lasts 12 
 carry longer than that has its events refused. Runner credentials
 are checked before a request's body is read. The guard denies `rm -rf`, `git push`,
 `git reset --hard`, `.env*` files except `.env.example` (editable only when listed by an exact entry; no `/` entry covers it), paths outside the worktree, in Build any file the run has not allowed, `Bash` or `Agent` sent to the background (`run_in_background: true`,
-which a `-p` process loses when its turn ends), and — once the run is paused — every tool. In every phase it also denies `git commit` with
+which a `-p` process loses when its turn ends), any call of the `PowerShell` tool in every phase (it is turned off for every process, and the guard's command rules read `Bash` only), and — once the run is paused — every tool. In every phase it also denies `git commit` with
 `--no-verify` or `-n` (alone or inside a cluster such as `-an`), and `git -c core.hooksPath=…
 commit`, with a reason saying the commit-msg hook must not be skipped; text inside a `-m` value
 never matches.
@@ -2411,14 +2450,21 @@ or not a list of strings, or of checkouts with a `key`, `repo_path` and `path`) 
 The guard writes `The guard could not check this call: <error>. End your turn, and say why in your
 last message; do not work around it.` as a `deny` on stdout, the error on a `board-cli guard: `
 line on stderr, and exits 0. The reason tells the agent to end its turn because
-`request_approval` is refused as well. The `bin/board-cli` wrapper maps any non-zero exit of
-`guard` to exit 2, for a failure before the guard's own code runs; other commands keep `exec` and
-their exit status.
+`request_approval` is refused as well. `bin/board-cli.mjs` maps any failure of `guard` before
+the guard's own decision to exit 2: a non-zero exit of the TypeScript it starts, a start that
+fails, and any error of its own, tsx or `cli.ts` not found included; other commands keep their
+exit status. Every hook in the run directory's `settings.json` is in Claude Code's exec form, on
+every OS: `command` is the absolute path of the Node running the daemon and `args` is the
+absolute path of `board-cli.mjs` followed by `guard`, `event PostToolUse`,
+`event PostToolUseFailure`, `event SubagentStart` or `event SubagentStop`, so no shell ever parses
+a hook. The PreToolUse hook also carries
+`"onFailure": "block"`, so a guard that cannot even start, or ends other than 0 or 2, blocks the
+call; the event hooks do not.
 
 **The runner's code fingerprint.** Hooks run the main checkout's current code, while the daemon
 keeps the code it started with, so a pull that changes the hooks' contract would break phases
 until a restart. The fingerprint is a SHA-256 digest over the `.ts` files under `runner/src`
-(recursively) and `runner/bin/board-cli`, in sorted relative-path order, each as its path and its
+(recursively) and `runner/bin/board-cli.mjs`, in sorted relative-path order, each as its path and its
 content. It reads the files as they are on disk, so uncommitted edits in the main checkout count,
 and it makes no `git` call. Nothing else counts: a non-`.ts` file under `runner/src`,
 `runner/tests`, `node_modules`, `.env`, `server/`, `web/`, and any other checkout or task
@@ -2469,19 +2515,21 @@ worktree. The daemon computes it once at start and gives it to every phase proce
   naming the reason; the sweeper then blocks the run as `runner_lost` and Resume continues it.
   The title lane and the help lane start beside the taken-over lanes, and each such lane goes on
   claiming once its claim is done.
-- **The wrapper's loop.** `bin/board-cli daemon` runs the daemon in a loop, as a child it waits on.
+- **The wrapper's loop.** `node bin/board-cli.mjs daemon` runs the daemon in a loop, as a child
+  it waits on: `node --import <tsx's loader> runner/src/cli.ts daemon`, tsx's loader resolved
+  from the script's own place, never through `node_modules/.bin`, and with no window of its own.
   Exit 75 starts it again at once; exit 0 ends the wrapper with 0. Any other exit ends the wrapper
   with that status if the wrapper has not yet restarted the daemon. Once it has restarted it
   (after a 75), the wrapper logs
   `board-cli: the runner's code did not start (exit N); retrying in 10 s` and retries every later
   failure, not only the first, since a pull caught half done fails until it finishes.
-  SIGINT or SIGTERM sent to the wrapper alone or to its process group reaches the
-  daemon as SIGTERM, so it blocks its run, and ends the loop, during the daemon or during the
-  wait. The script's whole body is one function and its last line calls it and exits, so a pull
-  that rewrites the file while the loop runs leaves the shell nothing to read.
-  `guard` keeps its mapping of any non-zero exit to 2.
+  On macOS and Ubuntu, SIGINT or SIGTERM sent to the wrapper alone or to its process group
+  reaches the daemon as SIGTERM, so it blocks its run, and ends the loop, during the daemon or
+  during the wait; how Windows stops it is AIDP-265's. Node reads the whole script before it runs
+  any of it, so a pull that rewrites the file while the loop runs changes nothing until the next
+  start. `npm run --workspace runner daemon` runs `node bin/board-cli.mjs daemon`, from any shell.
 
-Editing a file under `runner/src` or `bin/board-cli` in the main checkout, or switching its
+Editing a file under `runner/src` or `bin/board-cli.mjs` in the main checkout, or switching its
 branch, blocks any phase in flight at its next check and restarts an idle daemon. The first
 daemon after this change is started by hand: one from before it never sets `BOARD_RUNNER_CODE`.
 

@@ -20,7 +20,20 @@ resuming correctly from the answer. What the board does today is in
 
 ## Running it
 
-Needs Node 24, Docker, Claude Code signed in, and the GitHub CLI signed in (`gh auth login`).
+Needs Node 24, Docker, Claude Code 2.1.295 or later signed in (`claude update` brings an older
+one up to date), and the GitHub CLI signed in (`gh auth login`). On Windows it also needs Git for
+Windows, whose bash runs each project's setup and test commands, and the runner takes Claude Code
+and the GitHub CLI only as `.exe` files: Claude Code's native installer gives `claude.exe`, and
+the GitHub CLI's installer `gh.exe`. A `.cmd` shim, as an npm install of either leaves, is
+refused. When Git for Windows is installed somewhere the runner does not find, set
+`CLAUDE_CODE_GIT_BASH_PATH` to its `bash.exe`. On Windows, `./run` is started from Git Bash.
+
+`npm run --workspace runner daemon` starts the runner alone, from any shell, but reads no
+`.env`: only `./run` does. Set its values in the session first; in PowerShell, from the
+repository's root:
+
+    Get-Content .env | Where-Object { $_ -match '^[^#].*=' } | ForEach-Object { $k, $v = $_ -split '=', 2; Set-Item "env:$k" $v }
+    npm run --workspace runner daemon
 
     ./run dev            # PostgreSQL, the server, the web app and the runner
     open http://127.0.0.1:5174
@@ -59,7 +72,7 @@ the code, asks its questions in the card's Approvals tab, and leaves a spec in S
 write the spec yourself in the Spec tab. Either way, Approve starts the run.
 
 The runner restarts itself after a pull that changes its code (`.ts` files under `runner/src`
-and `runner/bin/board-cli`), once no run is in hand; a phase in flight is blocked as "runner code
+and `runner/bin/board-cli.mjs`), once no run is in hand; a phase in flight is blocked as "runner code
 check", and Resume continues it. Editing the runner's code in the main checkout has the same
 effect. After this change first lands, restart the runner by hand once: a daemon from before it
 never sets `BOARD_RUNNER_CODE`, so the guard refuses every call.
