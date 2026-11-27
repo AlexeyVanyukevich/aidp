@@ -249,6 +249,10 @@ export function decide(
     transcriptPath?: string
   },
 ): Verdict {
+  // Turned off for every process (CLAUDE_CODE_USE_POWERSHELL_TOOL=0); were it there, its commands
+  // would pass every rule written for Bash.
+  if (input.tool_name === 'PowerShell')
+    return deny('Only Bash runs commands in a run; the PowerShell tool is not allowed.')
   if (ctx.paused) return deny('The run is paused; end your turn.')
   const saved = savedResultsVerdict(input, ctx)
   if (saved !== null) return saved

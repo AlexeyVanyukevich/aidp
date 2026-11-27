@@ -111,6 +111,8 @@ describe('runProcess', () => {
         BOARD_RUN_DIR: runDir,
         BOARD_WORKTREE: input.worktree,
         BOARD_RUNNER_CODE: 'start-code',
+        // AC14: the PowerShell tool is off for every process.
+        CLAUDE_CODE_USE_POWERSHELL_TOOL: '0',
       }
       for (const [key, value] of Object.entries(expected)) {
         expect(lines).toContain(`${key}=${value}`)

@@ -21,6 +21,22 @@ const bash = (command: string) => ({ tool_name: 'Bash', tool_input: { command } 
 const edit = (file_path: string, tool_name = 'Edit') => ({ tool_name, tool_input: { file_path } })
 
 describe('the guard', () => {
+  // AC14: the PowerShell tool is turned off for every process; were it there, its commands would
+  // pass every rule written for Bash.
+  it.each(['spec', 'plan', 'build', 'verify', 'help', 'title', 'rephrase'])(
+    'AC14: refuses PowerShell in %s',
+    (phase) => {
+      const verdict = decide(
+        { tool_name: 'PowerShell', tool_input: { command: 'Get-ChildItem' } },
+        ctx(phase),
+      )
+      expect(verdict).toEqual({
+        allow: false,
+        reason: 'Only Bash runs commands in a run; the PowerShell tool is not allowed.',
+      })
+    },
+  )
+
   it.each([
     'git commit --no-verify -m "x"',
     'git commit -n -m "x"',

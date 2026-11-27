@@ -220,6 +220,9 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
         BOARD_RUN_DIR: input.runDir,
         BOARD_WORKTREE: input.worktree,
         BOARD_RUNNER_CODE: deps.runnerCode,
+        // Claude Code offers a PowerShell tool on Windows; the guard's command rules read Bash
+        // only, so it is turned off here and refused by the guard as well.
+        CLAUDE_CODE_USE_POWERSHELL_TOOL: '0',
       },
       stdio: ['ignore', 'pipe', 'pipe'],
       // Its own process group: Ctrl-C at the daemon's terminal reaches the daemon, which stops
