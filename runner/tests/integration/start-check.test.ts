@@ -79,7 +79,7 @@ describe('the start check', () => {
         (done) => {
           // Its own process group, so that a daemon which got past the check, and is now retrying
           // the recording server's 500s, dies with the test instead of outliving it.
-          const child = spawn(CLI_PATH, ['daemon'], {
+          const child = spawn(process.execPath, [CLI_PATH, 'daemon'], {
             env: env as NodeJS.ProcessEnv,
             detached: true,
           })

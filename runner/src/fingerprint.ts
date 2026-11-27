@@ -18,12 +18,12 @@ function tsFiles(base: string, dir: string): string[] {
 
 /**
  * The runner's code fingerprint: SHA-256 over the `.ts` files under `<runner>/src` and
- * `<runner>/bin/board-cli`, in sorted relative-path order, each as its path and its content.
+ * `<runner>/bin/board-cli.mjs`, in sorted relative-path order, each as its path and its content.
  * Read from disk as it is; no git call, since the guard computes it on every tool call.
  */
 export function runnerCode(dir: string = RUNNER_DIR): string {
   const root = realpathSync(dir)
-  const files = [...tsFiles(root, join(root, 'src')), join('bin', 'board-cli')].sort()
+  const files = [...tsFiles(root, join(root, 'src')), join('bin', 'board-cli.mjs')].sort()
   const hash = createHash('sha256')
   for (const file of files) {
     hash.update(file)

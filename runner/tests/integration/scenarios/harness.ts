@@ -206,7 +206,7 @@ export const state = async (taskId: string) =>
 
 // ── Slice 2: pauses, blocks and resumes ─────────────────────────────────────────────────────
 
-export const BOARD_CLI = join(import.meta.dirname, '../../../bin/board-cli')
+export const BOARD_CLI = join(import.meta.dirname, '../../../bin/board-cli.mjs')
 
 export const builds = (content: string, message = 'back off') => [
   { edit: 'src/retry.ts', content },
@@ -261,7 +261,7 @@ export function fleet(script: object, env: Record<string, string> = {}) {
     child: () => {
       // Its own process group: board-cli runs the daemon under tsx, as a child process, and a
       // runner dies only when the whole group does.
-      const child = spawn(BOARD_CLI, ['daemon'], {
+      const child = spawn(process.execPath, [BOARD_CLI, 'daemon'], {
         env: { ...process.env, ...vars, CLAIM_WAIT_MS: '200' },
         stdio: process.env.SCENARIO_DEBUG ? 'inherit' : 'ignore',
         detached: true,

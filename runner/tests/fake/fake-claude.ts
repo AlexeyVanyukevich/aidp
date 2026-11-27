@@ -38,7 +38,7 @@ const resumed = args.includes('--resume')
 const sessionId = resumed ? flag('--resume') : flag('--session-id')
 const prompt = flag('-p')
 const settings = JSON.parse(readFileSync(flag('--settings'), 'utf8')) as {
-  hooks: Record<string, { hooks: { command: string }[] }[]>
+  hooks: Record<string, { hooks: { command: string; args?: string[] }[] }[]>
 }
 
 const scriptPath = process.env.FAKE_CLAUDE_SCRIPT!
@@ -70,10 +70,11 @@ if (process.env.FAKE_CLAUDE_LOG)
     `${JSON.stringify({ agent, resumed, prompt, max_budget_usd: flag('--max-budget-usd') })}\n`,
   )
 
+/** A hook, run as Claude Code runs one in exec form: its `command` with its `args`, no shell. */
 function hook(event: string, input: object): string {
-  const command = settings.hooks[event]?.[0]?.hooks[0]?.command
-  if (command === undefined) return ''
-  return spawnSync('sh', ['-c', command], {
+  const entry = settings.hooks[event]?.[0]?.hooks[0]
+  if (entry === undefined) return ''
+  return spawnSync(entry.command, entry.args ?? [], {
     input: JSON.stringify({ cwd: process.cwd(), ...input }),
     encoding: 'utf8',
     env: process.env,

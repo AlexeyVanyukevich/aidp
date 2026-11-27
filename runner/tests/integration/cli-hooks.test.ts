@@ -15,6 +15,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { realExec } from '../../src/exec.js'
 import { runnerCode } from '../../src/fingerprint.js'
 import { Git } from '../../src/git.js'
+import { prepareRunDir } from '../../src/phases/run-dir.js'
 import { CLI_PATH } from '../../src/self.js'
 import { targetRepository, useTestGitIdentity } from './target-repo.js'
 
@@ -28,13 +29,45 @@ function call(args: string[], input: object, env: Record<string, string | undefi
     ...env,
   }
   for (const key of Object.keys(merged)) if (merged[key] === undefined) delete merged[key]
-  return spawnSync(CLI_PATH, args, {
+  return spawnSync(process.execPath, [CLI_PATH, ...args], {
     input: JSON.stringify(input),
     env: merged as Record<string, string>,
     encoding: 'utf8',
     cwd: tmpdir(),
   })
 }
+
+// AC6: the hook exactly as Claude Code's exec form starts it, on whichever OS the suite runs on.
+describe('the guard hook as the run directory writes it', () => {
+  it('AC6: refuses a Write of .env when spawned as command and args, with no shell', () => {
+    const runDir = mkdtempSync(join(tmpdir(), 'run-'))
+    const worktree = mkdtempSync(join(tmpdir(), 'wt-'))
+    prepareRunDir(runDir)
+    const settings = JSON.parse(readFileSync(join(runDir, 'settings.json'), 'utf8')) as {
+      hooks: { PreToolUse: { hooks: { command: string; args: string[] }[] }[] }
+    }
+    const entry = settings.hooks.PreToolUse[0]!.hooks[0]!
+    const result = spawnSync(entry.command, entry.args, {
+      input: JSON.stringify({
+        cwd: worktree,
+        tool_name: 'Write',
+        tool_input: { file_path: join(worktree, '.env'), content: 'SECRET=1' },
+      }),
+      env: {
+        ...process.env,
+        BOARD_RUNNER_CODE: CODE,
+        BOARD_RUN_DIR: runDir,
+        BOARD_PHASE: 'build',
+        BOARD_WORKTREE: worktree,
+      },
+      encoding: 'utf8',
+      shell: false,
+      cwd: worktree,
+    })
+    expect(result.status).toBe(0)
+    expect(JSON.parse(result.stdout).hookSpecificOutput.permissionDecision).toBe('deny')
+  })
+})
 
 describe('board-cli as a hook', () => {
   const runDir = mkdtempSync(join(tmpdir(), 'run-'))
@@ -549,7 +582,7 @@ describe('board-cli guard when it cannot check a call', () => {
     for (const f of FILES) rmSync(join(runDir, f), { force: true })
     for (const [name, text] of Object.entries(row.files ?? {}))
       writeFileSync(join(runDir, name), text)
-    const result = spawnSync(CLI_PATH, ['guard'], {
+    const result = spawnSync(process.execPath, [CLI_PATH, 'guard'], {
       input: row.stdin ?? JSON.stringify(row.input ?? BASH),
       env: { ...process.env, ...base, ...row.env },
       encoding: 'utf8',
@@ -573,7 +606,7 @@ describe('board-cli guard when it cannot check a call', () => {
 
   it('AC9: a well-formed plan still denies an unplanned edit', () => {
     writeFileSync(join(runDir, 'allowed-files.json'), JSON.stringify(['src/retry.ts']))
-    const result = spawnSync(CLI_PATH, ['guard'], {
+    const result = spawnSync(process.execPath, [CLI_PATH, 'guard'], {
       input: JSON.stringify({ ...EDIT, tool_input: { file_path: join(runDir, 'src/other.ts') } }),
       env: { ...process.env, ...base },
       encoding: 'utf8',

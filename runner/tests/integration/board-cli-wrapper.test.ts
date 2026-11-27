@@ -1,6 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process'
 import {
-  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -13,73 +12,119 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { CLI_PATH } from '../../src/self.js'
 
-/** A copy of the wrapper beside a stand-in `tsx` that echoes stdin, writes to stderr and exits. */
-function standIn(status: number): string {
+/** How a stand-in root's `tsx` behaves: a loader that does nothing, one that throws, or none. */
+type Loader = 'quiet' | 'throws' | 'missing'
+
+/**
+ * A copy of `board-cli.mjs` in a stand-in root, beside a stand-in `node_modules/tsx` and a
+ * `runner/src/cli.ts` whose body is given. Node runs the `.ts` by stripping its types, so the
+ * stand-in needs no real tsx. Returns the copy and the root.
+ */
+function standIn(cli: string, loader: Loader = 'quiet'): { wrapper: string; root: string } {
   const root = mkdtempSync(join(tmpdir(), 'wrapper-'))
   mkdirSync(join(root, 'runner/bin'), { recursive: true })
-  mkdirSync(join(root, 'node_modules/.bin'), { recursive: true })
-  const wrapper = join(root, 'runner/bin/board-cli')
+  mkdirSync(join(root, 'runner/src'), { recursive: true })
+  const wrapper = join(root, 'runner/bin/board-cli.mjs')
   copyFileSync(CLI_PATH, wrapper)
-  chmodSync(wrapper, 0o755)
-  const tsx = join(root, 'node_modules/.bin/tsx')
-  writeFileSync(tsx, `#!/bin/sh\ncat\necho "stand-in stderr" >&2\nexit ${status}\n`)
-  chmodSync(tsx, 0o755)
-  return wrapper
+  writeFileSync(join(root, 'runner/src/cli.ts'), cli)
+  if (loader !== 'missing') {
+    mkdirSync(join(root, 'node_modules/tsx'), { recursive: true })
+    writeFileSync(
+      join(root, 'node_modules/tsx/package.json'),
+      JSON.stringify({ name: 'tsx', type: 'module', exports: { '.': './loader.mjs' } }),
+    )
+    writeFileSync(
+      join(root, 'node_modules/tsx/loader.mjs'),
+      loader === 'throws' ? "throw new Error('stand-in loader failed')\n" : '',
+    )
+  }
+  return { wrapper, root }
 }
 
-interface Row {
-  name: string
-  args: string[]
-  exits: number
-  status: number
-}
-const ROWS: Row[] = [
-  { name: 'guard failing with 1 exits 2', args: ['guard'], exits: 1, status: 2 },
-  { name: 'guard succeeding exits 0', args: ['guard'], exits: 0, status: 0 },
-  { name: 'event failing with 1 exits 1', args: ['event', 'PostToolUse'], exits: 1, status: 1 },
-]
+/** A stand-in `cli.ts` that copies stdin to stdout, writes to stderr and exits with `status`. */
+const echoing = (status: number) => `import { readFileSync } from 'node:fs'
+process.stdout.write(readFileSync(0, 'utf8'))
+process.stderr.write('stand-in stderr\\n')
+process.exit(${status})
+`
 
-describe('the board-cli wrapper', () => {
-  it.each(ROWS)('AC7: $name', ({ args, exits, status }) => {
-    const result = spawnSync(standIn(exits), args, { input: 'piped input', encoding: 'utf8' })
+const run = (wrapper: string, args: string[], env: NodeJS.ProcessEnv = process.env) =>
+  spawnSync(process.execPath, [wrapper, ...args], {
+    input: 'piped input',
+    encoding: 'utf8',
+    env,
+  })
+
+describe('board-cli.mjs', () => {
+  interface Row {
+    name: string
+    args: string[]
+    exits: number
+    loader?: Loader
+    status: number
+  }
+  const ROWS: Row[] = [
+    { name: 'guard failing with 1 exits 2', args: ['guard'], exits: 1, status: 2 },
+    { name: 'guard succeeding exits 0', args: ['guard'], exits: 0, status: 0 },
+    { name: 'event failing with 1 exits 1', args: ['event', 'PostToolUse'], exits: 1, status: 1 },
+    { name: 'event succeeding exits 0', args: ['event', 'PostToolUse'], exits: 0, status: 0 },
+  ]
+  it.each(ROWS)('$name', ({ args, exits, status }) => {
+    const { wrapper } = standIn(echoing(exits))
+    const result = run(wrapper, args)
     expect(result.status).toBe(status)
     expect(result.stdout).toBe('piped input')
     expect(result.stderr).toContain('stand-in stderr')
   })
+
+  // AC1: a guard whose TypeScript cannot load refuses the call, however the load fails.
+  const LOAD_FAILURES: { name: string; loader: Loader; cli: string | null }[] = [
+    { name: 'the loader throws', loader: 'throws', cli: echoing(0) },
+    { name: 'tsx is missing', loader: 'missing', cli: echoing(0) },
+    { name: 'the runner does not parse', loader: 'quiet', cli: 'this is not { valid\n' },
+  ]
+  it.each(LOAD_FAILURES)('AC1: guard exits 2 when $name', ({ loader, cli }) => {
+    const { wrapper } = standIn(cli ?? '', loader)
+    expect(run(wrapper, ['guard']).status).toBe(2)
+  })
+
+  it('starts as a node script from any working directory', () => {
+    const { wrapper } = standIn(echoing(0))
+    const result = spawnSync(process.execPath, [wrapper, 'event', 'SubagentStop'], {
+      cwd: tmpdir(),
+      input: 'x',
+      encoding: 'utf8',
+    })
+    expect(result.status).toBe(0)
+  })
 })
 
 /**
- * A copy of the wrapper beside a stand-in `tsx` that runs a scripted sequence of exit statuses,
- * one per call (the last repeats), logging each call to `calls`. `body` runs before the exit.
+ * A stand-in daemon that exits with a scripted sequence of statuses, one per start (the last
+ * repeats), logging each start to `calls`. `body` runs before the exit.
  */
-function scripted(statuses: number[], body: string | ((wrapper: string) => string) = '') {
-  const wrapper = standIn(0)
-  const root = join(wrapper, '../../..')
-  const calls = join(root, 'calls')
-  const tsx = join(root, 'node_modules/.bin/tsx')
+function scripted(statuses: number[], body: string | ((root: string) => string) = '') {
+  const holder = standIn('')
+  const calls = join(holder.root, 'calls')
   writeFileSync(
-    tsx,
-    `#!/bin/sh
-echo call >> "${calls}"
-n=$(wc -l < "${calls}" | tr -d ' ')
-${typeof body === 'string' ? body : body(wrapper)}
-set -- ${statuses.join(' ')}
-i=1
-for s in "$@"; do
-  if [ "$i" -eq "$n" ] || [ "$i" -eq "$#" ]; then exit "$s"; fi
-  i=$((i + 1))
-done
+    join(holder.root, 'runner/src/cli.ts'),
+    `import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
+appendFileSync(${JSON.stringify(calls)}, 'call\\n')
+const n = readFileSync(${JSON.stringify(calls)}, 'utf8').trim().split('\\n').length
+const statuses = ${JSON.stringify(statuses)}
+${typeof body === 'string' ? body : body(holder.root)}
+process.exit(statuses[Math.min(n, statuses.length) - 1])
 `,
   )
-  chmodSync(tsx, 0o755)
   const count = () =>
     existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').length : 0
-  return { wrapper, count }
+  return { wrapper: holder.wrapper, root: holder.root, count }
 }
 
 const FAST = { ...process.env, BOARD_CLI_RETRY_SECONDS: '0' }
+const SLEEP = 'await new Promise((done) => setTimeout(done, 30_000))'
 
-describe('the board-cli wrapper running the daemon', () => {
+describe('board-cli.mjs running the daemon', () => {
   interface Sequence {
     name: string
     statuses: number[]
@@ -95,12 +140,12 @@ describe('the board-cli wrapper running the daemon', () => {
       statuses: [75, 1, 0],
       calls: 3,
       status: 0,
-      stderr: "board-cli: the runner's code did not start (exit 1)",
+      stderr: "board-cli: the runner's code did not start (exit 1); retrying in",
     },
   ]
-  it.each(SEQUENCES)('AC15: $name', (row) => {
+  it.each(SEQUENCES)('AC2: $name', (row) => {
     const { wrapper, count } = scripted(row.statuses)
-    const result = spawnSync(wrapper, ['daemon'], { encoding: 'utf8', env: FAST })
+    const result = run(wrapper, ['daemon'], FAST)
     expect(count()).toBe(row.calls)
     expect(result.status).toBe(row.status)
     if (row.stderr !== null) expect(result.stderr).toContain(row.stderr)
@@ -109,72 +154,69 @@ describe('the board-cli wrapper running the daemon', () => {
 
   it('retries every later failure, not only the first after a restart', () => {
     const { wrapper, count } = scripted([75, 1, 2, 0])
-    const result = spawnSync(wrapper, ['daemon'], { encoding: 'utf8', env: FAST })
+    const result = run(wrapper, ['daemon'], FAST)
     expect(count()).toBe(4)
     expect(result.stderr).toContain('(exit 1)')
     expect(result.stderr).toContain('(exit 2)')
   })
 
-  // AC16: the signal goes to the wrapper's process group, as ./run stop and Ctrl-C send it.
-  const SIGNALS: { name: string; statuses: number[]; body: string; signal: NodeJS.Signals }[] = [
-    {
-      name: 'SIGTERM while the stand-in sleeps',
-      statuses: [0],
-      body: 'sleep 30',
-      signal: 'SIGTERM',
-    },
-    { name: 'SIGINT while the stand-in sleeps', statuses: [0], body: 'sleep 30', signal: 'SIGINT' },
-    {
-      name: 'SIGTERM during the wait after 75, 1',
-      statuses: [75, 1],
-      body: '',
-      signal: 'SIGTERM',
-    },
-  ]
-  it.each(SIGNALS)('AC16: $name ends the wrapper and starts nothing', async (row) => {
-    const { wrapper, count } = scripted(row.statuses, row.statuses.length > 1 ? '' : row.body)
-    const during = row.statuses.length > 1
-    const child = spawn(wrapper, ['daemon'], {
-      detached: true,
-      stdio: 'ignore',
-      env: { ...process.env, BOARD_CLI_RETRY_SECONDS: during ? '30' : '0' },
-    })
-    const ended = new Promise<void>((done) => child.on('close', () => done()))
-    const reached = during ? 2 : 1
-    for (let i = 0; i < 200 && count() < reached; i++) await new Promise((r) => setTimeout(r, 25))
-    await new Promise((r) => setTimeout(r, 200))
-    const before = count()
-    process.kill(-child.pid!, row.signal)
-    await ended
-    await new Promise((r) => setTimeout(r, 300))
-    expect(count()).toBe(before)
-  })
-
-  it('passes a SIGTERM sent to the wrapper alone on to the daemon, which ends the wrapper', async () => {
-    const { wrapper, count } = scripted(
-      [0],
-      (path) =>
-        `trap 'echo stopped > "${join(path, '../../../stopped')}"; exit 0' TERM; sleep 30 & wait`,
-    )
-    const child = spawn(wrapper, ['daemon'], { stdio: 'ignore' })
-    const ended = new Promise<number | null>((done) => child.on('close', (code) => done(code)))
-    for (let i = 0; i < 200 && count() < 1; i++) await new Promise((r) => setTimeout(r, 25))
-    await new Promise((r) => setTimeout(r, 200))
-    child.kill('SIGTERM')
-    expect(await ended).toBe(0)
-    expect(count()).toBe(1)
-    expect(existsSync(join(wrapper, '../../../stopped'))).toBe(true)
-  })
-
-  it('AC17: still starts the stand-in a second time when the first call rewrites the wrapper', () => {
+  it('still starts the daemon a second time when the first start rewrites the wrapper', () => {
     const { wrapper, count } = scripted(
       [75, 0],
-      (path) =>
-        `if [ "$n" -eq 1 ]; then printf '#!/bin/sh\\necho rewritten >&2\\nexit 99\\n' > "${path}"; fi`,
+      (root) =>
+        `if (n === 1) writeFileSync(${JSON.stringify(join(root, 'runner/bin/board-cli.mjs'))}, "console.error('rewritten'); process.exit(99)\\n")`,
     )
-    const result = spawnSync(wrapper, ['daemon'], { encoding: 'utf8', env: FAST })
+    const result = run(wrapper, ['daemon'], FAST)
     expect(count()).toBe(2)
     expect(result.status).toBe(0)
     expect(result.stderr).not.toContain('rewritten')
   })
+
+  // AC3, as far as a test can take it: process groups and SIGTERM exist only on macOS and Ubuntu.
+  // The signal goes to the wrapper's process group, as ./run stop and Ctrl-C send it.
+  const SIGNALS: { name: string; statuses: number[]; body: string; signal: NodeJS.Signals }[] = [
+    { name: 'SIGTERM while the daemon runs', statuses: [0], body: SLEEP, signal: 'SIGTERM' },
+    { name: 'SIGINT while the daemon runs', statuses: [0], body: SLEEP, signal: 'SIGINT' },
+    { name: 'SIGTERM during the wait after 75, 1', statuses: [75, 1], body: '', signal: 'SIGTERM' },
+  ]
+  it.skipIf(process.platform === 'win32').each(SIGNALS)(
+    'AC3: $name ends the wrapper and starts nothing',
+    async (row) => {
+      const { wrapper, count } = scripted(row.statuses, row.body)
+      const during = row.statuses.length > 1
+      const child = spawn(process.execPath, [wrapper, 'daemon'], {
+        detached: true,
+        stdio: 'ignore',
+        env: { ...process.env, BOARD_CLI_RETRY_SECONDS: during ? '30' : '0' },
+      })
+      const ended = new Promise<void>((done) => child.on('close', () => done()))
+      const reached = during ? 2 : 1
+      for (let i = 0; i < 200 && count() < reached; i++) await new Promise((r) => setTimeout(r, 25))
+      await new Promise((r) => setTimeout(r, 200))
+      const before = count()
+      process.kill(-child.pid!, row.signal)
+      await ended
+      await new Promise((r) => setTimeout(r, 300))
+      expect(count()).toBe(before)
+    },
+  )
+
+  it.skipIf(process.platform === 'win32')(
+    'AC3: passes a SIGTERM sent to the wrapper alone on to the daemon, which ends the wrapper',
+    async () => {
+      const { wrapper, root, count } = scripted(
+        [0],
+        (at) =>
+          `process.on('SIGTERM', () => { writeFileSync(${JSON.stringify(join(at, 'stopped'))}, ''); process.exit(0) })\n${SLEEP}`,
+      )
+      const child = spawn(process.execPath, [wrapper, 'daemon'], { stdio: 'ignore' })
+      const ended = new Promise<number | null>((done) => child.on('close', (code) => done(code)))
+      for (let i = 0; i < 200 && count() < 1; i++) await new Promise((r) => setTimeout(r, 25))
+      await new Promise((r) => setTimeout(r, 200))
+      child.kill('SIGTERM')
+      expect(await ended).toBe(0)
+      expect(count()).toBe(1)
+      expect(existsSync(join(root, 'stopped'))).toBe(true)
+    },
+  )
 })

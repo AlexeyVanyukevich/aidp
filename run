@@ -32,7 +32,7 @@ BOARD_PARTS="runner server web"
 # The board's processes by what they run: the server and web parts start through npm, the runner
 # through runner/bin/board-cli. Anchored,
 # so that `vitest` is not Vite.
-BOARD_COMMANDS='src/server\.ts( |$)|node_modules/\.bin/vite( |$)|src/cli\.ts daemon( |$)|board-cli daemon( |$)'
+BOARD_COMMANDS='src/server\.ts( |$)|node_modules/\.bin/vite( |$)|src/cli\.ts daemon( |$)|board-cli\.mjs daemon( |$)'
 
 # ── preflight ────────────────────────────────────────────────────────────────
 

@@ -637,7 +637,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   )
   await waitForHealth(PORT)
   const runner = labelled(
-    spawn(join(REPO, 'runner/bin/board-cli'), ['daemon'], {
+    spawn(process.execPath, [join(REPO, 'runner/bin/board-cli.mjs'), 'daemon'], {
       cwd: REPO,
       env: {
         ...process.env,

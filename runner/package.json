@@ -6,10 +6,10 @@
     "node": ">=24.0.0"
   },
   "bin": {
-    "board-cli": "bin/board-cli"
+    "board-cli": "bin/board-cli.mjs"
   },
   "scripts": {
-    "daemon": "bin/board-cli daemon",
+    "daemon": "node bin/board-cli.mjs daemon",
     "test": "vitest run"
   },
   "devDependencies": {

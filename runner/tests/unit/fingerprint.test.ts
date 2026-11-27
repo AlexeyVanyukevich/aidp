@@ -12,7 +12,7 @@ function copy(): string {
   mkdirSync(join(dir, 'node_modules'))
   writeFileSync(join(dir, 'src', 'a.ts'), 'a')
   writeFileSync(join(dir, 'src', 'sub', 'b.ts'), 'b')
-  writeFileSync(join(dir, 'bin', 'board-cli'), '#!/bin/sh')
+  writeFileSync(join(dir, 'bin', 'board-cli.mjs'), '#!/usr/bin/env node')
   writeFileSync(join(dir, 'tests', 't.ts'), 't')
   return dir
 }
@@ -29,9 +29,14 @@ const rows: { name: string; edit: (dir: string) => void; changes: boolean }[] = 
     changes: true,
   },
   {
-    name: 'bin/board-cli changes',
-    edit: (d) => writeFileSync(join(d, 'bin', 'board-cli'), 'x'),
+    name: 'AC4: bin/board-cli.mjs changes',
+    edit: (d) => writeFileSync(join(d, 'bin', 'board-cli.mjs'), 'x'),
     changes: true,
+  },
+  {
+    name: 'AC4: a leftover bin/board-cli is not hashed',
+    edit: (d) => writeFileSync(join(d, 'bin', 'board-cli'), '#!/bin/sh'),
+    changes: false,
   },
   {
     name: 'a .DS_Store is added',

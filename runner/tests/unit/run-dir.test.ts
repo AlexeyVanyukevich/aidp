@@ -17,6 +17,7 @@ import {
   writeMark,
   writeUntested,
 } from '../../src/phases/run-dir.js'
+import { CLI_PATH } from '../../src/self.js'
 
 const ENTRIES = [{ path: 'a/migrations/004_x.ts', content: 'a => <b> & c\r\n\n' }]
 const READERS = {
@@ -155,8 +156,24 @@ describe('prepareRunDir settings', () => {
     name: string
     env: Record<string, string | undefined>
     rule: string
+    platform?: NodeJS.Platform
+    home?: string
   }
   const rows: Row[] = [
+    {
+      name: 'AC13: Windows, dir unset',
+      env: {},
+      platform: 'win32',
+      home: 'C:\\Users\\u',
+      rule: 'Read(//c/Users/u/.claude/projects/**/tool-results/**)',
+    },
+    {
+      name: 'AC13: Windows, dir set with forward slashes and a trailing one',
+      env: { CLAUDE_CONFIG_DIR: 'D:/cfg/claude/' },
+      platform: 'win32',
+      home: 'C:\\Users\\u',
+      rule: 'Read(//d/cfg/claude/projects/**/tool-results/**)',
+    },
     {
       name: 'dir set',
       env: { CLAUDE_CONFIG_DIR: '/tmp/cfg' },
@@ -168,7 +185,7 @@ describe('prepareRunDir settings', () => {
       rule: 'Read(//tmp/cfg/projects/**/tool-results/**)',
     },
     {
-      name: 'dir unset',
+      name: 'AC13: dir unset',
       env: {},
       rule: 'Read(//home/u/.claude/projects/**/tool-results/**)',
     },
@@ -178,10 +195,10 @@ describe('prepareRunDir settings', () => {
       rule: 'Read(//home/u/.claude/projects/**/tool-results/**)',
     },
   ]
-  it.each(rows)('writes one rule: $name', ({ env, rule }) => {
+  it.each(rows)('writes one rule: $name', ({ env, rule, platform, home }) => {
     const dir = mkdtempSync(join(tmpdir(), 'run-dir-'))
     try {
-      prepareRunDir(dir, env, '/home/u')
+      prepareRunDir(dir, env, home ?? '/home/u', platform ?? 'linux')
       const settings = JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8'))
       expect(settings.permissions).toEqual({ allow: [rule] })
       expect(settings.attribution).toEqual({ commit: '', pr: '' })
@@ -192,14 +209,34 @@ describe('prepareRunDir settings', () => {
         'SubagentStart',
         'SubagentStop',
       ])
-      expect(settings.hooks.PostToolUseFailure).toEqual([
-        {
-          matcher: '*',
-          hooks: [
-            { type: 'command', command: expect.stringMatching(/ event PostToolUseFailure$/) },
-          ],
-        },
-      ])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('AC5: writes every hook in exec form, and only the guard fails closed', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'run-dir-'))
+    try {
+      prepareRunDir(dir, {}, '/home/u', 'linux')
+      const { hooks } = JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8')) as {
+        hooks: Record<string, { hooks: Record<string, unknown>[] }[]>
+      }
+      const written = Object.fromEntries(
+        Object.entries(hooks).map(([event, entries]) => [event, entries[0]?.hooks[0]]),
+      )
+      const exec = (args: string[], block: boolean) => ({
+        type: 'command',
+        command: process.execPath,
+        args: [CLI_PATH, ...args],
+        ...(block ? { onFailure: 'block' } : {}),
+      })
+      expect(written).toEqual({
+        PreToolUse: exec(['guard'], true),
+        PostToolUse: exec(['event', 'PostToolUse'], false),
+        PostToolUseFailure: exec(['event', 'PostToolUseFailure'], false),
+        SubagentStart: exec(['event', 'SubagentStart'], false),
+        SubagentStop: exec(['event', 'SubagentStop'], false),
+      })
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
