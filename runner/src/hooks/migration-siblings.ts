@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { childEnv } from '../child-env.js'
 
 /** Runs `git` with these arguments in `cwd` and returns its output; throws when git fails. */
 export type GitRun = (cwd: string, args: string[]) => string
@@ -9,6 +10,8 @@ const defaultGit: GitRun = (cwd, args) =>
   execFileSync('git', ['-C', cwd, ...args], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],
+    env: childEnv(process.env),
+    windowsHide: true,
   })
 
 /**

@@ -15,9 +15,10 @@ export const realExec: Exec = (cmd, args, options = {}) =>
       args,
       {
         cwd: options.cwd,
-        env: childEnv(process.env),
         timeout: options.timeoutMs ?? 120_000,
         maxBuffer: 50 * 1024 * 1024,
+        env: childEnv(process.env),
+        windowsHide: true,
       },
       (error, stdout, stderr) => {
         const code = error === null ? 0 : typeof error.code === 'number' ? error.code : 1
