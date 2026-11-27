@@ -168,8 +168,10 @@ describe('board-cli.mjs running the daemon', () => {
       timeout: 3_000,
     })
     expect(result.stderr).toContain(`retrying in ${waits ? 10 : 0} s`)
-    // A wait of 10 s outlasts the 3 s the test allows; no wait ends well inside it.
-    expect(result.signal === 'SIGTERM').toBe(waits)
+    // With no wait the third start exits 0 well inside the 3 s the test allows. A wait of 10 s
+    // outlasts them: the timeout stops the wrapper, which on macOS and Ubuntu catches the SIGTERM
+    // and exits 143, and on Windows is ended outright.
+    expect(result.status === 0).toBe(!waits)
   })
 
   it('retries every later failure, not only the first after a restart', () => {
