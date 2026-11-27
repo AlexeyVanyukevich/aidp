@@ -59,7 +59,8 @@ async function guard() {
 }
 
 async function daemon() {
-  const waitSeconds = Number(process.env.BOARD_CLI_RETRY_SECONDS ?? '10')
+  // Empty, as a blank line in .env leaves it, is the default too.
+  const waitSeconds = Number(process.env.BOARD_CLI_RETRY_SECONDS || '10')
   let restarted = false
   let stopping = false
   let wake = null

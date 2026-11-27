@@ -152,6 +152,26 @@ describe('board-cli.mjs running the daemon', () => {
     else expect(result.stderr).not.toContain('did not start')
   })
 
+  // An empty value, as a blank line in .env gives, is the default, as `${VAR:-10}` made it in sh.
+  it.each([
+    { name: 'unset', value: undefined, waits: true },
+    { name: 'empty', value: '', waits: true },
+    { name: '0', value: '0', waits: false },
+  ])('BOARD_CLI_RETRY_SECONDS $name: waits between retries is $waits', ({ value, waits }) => {
+    const { wrapper } = scripted([75, 1], 'if (n >= 3) process.exit(0)')
+    const env: NodeJS.ProcessEnv = { ...process.env }
+    delete env.BOARD_CLI_RETRY_SECONDS
+    if (value !== undefined) env.BOARD_CLI_RETRY_SECONDS = value
+    const result = spawnSync(process.execPath, [wrapper, 'daemon'], {
+      encoding: 'utf8',
+      env,
+      timeout: 3_000,
+    })
+    expect(result.stderr).toContain(`retrying in ${waits ? 10 : 0} s`)
+    // A wait of 10 s outlasts the 3 s the test allows; no wait ends well inside it.
+    expect(result.signal === 'SIGTERM').toBe(waits)
+  })
+
   it('retries every later failure, not only the first after a restart', () => {
     const { wrapper, count } = scripted([75, 1, 2, 0])
     const result = run(wrapper, ['daemon'], FAST)
