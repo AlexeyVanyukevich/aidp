@@ -248,6 +248,68 @@ describe('board-cli as a hook', () => {
   )
 })
 
+describe('board-cli event PostToolUseFailure', () => {
+  const runDir = mkdtempSync(join(tmpdir(), 'run-'))
+  const env = {
+    BOARD_URL: 'http://127.0.0.1:9',
+    BOARD_RUN_TOKEN: 't',
+    BOARD_RUN_ID: '00000000-0000-4000-8000-000000000001',
+    BOARD_PHASE_ID: '00000000-0000-4000-8000-000000000002',
+    BOARD_PHASE: 'build',
+    BOARD_AGENT: 'builder',
+    BOARD_RUN_DIR: runDir,
+    BOARD_WORKTREE: runDir,
+  }
+  const buffered = () =>
+    readFileSync(join(runDir, 'events.ndjson'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l))
+  const failing = (tool_name: string, error: string) => ({
+    tool_name,
+    tool_input: { command: 'npm test' },
+    error,
+    is_interrupt: false,
+  })
+
+  it('buffers one error tool call, writes nothing and exits 0', () => {
+    const result = call(['event', 'PostToolUseFailure'], failing('Bash', 'Exit code 1\nboom'), env)
+    expect(result.status).toBe(0)
+    expect(result.stdout).toBe('')
+    expect(buffered()).toEqual([
+      expect.objectContaining({ type: 'tool_call', tool: 'Bash', status: 'error' }),
+    ])
+  })
+
+  it('writes no paused marker for a refused request_approval', () => {
+    const result = call(
+      ['event', 'PostToolUseFailure'],
+      failing('mcp__board__request_approval', 'Paused: end your turn now.'),
+      env,
+    )
+    expect(result.status).toBe(0)
+    expect(existsSync(join(runDir, 'paused'))).toBe(false)
+  })
+
+  it('writes no help-saved marker for a save_help_result', () => {
+    const result = call(
+      ['event', 'PostToolUseFailure'],
+      failing('mcp__board__save_help_result', 'Saved. Thanks.'),
+      env,
+    )
+    expect(result.status).toBe(0)
+    expect(existsSync(join(runDir, 'help-saved'))).toBe(false)
+  })
+
+  it('stays silent when a changed path breaks allowed-files.json', () => {
+    writeFileSync(join(runDir, 'allowed-files.json'), JSON.stringify(['src/retry.ts']))
+    writeFileSync(join(runDir, 'notes.txt'), 'x\n')
+    const result = call(['event', 'PostToolUseFailure'], failing('Bash', 'Exit code 1'), env)
+    expect(result.status).toBe(0)
+    expect(result.stdout).toBe('')
+  })
+})
+
 describe('board-cli feedback on a Bash call in Build', () => {
   beforeAll(useTestGitIdentity)
 

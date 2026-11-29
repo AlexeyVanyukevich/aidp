@@ -29,6 +29,7 @@ export function prepareRunDir(
         hooks: {
           PreToolUse: [{ matcher: '*', hooks: [command('guard')] }],
           PostToolUse: [{ matcher: '*', hooks: [command('event PostToolUse')] }],
+          PostToolUseFailure: [{ matcher: '*', hooks: [command('event PostToolUseFailure')] }],
           SubagentStart: [{ hooks: [command('event SubagentStart')] }],
           SubagentStop: [{ hooks: [command('event SubagentStop')] }],
         },
