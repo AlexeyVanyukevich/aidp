@@ -192,7 +192,9 @@ to a delivery run’s Build phase; nothing was saved.`. Each failing run is chec
   the same phase replacing the earlier, Builds that share an attempt folded together, groups ordered
   by attempt. A command longer than the hook's 4,096-character cut cannot be proved, and an event
   still buffered by the runner can cause a `no Bash call` refusal that a retry after another tool
-  call clears. Nothing on the card shows the report.
+  call clears. A failing command's run counts as proof once its `tool_call` event is on the board,
+  whether the call succeeded or exited non-zero (the runner records both; see the events passage
+  in "What the runner reports"). Nothing on the card shows the report.
 
 The tools fold case: `project` and `key` are upper-cased before they are checked, so `zlr` finds
 ZLR, and every key in a reply is upper case. The HTTP routes do not fold case: `GET
@@ -1639,7 +1641,8 @@ the paths of the worktree in `BOARD_WORKTREE`, resolved to its real path, whatev
 call ended in (`changedPaths` runs every listing at the git top level, so untracked paths cover the
 whole worktree). The one board failure it does report: when the phase, tool and run-directory
 files call for the check but the variable is unset, empty or does not resolve, it blocks with a
-reason saying the files check could not run, naming `BOARD_WORKTREE`.
+reason saying the files check could not run, naming `BOARD_WORKTREE`. A `Bash` call that fails
+(exits non-zero) fires `PostToolUseFailure`, not `PostToolUse`, and gets no files check.
 
 _A git failure._ A `GitError` in the gate blocks the run at the `tests` stage with `step_failed`;
 the test command does not run, and Resume runs the gate again.
@@ -1811,7 +1814,7 @@ result; the remainder of each process's `modelUsage`, beyond the session's previ
 `claude-code` event. While the board is unreachable, events wait in the run directory's
 `events.ndjson` and replay in order. The runner's own events travel with the token the runner
 issues at the start of its carry (12 hours), never a phase's token; a phase's process gets its
-own, retired when it ends. A Build's `Bash` `tool_call` events carry `output_tail` in their payload: the call's stdout, then a newline and stderr when it has any, cut to its last 65,536 characters (no other tool or phase gets it). The Timeline prints a step's whole payload in the step's collapsed details, so a Build `Bash` step there shows its `output_tail` too. The runner's `tool_call` payload otherwise holds the tool use id and the input, cut at 4,096 characters. Every request the runner makes times out — a claim's wait
+own, retired when it ends. A Build's `Bash` `tool_call` events carry `output_tail` in their payload: the call's stdout, then a newline and stderr when it has any, cut to its last 65,536 characters (no other tool or phase gets it). The Timeline prints a step's whole payload in the step's collapsed details, so a Build `Bash` step there shows its `output_tail` too. The runner also registers `PostToolUseFailure` for every tool (`board-cli event PostToolUseFailure`) and records each failed call as a `tool_call` with status `error`; it writes no pause or help marker and runs no files check. A failing Build `Bash` call's `output_tail` is the hook input's `error` text (for Claude Code 2.1.287: `Exit code <n>`, then the stdout and stderr lines), cut to its last 65,536 characters as a successful call's is; no other tool or phase gets it. Claude Code itself cuts a very long `error` before the hook sees it: a call printing about 80,000 characters arrived as 10,040 characters that kept the start of the output and lost the middle and end, so the failing line of such a call is not kept and `save_build_report` refuses it as `NOT_KEPT`. A call denied by the guard fires neither hook. A refused MCP tool call (`isError: true`) fires `PostToolUseFailure`, with the tool's reply text as `error`, so a refused `save_build_report` is recorded as a failed call. The runner's `tool_call` payload otherwise holds the tool use id and the input, cut at 4,096 characters. Every request the runner makes times out — a claim's wait
 plus 10 seconds, 30 seconds otherwise — and is retried.
 
 ## Costs
