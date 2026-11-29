@@ -979,6 +979,7 @@ describe('save_build_report', () => {
     tool: string
     command: string
     output_tail: string
+    status: 'ok' | 'error'
   }
   const CMD = 'npx vitest run tests/unit/x.test.ts'
   const FAILING = 'AssertionError: expected 1 to be 2'
@@ -987,6 +988,7 @@ describe('save_build_report', () => {
     tool: 'Bash',
     command: CMD,
     output_tail,
+    status: 'ok',
     ...over,
   })
   const failing = (over: Record<string, unknown> = {}) => ({
@@ -1038,7 +1040,7 @@ describe('save_build_report', () => {
           model: null,
           tool: event.tool,
           target: event.command.slice(0, 200),
-          status: 'ok',
+          status: event.status,
           duration_ms: 1,
           input: 0,
           output: 0,
@@ -1084,6 +1086,12 @@ describe('save_build_report', () => {
           changed_assertions: true,
         }),
       ],
+      result: { saved: 1 },
+    },
+    {
+      name: 'a failing run whose only Bash event has status error',
+      events: [ran(`Exit code 1\n${FAILING}`, { status: 'error' })],
+      tests: [failing()],
       result: { saved: 1 },
     },
     { name: 'a reason with no Bash event', events: [], tests: [reason], result: { saved: 1 } },
