@@ -188,8 +188,17 @@ describe('prepareRunDir settings', () => {
       expect(Object.keys(settings.hooks)).toEqual([
         'PreToolUse',
         'PostToolUse',
+        'PostToolUseFailure',
         'SubagentStart',
         'SubagentStop',
+      ])
+      expect(settings.hooks.PostToolUseFailure).toEqual([
+        {
+          matcher: '*',
+          hooks: [
+            { type: 'command', command: expect.stringMatching(/ event PostToolUseFailure$/) },
+          ],
+        },
       ])
     } finally {
       rmSync(dir, { recursive: true, force: true })

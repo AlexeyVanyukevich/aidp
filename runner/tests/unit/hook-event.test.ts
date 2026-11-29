@@ -1,7 +1,62 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { hookToEvent, pausedBy, savedBy } from '../../src/hooks/hook-event.js'
 
 const ctx = { runId: 'r', phaseId: 'p', agent: 'builder' }
+
+const FIXTURE = JSON.parse(
+  readFileSync(new URL('../fixtures/post-tool-use-failure-bash.json', import.meta.url), 'utf8'),
+) as Record<string, unknown>
+
+describe('hookToEvent for PostToolUseFailure', () => {
+  const failure = (over: Record<string, unknown>) => ({ ...FIXTURE, ...over })
+  const { error: _error, ...NO_ERROR } = FIXTURE
+  const read = { tool_name: 'Read', tool_input: { file_path: 'x' }, error: 'File does not exist.' }
+  it.each([
+    {
+      name: 'the input captured from Claude Code 2.1.287',
+      phase: 'build',
+      input: FIXTURE,
+      tail: FIXTURE.error as string,
+      target: 'echo OUTLINE_STDOUT; echo ERRLINE_STDERR >&2; exit 1',
+      tool: 'Bash',
+    },
+    {
+      name: 'an error of 70,000 characters',
+      phase: 'build',
+      input: failure({ error: `${'a'.repeat(4_464)}${'b'.repeat(65_536)}` }),
+      tail: 'b'.repeat(65_536),
+      tool: 'Bash',
+    },
+    { name: 'no error string', phase: 'build', input: NO_ERROR, tail: '', tool: 'Bash' },
+    {
+      name: 'a Bash call in Verify',
+      phase: 'verify',
+      input: FIXTURE,
+      tail: undefined,
+      tool: 'Bash',
+    },
+    { name: 'a Read call in Build', phase: 'build', input: read, tail: undefined, tool: 'Read' },
+    {
+      name: 'an interrupt',
+      phase: 'build',
+      input: failure({ is_interrupt: true }),
+      tail: FIXTURE.error as string,
+      tool: 'Bash',
+    },
+  ])('records $name as a failed tool call', ({ phase, input, tail, tool, target }) => {
+    const event = hookToEvent('PostToolUseFailure', input, { ...ctx, phase })
+    expect(event).toMatchObject({
+      type: 'tool_call',
+      agent: 'builder',
+      tool,
+      status: 'error',
+      ...(target === undefined ? {} : { target }),
+    })
+    if (tail === undefined) expect(event.payload).not.toHaveProperty('output_tail')
+    else expect(event.payload).toMatchObject({ output_tail: tail })
+  })
+})
 
 describe('hookToEvent', () => {
   it.each([

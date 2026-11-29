@@ -34,24 +34,33 @@ function outputTail(response: unknown): string | null {
   const out = typeof stdout === 'string' ? stdout : ''
   const err = typeof stderr === 'string' ? stderr : ''
   const text = err === '' ? out : `${out}\n${err}`
+  return lastCharacters(text)
+}
+
+/** The last `MAX_OUTPUT_TAIL` characters of a Bash call's output. */
+function lastCharacters(text: string): string {
   return text.length > MAX_OUTPUT_TAIL ? text.slice(-MAX_OUTPUT_TAIL) : text
 }
 
 export function hookToEvent(
-  name: 'PostToolUse' | 'SubagentStart' | 'SubagentStop',
+  name: 'PostToolUse' | 'PostToolUseFailure' | 'SubagentStart' | 'SubagentStop',
   input: Record<string, unknown>,
   ctx: { runId: string; phaseId: string; agent: string; phase?: string },
 ): RunnerEvent {
   const base = { runId: ctx.runId, phaseId: ctx.phaseId }
-  if (name === 'PostToolUse') {
+  if (name === 'PostToolUse' || name === 'PostToolUseFailure') {
     const toolInput =
       typeof input.tool_input === 'object' && input.tool_input !== null
         ? (input.tool_input as Record<string, unknown>)
         : {}
     const serialized = JSON.stringify(toolInput)
     const phase = ctx.phase ?? process.env.BOARD_PHASE
-    const tail =
-      input.tool_name === 'Bash' && phase === 'build' ? outputTail(input.tool_response) : null
+    const bashInBuild = input.tool_name === 'Bash' && phase === 'build'
+    const tail = !bashInBuild
+      ? null
+      : name === 'PostToolUse'
+        ? outputTail(input.tool_response)
+        : lastCharacters(typeof input.error === 'string' ? input.error : '')
     return newEvent(
       {
         ...base,
@@ -61,7 +70,7 @@ export function hookToEvent(
       {
         tool: typeof input.tool_name === 'string' ? input.tool_name : null,
         target: target(toolInput),
-        status: failed(input.tool_response) ? 'error' : 'ok',
+        status: name === 'PostToolUseFailure' || failed(input.tool_response) ? 'error' : 'ok',
         payload: {
           tool_use_id: input.tool_use_id ?? null,
           input: serialized.length > MAX_INPUT ? `${serialized.slice(0, MAX_INPUT)}…` : toolInput,

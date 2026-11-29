@@ -98,7 +98,12 @@ async function filesFeedback(
  * buffered and the hook exits 0. Only the guard's verdict changes what the agent may do.
  */
 async function event(name: string): Promise<void> {
-  if (name !== 'PostToolUse' && name !== 'SubagentStart' && name !== 'SubagentStop')
+  if (
+    name !== 'PostToolUse' &&
+    name !== 'PostToolUseFailure' &&
+    name !== 'SubagentStart' &&
+    name !== 'SubagentStop'
+  )
     throw new Error(`unknown hook ${name}`)
   const input = await readStdin()
   const runDir = env('BOARD_RUN_DIR')
@@ -214,7 +219,7 @@ else if (command === 'daemon') {
   await main()
 } else {
   process.stderr.write(
-    'usage: board-cli daemon | event <PostToolUse|SubagentStart|SubagentStop> | guard\n',
+    'usage: board-cli daemon | event <PostToolUse|PostToolUseFailure|SubagentStart|SubagentStop> | guard\n',
   )
   process.exit(2)
 }

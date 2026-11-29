@@ -1,0 +1,16 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000000",
+  "transcript_path": "/home/user/.claude/projects/work-tree/00000000-0000-4000-8000-000000000000.jsonl",
+  "cwd": "/work/tree",
+  "prompt_id": "1896099f-5c58-467b-a826-8ae9f92d1d25",
+  "permission_mode": "bypassPermissions",
+  "hook_event_name": "PostToolUseFailure",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "echo OUTLINE_STDOUT; echo ERRLINE_STDERR >&2; exit 1"
+  },
+  "tool_use_id": "toolu_01Lu292edPepyES5Qh4U5x8V",
+  "error": "Exit code 1\nOUTLINE_STDOUT\nERRLINE_STDERR",
+  "is_interrupt": false,
+  "duration_ms": 322
+}
