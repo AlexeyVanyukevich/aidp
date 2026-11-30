@@ -195,9 +195,9 @@ test('a path change refused for a run in flight says so in the alert, which take
   await page.keyboard.press('ControlOrMeta+A')
   await page.keyboard.insertText(repository())
   await page.keyboard.press('Enter')
-  const alert = item.getByText(
-    `${key}-2 has a run in flight; let it finish, or cancel it, then change the path.`,
-  )
+  const alert = item.getByRole('alert').filter({
+    hasText: `${key}-2 has a run in flight; let it finish, or cancel it, then change the path.`,
+  })
   await expect(alert).toBeVisible()
   await expect(alert).toBeFocused()
   await expectAccessible(page)
