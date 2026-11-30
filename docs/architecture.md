@@ -1350,7 +1350,7 @@ outside the board does not retire it: the owner presses Review pull request agai
 head. A review runs only when the owner asks. It is never posted to GitHub: helpers are read-only,
 and the board's `gh` commands are a short list: the server runs `pr view`, `pr list`, `pr merge`
 and `pr close`, and the runner runs `pr view`, `pr list`, `pr create` and `pr edit`. The server's
-`realGh` and the runner's `Git.run` check the first two arguments against their list before they
+`gh` (`makeGh`, see "`gh`") and the runner's `Git.run` check the first two arguments against their list before they
 spawn anything and refuse any other with "the board does not run gh <first> <second>".
 
 `get_decision` for a `spec_review` help in `review` mode (never `restate`) also returns `previous`,
@@ -2337,7 +2337,7 @@ as `step_failed`, as above.
 
 **The project's shell.** A project's setup and test commands run as `<shell> -c <command>`:
 `sh` on macOS and Ubuntu, and on Windows Git for Windows' bash (`projectShell` in
-`runner/src/git-bash.ts`). That is the file `CLAUDE_CODE_GIT_BASH_PATH` names when it is set, the
+`@board/platform`, `platform/src/index.ts`, which the server's command check uses too). That is the file `CLAUDE_CODE_GIT_BASH_PATH` names when it is set, the
 variable Claude Code reads for its own Bash tool; a set variable naming no file is refused, never
 replaced by the bash found. Otherwise it is `<Git>\bin\bash.exe` of the Git for Windows the `git`
 on the runner's `PATH` belongs to, whether that `git` is `<Git>\cmd\git.exe` (cmd, PowerShell),
@@ -2586,7 +2586,7 @@ other checkout or task worktree. The daemon computes it once at start and gives 
   any of it, so a pull that rewrites the file while the loop runs changes nothing until the next
   start. `npm run --workspace runner daemon` runs `node bin/board-cli.mjs daemon`, from any shell.
 
-Editing a file under `runner/src` or `bin/board-cli.mjs` in the main checkout, or switching its
+Editing a `.ts` file under `runner/src` or `platform/src`, or `bin/board-cli.mjs`, in the main checkout, or switching its
 branch, blocks any phase in flight at its next check and restarts an idle daemon. The first
 daemon after this change is started by hand: one from before it never sets `BOARD_RUNNER_CODE`.
 
