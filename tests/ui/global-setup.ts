@@ -359,7 +359,24 @@ const SCRIPT = {
     'Stop after the plan': {
       planner: [[{ tool: 'save_plan', args: { ...PLAN, confidence: 'medium' } }]],
       builder: [BUILD],
-      verifier: [[PASS]],
+      verifier: [
+        [
+          {
+            tool: 'save_report',
+            args: {
+              ...PASS.args,
+              notes: [
+                {
+                  note: 'plan',
+                  point: 'Keep tests in tests/unit/.',
+                  status: 'kept',
+                  evidence: 'the branch keeps its tests under tests/unit/',
+                },
+              ],
+            },
+          },
+        ],
+      ],
     },
     // A confident plan whose builds are never verified: the run fails with an accepted plan.
     'Fail after a confident plan': {
