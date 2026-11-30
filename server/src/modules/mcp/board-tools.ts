@@ -27,7 +27,7 @@ import { lintReply, lintText } from '../specs/spec-lint-text.js'
 import { lineDiff } from '../specs/line-diff.js'
 import { parseSpec } from '../specs/spec-parser.js'
 import { SpecRepository } from '../specs/spec.repository.js'
-import { acceptedPlanOf, answersOn, planAnswers } from '../tasks/plan-history.js'
+import { acceptedPlanOf, answersOn, planAnswers, planNote } from '../tasks/plan-history.js'
 import { loadPlanHistory, planToKeepFor } from '../tasks/plan-history.queries.js'
 import { foldKey, filterPattern, parseTaskKey } from './board-read.js'
 import { proposalsOf } from '../proposals/proposal.repository.js'
@@ -107,7 +107,7 @@ async function frozenSpec(ctx: ToolContext) {
         .onRef('specs.task_id', '=', 'runs.task_id')
         .onRef('specs.version', '=', 'runs.spec_version'),
     )
-    .select(['specs.version', 'specs.body_md', 'specs.criteria'])
+    .select(['specs.version', 'specs.body_md', 'specs.criteria', 'specs.approval_note'])
     .where('runs.id', '=', ctx.runId)
     .executeTakeFirstOrThrow()
   return {
@@ -115,6 +115,7 @@ async function frozenSpec(ctx: ToolContext) {
     body_md: row.body_md,
     requirements: parseSpec(row.body_md).requirements.map((r) => r.id),
     criteria: row.criteria ?? [],
+    approvalNote: row.approval_note,
   }
 }
 
@@ -1154,7 +1155,7 @@ function registerRunTools(server: McpServer, ctx: ToolContext): void {
     'save_report',
     {
       description:
-        'Save the verify report: a verdict, with evidence, on every acceptance criterion. A criterion the spec marks as an owner check (owner in its parentheses) gets fail when you can see the work is wrong, and otherwise owner, with evidence of what you did check; it never gets pass. An owner verdict sends the criterion to the owner at the pull request, not back to Build. Every other criterion gets pass or fail, never owner, except that save_report accepts owner on an unmarked criterion only when its evidence starts `not checkable in a run:` and then the reason. You judge by the spec, the plan’s `Withdrawn by the owner` list, the owner’s plan-gate answers, the diff and the test output. A criterion the plan lists as withdrawn gets withdrawn, with evidence naming the owner’s answer it rests on. No other criterion gets withdrawn. A withdrawn criterion never goes back to Build.',
+        'Save the verify report: a verdict, with evidence, on every acceptance criterion. A criterion the spec marks as an owner check (owner in its parentheses) gets fail when you can see the work is wrong, and otherwise owner, with evidence of what you did check; it never gets pass. An owner verdict sends the criterion to the owner at the pull request, not back to Build. Every other criterion gets pass or fail, never owner, except that save_report accepts owner on an unmarked criterion only when its evidence starts `not checkable in a run:` and then the reason. You judge by the spec, the plan’s `Withdrawn by the owner` list, the owner’s plan-gate answers, the diff and the test output. A criterion the plan lists as withdrawn gets withdrawn, with evidence naming the owner’s answer it rests on. No other criterion gets withdrawn. A withdrawn criterion never goes back to Build. `notes` lists every point of the owner’s notes, one entry per point, as { note, point, status, evidence }: note is `approval` for `<approval_note>` and `plan` for `<plan_note>` (an approved `<plan_answer>` whose words are the same text counts as the plan note); point quotes the point, whole or as one unbroken excerpt, with no ellipsis; evidence is never empty. Give notes an entry for each note the run has, and none for a note it lacks. Status kept: the branch keeps the point. Status dropped: the branch does not keep it, or keeps only part of it; a dropped point sends the run back to Build like a failed criterion. Status ruled_out: only for an approval-note point the plan names and rules out, with the plan’s reason as evidence. Status owner: a run cannot check the point, and the evidence starts `not checkable in a run:`.',
       inputSchema: {
         summary: z.string().min(1).max(4000),
         criteria: z
@@ -1166,15 +1167,27 @@ function registerRunTools(server: McpServer, ctx: ToolContext): void {
             }),
           )
           .min(1),
+        notes: z
+          .array(
+            z.object({
+              note: z.enum(['approval', 'plan']),
+              point: z.string(),
+              status: z.enum(['kept', 'dropped', 'ruled_out', 'owner']),
+              evidence: z.string().min(1),
+            }),
+          )
+          .optional(),
       },
     },
     async (input) => {
       const { plans, approvals } = await loadPlanHistory(ctx.db, ctx.taskId)
       const entries = acceptedPlanOf(plans, approvals, ctx.runId)?.withdrawn ?? []
+      const spec = await frozenSpec(ctx)
       const findings = checkReport(
         input as ReportInput,
-        (await frozenSpec(ctx)).criteria,
+        spec.criteria,
         new Set(entries.map((e) => e.criterion)),
+        { approval: spec.approvalNote, plan: planNote(plans, approvals, ctx.runId) },
       )
       if (findings.length > 0)
         return reply(findingsText('The report was not saved:', findings), true)
@@ -1360,7 +1373,11 @@ function registerReadTools(server: McpServer, ctx: ToolContext): void {
         'Read the spec: in a delivery run, the approved, frozen spec it must satisfy; in a spec run, the task’s latest version, which a redraft starts from.',
     },
     async () => {
-      if ((await runKind(ctx)) === 'delivery') return json(await frozenSpec(ctx))
+      if ((await runKind(ctx)) === 'delivery') {
+        // The approval note reaches a delivery run through the handoff, not through this tool.
+        const { approvalNote: _note, ...frozen } = await frozenSpec(ctx)
+        return json(frozen)
+      }
       const latest = await ctx.db
         .selectFrom('specs')
         .select(['version', 'body_md'])
