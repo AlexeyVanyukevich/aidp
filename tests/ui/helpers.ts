@@ -34,8 +34,12 @@ export async function expectAccessible(page: Page): Promise<void> {
   expect(violations).toEqual([])
 }
 
-/** Presses Tab until `target` has focus, as a keyboard user would; fails after `limit` presses. */
-export async function tabTo(page: Page, target: Locator, limit = 40): Promise<void> {
+/**
+ * Presses Tab until `target` has focus, as a keyboard user would; fails after `limit` presses. The
+ * default allows for the Projects page's list, which every journey's project lengthens by a link
+ * and an Edit button for its repository path, its setup command and each of its links.
+ */
+export async function tabTo(page: Page, target: Locator, limit = 200): Promise<void> {
   for (let press = 0; press < limit; press++) {
     if (await target.evaluate((element) => element === document.activeElement)) return
     await page.keyboard.press('Tab')
