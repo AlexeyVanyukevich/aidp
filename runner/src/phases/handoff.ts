@@ -57,6 +57,17 @@ export interface BuildStub {
   kept: 'stubbed' | 'whole'
 }
 
+/** A run on the base a criterion asks for, as the server saved it. */
+export interface BaseRunEntry {
+  criterion: string
+  command: string
+  base_commit: string
+  runs: number
+  passed: number
+  failed: number
+  quoted_lines: string[]
+}
+
 /** One entry of a saved build report: a failing run, or a reason a test cannot fail. */
 export type BuildEntry =
   | {
@@ -195,11 +206,17 @@ function testTag(entry: BuildEntry): string {
   return stubs.length === 0 ? `${open}</test>` : `${open}\n${stubs.join('\n')}\n</test>`
 }
 
+/** One `<base_run>` element of a saved build report. */
+function baseRunTag(run: BaseRunEntry): string {
+  const open = `<base_run criterion="${attr(run.criterion)}" command="${attr(run.command)}" base_commit="${attr(run.base_commit)}" runs="${run.runs}" passed="${run.passed}" failed="${run.failed}">`
+  return `${open}\n${run.quoted_lines.map((l) => `<line>${escape(l)}</line>`).join('\n')}\n</base_run>`
+}
+
 const RETURNS: Record<HandoffInput['phase'], string> = {
   spec: 'Call save_spec until the lint is clean, then reply with one paragraph.',
   plan: 'Call save_plan, then reply with one paragraph.',
   build:
-    'Call save_build_report for every test the branch adds or changes that no entry in <build_reports> proves, then reply with one paragraph.',
+    'Call save_build_report for every test the branch adds or changes, and every run on the base a criterion asks for, that no entry in <build_reports> proves, then reply with one paragraph.',
   verify: 'Call save_report with a verdict on every criterion, then reply with one paragraph.',
   title: 'Call suggest_title, then reply with one sentence.',
   rephrase: 'Call save_suggestion, then reply with one sentence.',
@@ -254,13 +271,13 @@ export function buildHandoff(input: HandoffInput): string {
       `<context>\n${summaries.map((s) => `<summary${s.run === undefined ? '' : ` run="${s.run}"`} phase="${s.phase}" attempt="${s.attempt}">${escape(s.text)}</summary>`).join('\n')}\n</context>`,
     )
   }
-  const reports = (input.buildReports ?? []).filter((g) => g.tests.length > 0)
+  const reports = (input.buildReports ?? []).filter((g) => g.tests.length + g.base_runs.length > 0)
   if ((input.phase === 'build' || input.phase === 'verify') && reports.length > 0)
     parts.push(
       `<build_reports>\n${reports
         .map(
           (g) =>
-            `<build_report${g.run === undefined ? '' : ` run="${g.run}"`} attempt="${g.attempt}">\n${g.tests.map(testTag).join('\n')}\n</build_report>`,
+            `<build_report${g.run === undefined ? '' : ` run="${g.run}"`} attempt="${g.attempt}">\n${[...g.tests.map(testTag), ...g.base_runs.map(baseRunTag)].join('\n')}\n</build_report>`,
         )
         .join('\n')}\n</build_reports>`,
     )

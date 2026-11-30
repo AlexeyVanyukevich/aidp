@@ -3009,6 +3009,36 @@ describe('the fourth attempt, and the reasons a run ends with', () => {
     expect(h.handoffs['build-1']).not.toContain('<build_reports>')
   })
 
+  it('a Verify 1 handoff holds the base run Build 1 saved under attempt 1', async () => {
+    const h = harness({})
+    const end = h.deps.phases.end
+    const baseRun = {
+      criterion: 'AC1',
+      command: 'sh tally.sh',
+      base_commit: 'abc1234',
+      runs: 3,
+      passed: 3,
+      failed: 0,
+      quoted_lines: ['runs 3 passed 3 failed 0'],
+    }
+    h.deps.phases.end = async (record, ok, ...rest) => {
+      if (record.phase === 'build')
+        h.artifacts.push({
+          id: 'br-1',
+          kind: 'build_report',
+          phase_id: record.phaseId,
+          body_md: '-',
+          uri: null,
+          data: { tests: [], base_runs: [baseRun] },
+        })
+      return end(record, ok, ...rest)
+    }
+    await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)
+    expect(h.handoffs['verify-1']).toContain(
+      '<build_reports>\n<build_report attempt="1">\n<base_run criterion="AC1" command="sh tally.sh" base_commit="abc1234" runs="3" passed="3" failed="0">\n<line>runs 3 passed 3 failed 0</line>\n</base_run>\n</build_report>\n</build_reports>',
+    )
+  })
+
   it('AC14: the reminder asks for the proof through the tool', () => {
     expect(REMINDER).not.toContain('closing paragraph')
     expect(REMINDER).not.toMatch(/[<>]/)
