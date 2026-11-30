@@ -32,15 +32,30 @@ interface Row {
   expected: string | null
 }
 const ROWS: Row[] = [
-  { name: 'a valid entry', entry: entry(), calls: [call(`runs 3 passed 2 failed 1\n${HASH}`)], expected: null },
+  {
+    name: 'a valid entry',
+    entry: entry(),
+    calls: [call(`runs 3 passed 2 failed 1\n${HASH}`)],
+    expected: null,
+  },
   {
     name: 'an unknown criterion',
     entry: entry({ criterion: 'AC9' }),
     calls: [call(HASH)],
     expected: 'the spec has no criterion AC9',
   },
-  { name: 'runs 0', entry: entry({ runs: 0, passed: 0, failed: 0 }), calls: [call(HASH)], expected: BAD_COUNTS },
-  { name: 'counts that do not add up', entry: entry({ runs: 5 }), calls: [call(HASH)], expected: BAD_COUNTS },
+  {
+    name: 'runs 0',
+    entry: entry({ runs: 0, passed: 0, failed: 0 }),
+    calls: [call(HASH)],
+    expected: BAD_COUNTS,
+  },
+  {
+    name: 'counts that do not add up',
+    entry: entry({ runs: 5 }),
+    calls: [call(HASH)],
+    expected: BAD_COUNTS,
+  },
   {
     name: 'a command no call ran',
     entry: entry(),
@@ -54,7 +69,12 @@ const ROWS: Row[] = [
     expected:
       'the command ran in this Build phase, but the output kept from it (its last 64 KiB) does not contain quoted line 2',
   },
-  { name: 'a hash in no call', entry: entry(), calls: [call('runs 3 passed 2 failed 1')], expected: NO_BASE_COMMIT },
+  {
+    name: 'a hash in no call',
+    entry: entry(),
+    calls: [call('runs 3 passed 2 failed 1')],
+    expected: NO_BASE_COMMIT,
+  },
   {
     name: 'a hash only in a call’s command',
     entry: entry(),

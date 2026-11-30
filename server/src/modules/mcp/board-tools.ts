@@ -41,10 +41,12 @@ import {
 } from '../proposals/proposal.rules.js'
 import { checkSuggestion, suggestionRefusal } from './title-rules.js'
 import {
+  baseRunRefusal,
   refusalOf,
   refusalText,
   renderBuildReport,
   type BashCall,
+  type BaseRunEntry,
   type BuildEntry,
 } from './build-report.js'
 import {
@@ -161,6 +163,17 @@ const REASON_ENTRY = z
     reason: z.enum(['guards_base', 'refactor', 'cannot_run']),
     why: z.string().min(1).max(2000),
     changed_assertions: z.boolean().optional(),
+  })
+  .strict()
+const BASE_RUN = z
+  .object({
+    criterion: z.string().min(1).max(20),
+    command: z.string().min(1).max(4000),
+    base_commit: z.string().regex(/^[0-9a-f]{7,40}$/),
+    runs: z.number().int().min(0).max(10_000),
+    passed: z.number().int().min(0).max(10_000),
+    failed: z.number().int().min(0).max(10_000),
+    quoted_lines: z.array(z.string().min(1).max(2000)).min(1).max(20),
   })
   .strict()
 
@@ -1210,12 +1223,13 @@ function registerRunTools(server: McpServer, ctx: ToolContext): void {
     'save_build_report',
     {
       description:
-        'Save the proof that each test the branch adds or changes was seen failing. `tests` holds 1 to 100 entries, each one of two kinds. A failing run: name (the test’s file and title), command (exactly the Bash command you ran in this Build), way (before_code or against_base), failing_line (copied from that command’s output), and optionally stubs (each { file, name, kept: stubbed or whole }) and changed_assertions. A reason: name, reason (guards_base, refactor or cannot_run), why, and optionally changed_assertions. The board saves nothing unless every entry holds: a failing run is refused when no Bash call of this Build ran the command, when the output kept from it lacks the line, or when the line shows only that a file or name failed to load. A later save for the same test name replaces the earlier one.',
+        'Save the proof that each test the branch adds or changes was seen failing. `tests` holds 0 to 100 entries, each one of two kinds. A failing run: name (the test’s file and title), command (exactly the Bash command you ran in this Build), way (before_code or against_base), failing_line (copied from that command’s output), and optionally stubs (each { file, name, kept: stubbed or whole }) and changed_assertions. A reason: name, reason (guards_base, refactor or cannot_run), why, and optionally changed_assertions. The board saves nothing unless every entry holds: a failing run is refused when no Bash call of this Build ran the command, when the output kept from it lacks the line, or when the line shows only that a file or name failed to load. A later save for the same test name replaces the earlier one. `base_runs` holds 0 to 20 entries, one for each run on the base’s code or commit that a criterion asks for: criterion (the spec’s criterion id), command (exactly the Bash command you ran in this Build), base_commit (the hash, 7 to 40 hex characters), runs, passed and failed (integers; runs is at least 1 and equals passed plus failed), and quoted_lines (1 to 20 lines copied from that command’s output). A base run is refused when the spec has no such criterion, when the counts do not add up, when no Bash call of this Build ran the command, when the output kept from it lacks a quoted line, or when no Bash call of this Build printed or named the base commit. A later save for the same criterion replaces the earlier one. A call needs at least one entry in tests or base_runs.',
       inputSchema: {
         tests: z
           .array(z.union([FAILING_RUN, REASON_ENTRY]))
-          .min(1)
-          .max(100),
+          .max(100)
+          .optional(),
+        base_runs: z.array(BASE_RUN).max(20).optional(),
       },
     },
     async (input) => {
@@ -1225,16 +1239,30 @@ function registerRunTools(server: McpServer, ctx: ToolContext): void {
           'save_build_report belongs to a delivery run’s Build phase; nothing was saved.',
           true,
         )
-      const tests = input.tests as BuildEntry[]
+      const tests = (input.tests ?? []) as BuildEntry[]
+      const baseRuns = (input.base_runs ?? []) as BaseRunEntry[]
+      if (tests.length === 0 && baseRuns.length === 0)
+        return reply(
+          'save_build_report needs at least one entry in tests or base_runs; nothing was saved.',
+          true,
+        )
       const calls = await bashCalls(ctx, phase.id)
+      const ids = (await frozenSpec(ctx)).criteria.map((c) => c.id)
       const refused = tests.flatMap((entry) => {
         const reason = refusalOf(entry, calls)
         return reason === null ? [] : [{ name: entry.name, reason }]
       })
-      if (refused.length > 0) return reply(refusalText(refused), true)
+      const refusedRuns = baseRuns.flatMap((entry) => {
+        const reason = baseRunRefusal(entry, calls, ids)
+        return reason === null ? [] : [{ criterion: entry.criterion, reason }]
+      })
+      if (refused.length + refusedRuns.length > 0)
+        return reply(refusalText(refused, refusedRuns), true)
       return (
-        (await attach(ctx, 'build_report', renderBuildReport(tests), { tests })) ??
-        reply(`Build report saved: ${tests.length} tests.`)
+        (await attach(ctx, 'build_report', renderBuildReport(tests, baseRuns), {
+          tests,
+          base_runs: baseRuns,
+        })) ?? reply(`Build report saved: ${tests.length} tests and ${baseRuns.length} base runs.`)
       )
     },
   )
