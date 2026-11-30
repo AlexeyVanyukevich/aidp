@@ -18,6 +18,21 @@ export interface ReportInput {
   summary: string
   criteria: { id: string; status: 'pass' | 'fail' | 'owner' | 'withdrawn'; evidence: string }[]
   withdrawn?: Withdrawal[]
+  notes?: NoteEntry[]
+}
+
+/** The verifier's verdict on one point of the owner's approval note or plan note. */
+export interface NoteEntry {
+  note: 'approval' | 'plan'
+  point: string
+  status: 'kept' | 'dropped' | 'ruled_out' | 'owner'
+  evidence: string
+}
+
+/** The owner's notes a run has: each is the note's text, or null when the run has none. */
+export interface RunNotes {
+  approval: string | null
+  plan: string | null
 }
 
 export interface PlanFinding {
@@ -43,6 +58,11 @@ export interface ReportFinding {
     | 'pass_on_owner_check'
     | 'withdrawn_not_in_plan'
     | 'withdrawn_criterion_judged'
+    | 'unknown_note'
+    | 'missing_note'
+    | 'point_not_found'
+    | 'ruled_out_on_plan_note'
+    | 'owner_note_checkable'
   id: string
 }
 
@@ -93,11 +113,45 @@ export function checkPlan(
   return findings
 }
 
-/** `withdrawnIds` are the criteria the run's accepted plan withdraws; none when it has no such plan. */
+const escapeMarkup = (text: string) =>
+  text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+
+function checkNotes(report: ReportInput, have: RunNotes): ReportFinding[] {
+  const findings: ReportFinding[] = []
+  const entries = report.notes ?? []
+  const texts: RunNotes = {
+    approval: have.approval?.trim() === '' ? null : have.approval,
+    plan: have.plan?.trim() === '' ? null : have.plan,
+  }
+  const covered = new Set<string>()
+  entries.forEach((entry, index) => {
+    const id = `notes[${index + 1}]`
+    const text = texts[entry.note]
+    if (text === null) return void findings.push({ code: 'unknown_note', id })
+    covered.add(entry.note)
+    const point = collapse(entry.point)
+    if (point === '' || ![text, escapeMarkup(text)].some((t) => collapse(t).includes(point)))
+      findings.push({ code: 'point_not_found', id })
+    if (entry.status === 'ruled_out' && entry.note === 'plan')
+      findings.push({ code: 'ruled_out_on_plan_note', id })
+    if (entry.status === 'owner' && !entry.evidence.trimStart().startsWith(NOT_CHECKABLE))
+      findings.push({ code: 'owner_note_checkable', id })
+  })
+  for (const note of ['approval', 'plan'] as const)
+    if (texts[note] !== null && !covered.has(note))
+      findings.push({ code: 'missing_note', id: note })
+  return findings
+}
+
+/**
+ * `withdrawnIds` are the criteria the run's accepted plan withdraws; none when it has no such plan.
+ * `notes` are the owner's notes the run has; a report must judge a point of each.
+ */
 export function checkReport(
   report: ReportInput,
   criteria: SpecCriterion[],
   withdrawnIds: ReadonlySet<string> = new Set(),
+  notes: RunNotes = { approval: null, plan: null },
 ): ReportFinding[] {
   const findings: ReportFinding[] = []
   const known = new Set(criteria.map((c) => c.id))
@@ -124,7 +178,7 @@ export function checkReport(
     seen.add(verdict.id)
   }
   for (const id of known) if (!seen.has(id)) findings.push({ code: 'missing_criterion', id })
-  return findings
+  return [...findings, ...checkNotes(report, notes)]
 }
 
 export function planFiles(plan: PlanInput): string[] {
@@ -168,6 +222,13 @@ const VERDICT_TEXT = {
   withdrawn: '⊘ withdrawn',
 } as const
 
+const NOTE_VERDICT_TEXT = {
+  kept: '✔ kept',
+  dropped: '✘ dropped',
+  ruled_out: '⊘ ruled out',
+  owner: '👁 owner',
+} as const
+
 /** "1 criterion is yours to check: AC5.", or undefined when the report leaves none to the owner. */
 export function ownerSentence(report: ReportInput): string | undefined {
   const ids = report.criteria.filter((c) => c.status === 'owner').map((c) => c.id)
@@ -183,6 +244,11 @@ export function renderReport(report: ReportInput): string {
   )
   const sentence = ownerSentence(report)
   const withdrawn = report.withdrawn ?? []
+  const notes = report.notes ?? []
+  const noteRows = notes.map(
+    (n) =>
+      `| ${n.note} | ${cell(n.point)} | ${NOTE_VERDICT_TEXT[n.status]} | ${cell(n.evidence)} |`,
+  )
   return [
     report.summary,
     '',
@@ -193,5 +259,15 @@ export function renderReport(report: ReportInput): string {
     '| Criterion | Verdict | Evidence |',
     '| --- | --- | --- |',
     ...rows,
+    ...(notes.length === 0
+      ? []
+      : [
+          '',
+          "Owner's notes",
+          '',
+          '| Note | Point | Verdict | Evidence |',
+          '| --- | --- | --- | --- |',
+          ...noteRows,
+        ]),
   ].join('\n')
 }

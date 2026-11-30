@@ -239,6 +239,53 @@ describe('the board MCP server', () => {
     expect(artifact).toMatchObject({ kind: 'verify_report', data: report })
   })
 
+  describe('save_report on a run with an approval note', () => {
+    const NOTE = 'Correct README.md:51, not only add a sentence.'
+    const withNote = async () => {
+      const s = await session()
+      await getTestDb()
+        .updateTable('specs')
+        .set({ approval_note: NOTE })
+        .where('task_id', '=', s.taskId)
+        .execute()
+      return s
+    }
+    const criteria = [{ id: 'AC1', status: 'pass', evidence: 'x' }]
+    const stored = (runId: string, kind: 'verify_report') =>
+      getTestDb()
+        .selectFrom('artifacts')
+        .selectAll()
+        .where('run_id', '=', runId)
+        .where('kind', '=', kind)
+        .execute()
+
+    it('refuses a report with no approval entry, and saves nothing', async () => {
+      const { client, runId } = await withNote()
+      const result = await client.callTool({
+        name: 'save_report',
+        arguments: { summary: 's', criteria },
+      })
+      expect(result.isError).toBe(true)
+      expect(text(result)).toContain('- missing_note approval')
+      expect(await stored(runId, 'verify_report')).toEqual([])
+    })
+
+    it('stores a report whose notes quote the note in the artifact’s data', async () => {
+      const { client, runId } = await withNote()
+      const notes = [
+        { note: 'approval', point: 'Correct README.md:51', status: 'kept', evidence: 'changed' },
+      ]
+      const result = await client.callTool({
+        name: 'save_report',
+        arguments: { summary: 's', criteria, notes },
+      })
+      expect(result.isError).toBeFalsy()
+      const [saved] = await stored(runId, 'verify_report')
+      expect((saved?.data as { notes: unknown }).notes).toEqual(notes)
+      expect(saved?.body_md).toContain('| approval | Correct README.md:51 | ✔ kept | changed |')
+    })
+  })
+
   it('lists the owner verdict in the save_report description', async () => {
     const { client } = await session()
     const { tools } = await client.listTools()

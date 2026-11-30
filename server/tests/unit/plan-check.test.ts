@@ -6,6 +6,7 @@ import {
   renderPlan,
   renderReport,
   type PlanInput,
+  type ReportInput,
 } from '../../src/modules/mcp/plan-check.js'
 
 const SPEC = {
@@ -415,5 +416,186 @@ describe('renderPlan check cells', () => {
   it.each(CHECK_ROWS)('writes $name as a single table row', ({ criterion, how, line }) => {
     const rendered = renderPlan({ ...PLAN, checks: [{ criterion, how }] })
     expect(rendered.split('\n')).toContain(line)
+  })
+})
+
+describe('checkReport on the owner’s notes', () => {
+  type Note = NonNullable<ReportInput['notes']>[number]
+  const APPROVAL = 'Correct README.md:51,\nnot only add a sentence. Keep <b> & more.'
+  const PLAN_NOTE = 'Read approval_note from the spec version.'
+  const entry = (over: Partial<Note> = {}): Note => ({
+    note: 'approval',
+    point: 'Correct README.md:51',
+    status: 'kept',
+    evidence: 'line 51 changed',
+    ...over,
+  })
+  const planEntry = (over: Partial<Note> = {}): Note =>
+    entry({ note: 'plan', point: 'Read approval_note', ...over })
+  const BOTH = { approval: APPROVAL, plan: PLAN_NOTE }
+  interface Row {
+    name: string
+    notes: Note[] | undefined
+    have: { approval: string | null; plan: string | null }
+    findings: { code: string; id: string }[]
+  }
+  const ROWS: Row[] = [
+    {
+      name: 'a clean report with both notes',
+      notes: [entry(), planEntry()],
+      have: BOTH,
+      findings: [],
+    },
+    {
+      name: 'a point spanning a line break, whitespace collapsed',
+      notes: [entry({ point: 'README.md:51, not only add' }), planEntry()],
+      have: BOTH,
+      findings: [],
+    },
+    {
+      name: 'a point copied in its escaped form',
+      notes: [entry({ point: 'Keep &lt;b&gt; &amp; more' }), planEntry()],
+      have: BOTH,
+      findings: [],
+    },
+    {
+      name: 'a point in its raw form',
+      notes: [entry({ point: 'Keep <b> & more' }), planEntry()],
+      have: BOTH,
+      findings: [],
+    },
+    {
+      name: 'no notes on a run with no notes',
+      notes: undefined,
+      have: { approval: null, plan: null },
+      findings: [],
+    },
+    {
+      name: 'ruled_out on the approval note with a reason',
+      notes: [
+        entry({ status: 'ruled_out', evidence: 'the plan says the code forbids it' }),
+        planEntry(),
+      ],
+      have: BOTH,
+      findings: [],
+    },
+    {
+      name: 'owner with the not-checkable prefix',
+      notes: [
+        entry({ status: 'owner', evidence: 'not checkable in a run: needs a screen reader' }),
+        planEntry(),
+      ],
+      have: BOTH,
+      findings: [],
+    },
+    {
+      name: 'an approval entry on a null approval note',
+      notes: [entry(), planEntry()],
+      have: { approval: null, plan: PLAN_NOTE },
+      findings: [{ code: 'unknown_note', id: 'notes[1]' }],
+    },
+    {
+      name: 'a plan entry on a null plan note',
+      notes: [entry(), planEntry()],
+      have: { approval: APPROVAL, plan: null },
+      findings: [{ code: 'unknown_note', id: 'notes[2]' }],
+    },
+    {
+      name: 'a note the run has with no entry',
+      notes: [planEntry()],
+      have: BOTH,
+      findings: [{ code: 'missing_note', id: 'approval' }],
+    },
+    {
+      name: 'no notes field on a run that has a note',
+      notes: undefined,
+      have: { approval: APPROVAL, plan: null },
+      findings: [{ code: 'missing_note', id: 'approval' }],
+    },
+    {
+      name: 'an empty point',
+      notes: [entry({ point: '  ' }), planEntry()],
+      have: BOTH,
+      findings: [{ code: 'point_not_found', id: 'notes[1]' }],
+    },
+    {
+      name: 'a point not in its note',
+      notes: [entry({ point: 'Add a changelog' }), planEntry()],
+      have: BOTH,
+      findings: [{ code: 'point_not_found', id: 'notes[1]' }],
+    },
+    {
+      name: 'a plan point found only in the approval note',
+      notes: [entry(), planEntry({ point: 'Correct README.md:51' })],
+      have: BOTH,
+      findings: [{ code: 'point_not_found', id: 'notes[2]' }],
+    },
+    {
+      name: 'a point with an ellipsis',
+      notes: [entry({ point: 'Correct … not only' }), planEntry()],
+      have: BOTH,
+      findings: [{ code: 'point_not_found', id: 'notes[1]' }],
+    },
+    {
+      name: 'ruled_out on the plan note',
+      notes: [entry(), planEntry({ status: 'ruled_out' })],
+      have: BOTH,
+      findings: [{ code: 'ruled_out_on_plan_note', id: 'notes[2]' }],
+    },
+    {
+      name: 'owner without the not-checkable prefix',
+      notes: [entry({ status: 'owner', evidence: 'looks fine' }), planEntry()],
+      have: BOTH,
+      findings: [{ code: 'owner_note_checkable', id: 'notes[1]' }],
+    },
+  ]
+  it.each(ROWS)('$name', ({ notes, have, findings }) => {
+    const report: ReportInput = {
+      summary: 's',
+      criteria: [
+        { id: 'AC1', status: 'pass', evidence: 'x' },
+        { id: 'AC2', status: 'pass', evidence: 'x' },
+      ],
+      ...(notes === undefined ? {} : { notes }),
+    }
+    expect(checkReport(report, SPEC.criteria, new Set(), have)).toEqual(findings)
+  })
+})
+
+describe('renderReport on the owner’s notes', () => {
+  const BASE: ReportInput = {
+    summary: 's',
+    criteria: [{ id: 'AC1', status: 'pass', evidence: 'x' }],
+  }
+  it('writes one row per entry with the four verdict texts', () => {
+    const text = renderReport({
+      ...BASE,
+      notes: [
+        { note: 'approval', point: 'a | b', status: 'kept', evidence: 'e1' },
+        { note: 'approval', point: 'p2', status: 'dropped', evidence: 'e2\nmore' },
+        { note: 'approval', point: 'p3', status: 'ruled_out', evidence: 'e3' },
+        { note: 'plan', point: 'p4', status: 'owner', evidence: 'not checkable in a run: x' },
+      ],
+    })
+    expect(text).toContain("Owner's notes")
+    expect(text).toContain('| Note | Point | Verdict | Evidence |')
+    expect(text).toContain('| approval | a \\| b | ✔ kept | e1 |')
+    expect(text).toContain('| approval | p2 | ✘ dropped | e2 more |')
+    expect(text).toContain('| approval | p3 | ⊘ ruled out | e3 |')
+    expect(text).toContain('| plan | p4 | 👁 owner | not checkable in a run: x |')
+  })
+  it.each([
+    ['no notes field', BASE],
+    ['an empty notes array', { ...BASE, notes: [] }],
+  ])('renders %s exactly as before', (_name, report) => {
+    expect(renderReport(report)).toBe(
+      [
+        's',
+        '',
+        '| Criterion | Verdict | Evidence |',
+        '| --- | --- | --- |',
+        '| AC1 | ✔ pass | x |',
+      ].join('\n'),
+    )
   })
 })
