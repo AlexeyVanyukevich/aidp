@@ -3,6 +3,7 @@ import type { Database } from '../../db/schema.js'
 import { publish } from '../../shared/bus.js'
 import { ConflictError, NotFoundError, ValidationError } from '../../shared/errors.js'
 import type { SpecCriterion } from '../../shared/vocabulary.js'
+import { lockProjectOfTask } from '../projects/project.repository.js'
 import { moveTask } from '../tasks/task.moves.js'
 import { parseSpec, type LintFinding } from './spec-parser.js'
 import type { SpecRepository, SpecRow } from './spec.repository.js'
@@ -48,6 +49,7 @@ export async function queueDeliveryRun(
   specVersion: number,
   now: Date,
 ): Promise<string> {
+  await lockProjectOfTask(trx, taskId)
   const { count } = await trx
     .selectFrom('runs')
     .select((eb) => eb.fn.countAll<number>().as('count'))
@@ -80,6 +82,7 @@ export async function queueSpecRun(
   draft: { baseVersion: number | null; note: string | null },
   now: Date,
 ): Promise<string> {
+  await lockProjectOfTask(trx, taskId)
   const { count } = await trx
     .selectFrom('runs')
     .select((eb) => eb.fn.countAll<number>().as('count'))

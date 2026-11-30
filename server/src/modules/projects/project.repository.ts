@@ -58,6 +58,37 @@ export function isTakenName(error: unknown): boolean {
   )
 }
 
+/** Whether the database refused a path because another project already stores it. */
+export function isTakenPath(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { code?: string }).code === '23505' &&
+    (error as { constraint?: string }).constraint === 'projects_repo_path_key'
+  )
+}
+
+/**
+ * Takes `FOR KEY SHARE` on the project of a task, in the transaction that is about to make a run
+ * or a help for it, after the task's own lock. It conflicts only with a change of the project's
+ * path (`FOR UPDATE`): that change waits for the new run or help and then sees it in flight, or
+ * the run or help waits for the change and is made on the new path. Prioritise, a proposal and
+ * task numbering lock the project `FOR NO KEY UPDATE`, which this never waits on.
+ */
+export async function lockProjectOfTask(trx: Transaction<Database>, taskId: string): Promise<void> {
+  const task = await trx
+    .selectFrom('tasks')
+    .select('project_id')
+    .where('id', '=', taskId)
+    .executeTakeFirstOrThrow()
+  await trx
+    .selectFrom('projects')
+    .select('id')
+    .where('id', '=', task.project_id)
+    .forKeyShare()
+    .execute()
+}
+
 export class ProjectRepository {
   constructor(private readonly db: Kysely<Database>) {}
 
@@ -127,17 +158,80 @@ export class ProjectRepository {
     return this.db.selectFrom('projects').select(['key', 'repo_path']).orderBy('key').execute()
   }
 
-  /** Sets only the fields given, in one statement. */
+  /** Sets only the fields given, in one statement, in `trx` when one is given. */
   update(
     key: string,
-    changes: { setup_command?: string | null; batch_suggest?: BatchSuggest },
+    changes: { setup_command?: string | null; batch_suggest?: BatchSuggest; repo_path?: string },
+    trx: Kysely<Database> = this.db,
   ): Promise<ProjectView | undefined> {
-    return this.db
+    return trx
       .updateTable('projects')
       .set(changes)
       .where('key', '=', key)
       .returning(COLUMNS)
       .executeTakeFirst()
+  }
+
+  /**
+   * Runs `change` in one transaction holding the project's row `FOR UPDATE`: a run or help being
+   * made for one of its tasks waits on it (`lockProjectOfTask`), and it on them. Undefined for an
+   * unknown key.
+   */
+  locked<T>(
+    key: string,
+    change: (trx: Transaction<Database>, project: ProjectView) => Promise<T>,
+  ): Promise<T | undefined> {
+    return this.db.transaction().execute(async (trx) => {
+      const project = await trx
+        .selectFrom('projects')
+        .select(COLUMNS)
+        .where('key', '=', key)
+        .forUpdate()
+        .executeTakeFirst()
+      return project === undefined ? undefined : change(trx, project)
+    })
+  }
+
+  /**
+   * The key of a task of the project with something in flight that a change of its path would
+   * strand: a run queued, running, paused or blocked, of any kind; a run whose cleanup the runner
+   * has not yet claimed; a help queued or running. Undefined when there is none.
+   */
+  async inFlight(trx: Transaction<Database>, project: ProjectView): Promise<string | undefined> {
+    const run = await trx
+      .selectFrom('runs')
+      .innerJoin('tasks', 'tasks.id', 'runs.task_id')
+      .select('tasks.number')
+      .where('tasks.project_id', '=', project.id)
+      .where((eb) =>
+        eb.or([
+          eb('runs.status', 'in', ['queued', 'running', 'paused', 'blocked']),
+          eb('runs.pending', '=', 'cleanup'),
+        ]),
+      )
+      .orderBy('tasks.number')
+      .executeTakeFirst()
+    const help = await trx
+      .selectFrom('helps')
+      .innerJoin('runs', 'runs.id', 'helps.run_id')
+      .innerJoin('tasks', 'tasks.id', 'runs.task_id')
+      .select('tasks.number')
+      .where('tasks.project_id', '=', project.id)
+      .where('helps.status', 'in', ['queued', 'running'])
+      .orderBy('tasks.number')
+      .executeTakeFirst()
+    const number = run?.number ?? help?.number
+    return number === undefined ? undefined : `${project.key}-${number}`
+  }
+
+  /** The key of the project that holds a stored path, for a refusal after a lost race. */
+  async holderOf(repoPath: string): Promise<string | undefined> {
+    const row = await this.db
+      .selectFrom('projects')
+      .select('key')
+      .where('repo_path', '=', repoPath)
+      .executeTakeFirst()
+    return row?.key
   }
 
   /** The project and its first default command, in one transaction. */

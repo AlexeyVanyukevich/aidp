@@ -1,6 +1,7 @@
 import { ConflictError, NotFoundError, ValidationError } from '../../shared/errors.js'
 import {
   isTakenName,
+  isTakenPath,
   type ProjectRepository,
   type ProjectView,
   type ProjectWithLinks,
@@ -87,10 +88,14 @@ export class ProjectService {
     }
     if (setupCommand !== null) await this.checkSetupCommand(setupCommand, repoPath)
     // `npm test` is not checked: the repository may not have been set up yet.
-    return this.repository.insert(
-      { ...body, repo_path: repoPath, setup_command: setupCommand },
-      'npm test',
-    )
+    try {
+      return await this.repository.insert(
+        { ...body, repo_path: repoPath, setup_command: setupCommand },
+        'npm test',
+      )
+    } catch (error) {
+      throw await this.lostPathRace(error, repoPath)
+    }
   }
 
   /**
@@ -126,23 +131,126 @@ export class ProjectService {
     return normal.path
   }
 
-  /** Sets the setup command (cleared by null or a blank value) and how a batch is suggested. */
+  /**
+   * Sets the setup command (cleared by null or a blank value), how a batch is suggested, and the
+   * repository path. A new path is checked as registration checks one, and the project's setup
+   * and test commands must resolve in it; it is refused while anything of the project is in
+   * flight. All of it in one transaction holding the project's row, checked before any write.
+   */
   async update(
     key: string,
-    body: { setup_command?: string | null | undefined; batch_suggest?: BatchSuggest | undefined },
+    body: {
+      setup_command?: string | null | undefined
+      batch_suggest?: BatchSuggest | undefined
+      repo_path?: string | undefined
+    },
   ): Promise<ProjectView> {
-    const project = await this.repository.byKey(key)
-    if (project === undefined) throw new NotFoundError(`No project ${key}`)
+    const raw = body.repo_path
+    if (raw === undefined) {
+      const project = await this.repository.byKey(key)
+      if (project === undefined) throw new NotFoundError(`No project ${key}`)
+      const updated = await this.repository.update(
+        key,
+        await this.otherChanges(body, project.repo_path),
+      )
+      if (updated === undefined) throw new NotFoundError(`No project ${key}`)
+      return updated
+    }
+    const result = await this.repository.locked(key, async (trx, project) => {
+      const repoPath = await this.usablePath(raw, key)
+      const same = samePath(
+        storedForm(project.repo_path, this.paths),
+        repoPath,
+        this.paths.platform,
+      )
+      const changes: Parameters<ProjectRepository['update']>[1] = {}
+      if (!same) {
+        const task = await this.repository.inFlight(trx, project)
+        if (task !== undefined)
+          throw new ConflictError(`${task} has a run in flight`, {
+            reason: 'run_in_flight',
+            task,
+          })
+        await this.checkNewPath(project, repoPath, body.setup_command === undefined)
+        changes.repo_path = repoPath
+      }
+      Object.assign(changes, await this.otherChanges(body, repoPath))
+      if (Object.keys(changes).length === 0) return project
+      try {
+        return await this.repository.update(key, changes, trx)
+      } catch (error) {
+        throw await this.lostPathRace(error, repoPath)
+      }
+    })
+    if (result === undefined) throw new NotFoundError(`No project ${key}`)
+    return result
+  }
+
+  /** The setup command and batch-suggest changes of a PATCH, the command checked at `repoPath`. */
+  private async otherChanges(
+    body: { setup_command?: string | null | undefined; batch_suggest?: BatchSuggest | undefined },
+    repoPath: string,
+  ): Promise<{ setup_command?: string | null; batch_suggest?: BatchSuggest }> {
     const changes: { setup_command?: string | null; batch_suggest?: BatchSuggest } = {}
     if (body.setup_command !== undefined) {
       const setupCommand = blankToNull(body.setup_command)
-      if (setupCommand !== null) await this.checkSetupCommand(setupCommand, project.repo_path)
+      if (setupCommand !== null) await this.checkSetupCommand(setupCommand, repoPath)
       changes.setup_command = setupCommand
     }
     if (body.batch_suggest !== undefined) changes.batch_suggest = body.batch_suggest
-    const updated = await this.repository.update(key, changes)
-    if (updated === undefined) throw new NotFoundError(`No project ${key}`)
-    return updated
+    return changes
+  }
+
+  /**
+   * A new path for an existing project, refused on `repo_path`: not a git repository
+   * (`not_git`), no remote pointing at the project's `github_repo` (`remote_mismatch`), its setup
+   * command or a test command not resolving there (`setup_command`, `test_command` with the
+   * command's name), or no shell to check them with (`no_shell`). The setup command is checked
+   * here only when the same request does not replace it.
+   */
+  private async checkNewPath(
+    project: ProjectView,
+    repoPath: string,
+    checkSetup: boolean,
+  ): Promise<void> {
+    const refuse = (message: string, details: Record<string, unknown>): never => {
+      throw new ValidationError(message, { field: 'repo_path', ...details })
+    }
+    const repo = await this.inspector.inspect(repoPath)
+    if (!repo.isGitRepo) refuse('repo_path is not a git repository', { reason: 'not_git' })
+    if (!matchesGithubRepo(repo.remotes, project.github_repo))
+      refuse('No remote of that repository points at the project’s github_repo', {
+        reason: 'remote_mismatch',
+        remotes: repo.remotes,
+      })
+    const commands = [
+      ...(checkSetup && project.setup_command !== null
+        ? [{ command: project.setup_command, reason: 'setup_command' }]
+        : []),
+      ...(await this.repository.testCommands(project.id)).map((c) => ({
+        command: c.command,
+        reason: 'test_command',
+        name: c.name,
+      })),
+    ]
+    for (const { command, reason, ...named } of commands) {
+      const answer = await this.inspector.commandExists(command, repoPath)
+      if (answer === 'no_shell')
+        refuse('The commands could not be checked: no shell was found', { reason: 'no_shell' })
+      if (answer === 'no')
+        refuse(`${command} does not resolve in that repository`, { reason, ...named })
+    }
+  }
+
+  /** A unique violation on the path is a lost race: the same refusal as a path already taken. */
+  private async lostPathRace(error: unknown, repoPath: string): Promise<unknown> {
+    if (!isTakenPath(error)) return error
+    const key = await this.repository.holderOf(repoPath)
+    return new ValidationError('Another project took that repository meanwhile', {
+      field: 'repo_path',
+      reason: 'taken',
+      ...(key === undefined ? {} : { key }),
+    })
   }
 
   async testCommands(key: string): Promise<TestCommandView[]> {

@@ -1,5 +1,6 @@
 import { sql, type Kysely, type Transaction } from 'kysely'
 import type { Database } from '../../db/schema.js'
+import { lockProjectOfTask } from '../projects/project.repository.js'
 import { planToKeepFor } from '../tasks/plan-history.queries.js'
 import { openProposalIds, proposalsOf } from '../proposals/proposal.repository.js'
 import type { Bus } from '../../shared/bus.js'
@@ -419,6 +420,8 @@ export class HelpService {
         .forUpdate()
         .executeTakeFirst()
       if (row === undefined) throw new NotFoundError('No such approval request')
+      // The join above already locks the project (AIDP-273); this keeps every insert of a help alike.
+      await lockProjectOfTask(trx, row.task_id)
       if (row.kind === 'proposal')
         throw new ConflictError('A proposal is settled on the Proposals tab; its help is there', {
           reason: 'not_offered',
@@ -597,6 +600,7 @@ export class HelpService {
         .forUpdate()
         .executeTakeFirst()
       if (task === undefined) throw new NotFoundError('No such task')
+      await lockProjectOfTask(trx, taskId)
       const facts = await readSubjectFacts(trx, taskId)
       if (
         !offered(known, facts) ||

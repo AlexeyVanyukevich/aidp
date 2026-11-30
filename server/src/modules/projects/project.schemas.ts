@@ -21,6 +21,7 @@ export const UpdateProjectBody = Type.Object(
   {
     setup_command: Type.Optional(SetupCommand),
     batch_suggest: Type.Optional(Type.Union(BATCH_SUGGESTS.map((value) => Type.Literal(value)))),
+    repo_path: Type.Optional(Type.String({ minLength: 1, maxLength: 1000 })),
   },
   { additionalProperties: false, minProperties: 1 },
 )

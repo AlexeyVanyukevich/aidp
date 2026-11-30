@@ -6,6 +6,7 @@ import { ConflictError, NotFoundError, ValidationError } from '../../shared/erro
 import { allowPathReason } from '../approvals/allow-path-rules.js'
 import { stopHelps } from '../approvals/help.service.js'
 import { directoriesAmong } from '../mcp/worktree-paths.js'
+import { lockProjectOfTask } from '../projects/project.repository.js'
 import { queueDeliveryRun, queueSpecRun } from '../specs/spec.service.js'
 import { planToKeepFor } from './plan-history.queries.js'
 import { moveFacts, moveTask } from './task.moves.js'
@@ -345,6 +346,7 @@ export async function rephraseTitle(
 ): Promise<void> {
   await db.transaction().execute(async (trx) => {
     await lockForTitle(trx, taskId)
+    await lockProjectOfTask(trx, taskId)
     const runs = await trx
       .selectFrom('runs')
       .select(['status'])
@@ -448,6 +450,7 @@ export async function rephraseDescription(
 ): Promise<void> {
   await db.transaction().execute(async (trx) => {
     await lockForTitle(trx, taskId, 'description')
+    await lockProjectOfTask(trx, taskId)
     const runs = await trx
       .selectFrom('runs')
       .select(['status'])

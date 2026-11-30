@@ -1,7 +1,15 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
-import { ANY_FOLDER, buildTestApp, closeTestDb, getTestDb, resetDb } from './helpers.js'
-import { seedProject } from './fixtures.js'
+import {
+  ANY_FOLDER,
+  buildTestApp,
+  closeTestDb,
+  getTestDb,
+  resetDb,
+  TEST_RUNNER_KEY,
+} from './helpers.js'
+import { seedProject, seedQueuedRun, seedTask } from './fixtures.js'
+import { queueDeliveryRun } from '../../src/modules/specs/spec.service.js'
 import type { PathRules } from '../../src/modules/projects/repo-path.js'
 import type { RepoInspector } from '../../src/modules/projects/repo-inspector.js'
 
@@ -767,5 +775,197 @@ describe('a repository path as a folder', () => {
       payload: { ...VALID, repo_path: '/repos/missing' },
     })
     expect(response.json()).toMatchObject({ details: { field: 'repo_path', reason: 'not_git' } })
+  })
+})
+
+// AIDP-263 R4, R5: a project's path changes when nothing of it is in flight.
+describe('a change of repo_path', () => {
+  /** Folders and what is in them; every one but `/repos/plain` is a git repository. */
+  const repos: Record<string, { isGitRepo: boolean; remotes: string[] }> = {
+    '/repos/pay': { isGitRepo: true, remotes: ['git@github.com:owner/pay.git'] },
+    '/repos/moved': { isGitRepo: true, remotes: ['git@github.com:owner/pay.git'] },
+    '/repos/plain': { isGitRepo: false, remotes: [] },
+    '/repos/fork': { isGitRepo: true, remotes: ['git@github.com:someone/fork.git'] },
+    '/repos/bare': { isGitRepo: true, remotes: ['git@github.com:owner/pay.git'] },
+  }
+  /** In `/repos/bare` nothing resolves; elsewhere everything but `pnpm …` does. */
+  const inspector: RepoInspector = {
+    inspect: async (path) => repos[path] ?? { isGitRepo: false, remotes: [] },
+    commandExists: async (command, cwd) =>
+      cwd === '/repos/bare' || command.startsWith('pnpm') ? 'no' : 'yes',
+  }
+  let moving: FastifyInstance
+  beforeAll(async () => {
+    moving = await buildTestApp({ repoInspector: inspector })
+  })
+  afterAll(async () => moving.close())
+  const patch = (payload: object) =>
+    moving.inject({ method: 'PATCH', url: '/api/projects/PAY', payload })
+  const stored = async () =>
+    (
+      await getTestDb()
+        .selectFrom('projects')
+        .select('repo_path')
+        .where('key', '=', 'PAY')
+        .executeTakeFirstOrThrow()
+    ).repo_path
+  const auth = { authorization: `Bearer ${TEST_RUNNER_KEY}` }
+
+  it('AC7: takes a valid new path, and the next claim carries it', async () => {
+    const { taskId } = await seedQueuedRun(getTestDb(), { projectKey: 'PAY' })
+    // The seeded run is in flight: end it, change the path, then queue a run after the change.
+    await getTestDb().updateTable('runs').set({ status: 'cancelled', queued_at: null }).execute()
+    const response = await patch({ repo_path: '/repos/moved/' })
+    expect(response.statusCode).toBe(200)
+    expect(response.json().repo_path).toBe('/repos/moved')
+    await getTestDb()
+      .transaction()
+      .execute((trx) => queueDeliveryRun(trx, taskId, 1, new Date()))
+    const claim = await moving.inject({
+      method: 'POST',
+      url: '/api/runner/claim',
+      headers: auth,
+      payload: { runner_id: 'r1', wait_ms: 0 },
+    })
+    expect(claim.json().work.run.project.repo_path).toBe('/repos/moved')
+  })
+
+  it('answers with the project as it is when the path is the same one', async () => {
+    await seedProject(getTestDb(), { key: 'PAY', repo_path: '/repos/pay' })
+    const response = await patch({ repo_path: '/repos/pay/' })
+    expect(response.statusCode).toBe(200)
+    expect(response.json().repo_path).toBe('/repos/pay')
+  })
+
+  it.each([
+    { name: 'not a git repository', path: '/repos/plain', reason: 'not_git' },
+    { name: 'a remote of another repository', path: '/repos/fork', reason: 'remote_mismatch' },
+    { name: 'the setup command not resolving there', path: '/repos/bare', reason: 'setup_command' },
+  ])('AC8: refuses $name on repo_path, changing nothing', async ({ path, reason }) => {
+    const project = await seedProject(getTestDb(), { key: 'PAY', repo_path: '/repos/pay' })
+    await getTestDb()
+      .updateTable('projects')
+      .set({ setup_command: 'npm ci' })
+      .where('id', '=', project.id)
+      .execute()
+    const response = await patch({ repo_path: path })
+    expect(response.statusCode).toBe(400)
+    expect(response.json()).toMatchObject({
+      error: 'validation_error',
+      details: { field: 'repo_path', reason },
+    })
+    expect(await stored()).toBe('/repos/pay')
+  })
+
+  it('AC8: refuses a test command not resolving there, naming it', async () => {
+    await seedProject(getTestDb(), {
+      key: 'PAY',
+      repo_path: '/repos/pay',
+      test_command: 'pnpm test',
+    })
+    const response = await patch({ repo_path: '/repos/moved' })
+    expect(response.statusCode).toBe(400)
+    expect(response.json()).toMatchObject({
+      details: { field: 'repo_path', reason: 'test_command', name: expect.any(String) },
+    })
+    expect(await stored()).toBe('/repos/pay')
+  })
+
+  /** One run of task PAY-3 in the given state, and optionally a help on that task. */
+  async function inFlight(row: {
+    kind: 'delivery' | 'spec' | 'title'
+    status: 'queued' | 'running' | 'paused' | 'blocked' | 'succeeded' | 'failed' | 'cancelled'
+    pending?: 'cleanup'
+    help?: 'queued' | 'running' | 'succeeded'
+  }): Promise<void> {
+    const project = await seedProject(getTestDb(), { key: 'PAY', repo_path: '/repos/pay' })
+    const task = await seedTask(getTestDb(), project.id, { state: 'running', number: 3 })
+    await getTestDb()
+      .insertInto('runs')
+      .values({
+        task_id: task.id,
+        kind: row.kind,
+        number: 1,
+        // A delivery run is always of a spec version.
+        spec_version: row.kind === 'delivery' ? 1 : null,
+        status: row.status,
+        queued_at: row.pending === 'cleanup' || row.status === 'queued' ? new Date() : null,
+        pending: row.pending ?? null,
+      })
+      .execute()
+    if (row.help === undefined) return
+    const helpRun = await getTestDb()
+      .insertInto('runs')
+      .values({ task_id: task.id, kind: 'help', number: 1, status: 'succeeded' })
+      .returning('id')
+      .executeTakeFirstOrThrow()
+    await getTestDb()
+      .insertInto('helps')
+      .values({
+        run_id: helpRun.id,
+        approval_id: null,
+        decision: 'spec_review',
+        subject: JSON.stringify({ spec_version: 1 }),
+        mode: 'restate',
+        status: row.help,
+      })
+      .execute()
+  }
+
+  it.each([
+    { name: 'a delivery run queued', kind: 'delivery' as const, status: 'queued' as const },
+    { name: 'a spec run running', kind: 'spec' as const, status: 'running' as const },
+    { name: 'a delivery run paused', kind: 'delivery' as const, status: 'paused' as const },
+    { name: 'a delivery run blocked', kind: 'delivery' as const, status: 'blocked' as const },
+    { name: 'a title run running', kind: 'title' as const, status: 'running' as const },
+    {
+      name: 'a cancelled run whose cleanup is still queued',
+      kind: 'delivery' as const,
+      status: 'cancelled' as const,
+      pending: 'cleanup' as const,
+    },
+    {
+      name: 'a help queued',
+      kind: 'delivery' as const,
+      status: 'failed' as const,
+      help: 'queued' as const,
+    },
+    {
+      name: 'a help running',
+      kind: 'delivery' as const,
+      status: 'failed' as const,
+      help: 'running' as const,
+    },
+  ])('AC9: refuses with run_in_flight while $name, yet takes the setup command', async (row) => {
+    await inFlight(row)
+    const response = await patch({ repo_path: '/repos/moved' })
+    expect(response.statusCode).toBe(409)
+    expect(response.json()).toMatchObject({
+      error: 'conflict',
+      details: { reason: 'run_in_flight', task: 'PAY-3' },
+    })
+    expect(await stored()).toBe('/repos/pay')
+    expect((await patch({ setup_command: 'npm ci' })).statusCode).toBe(200)
+  })
+
+  it.each([
+    { name: 'succeeded', kind: 'delivery' as const, status: 'succeeded' as const },
+    { name: 'failed', kind: 'delivery' as const, status: 'failed' as const },
+    {
+      name: 'cancelled, its cleanup claimed',
+      kind: 'delivery' as const,
+      status: 'cancelled' as const,
+    },
+    {
+      name: 'failed, with a finished help',
+      kind: 'delivery' as const,
+      status: 'failed' as const,
+      help: 'succeeded' as const,
+    },
+  ])('AC9: takes the change when the only run is $name', async (row) => {
+    await inFlight(row)
+    const response = await patch({ repo_path: '/repos/moved' })
+    expect(response.statusCode).toBe(200)
+    expect(await stored()).toBe('/repos/moved')
   })
 })
