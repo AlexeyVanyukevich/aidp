@@ -21,9 +21,25 @@ const BASE = {
   summaries: [{ phase: 'plan', attempt: 1, text: 'Planned two steps' }],
 }
 
+const BASE_RUN = {
+  criterion: 'AC1',
+  command: 'sh tally.sh "x"',
+  base_commit: 'abc1234',
+  runs: 3,
+  passed: 2,
+  failed: 1,
+  quoted_lines: ['runs 3 passed 2 <failed 1>'],
+}
+const BASE_RUN_TAG = [
+  '<base_run criterion="AC1" command="sh tally.sh &quot;x&quot;" base_commit="abc1234" runs="3" passed="2" failed="1">',
+  '<line>runs 3 passed 2 &lt;failed 1&gt;</line>',
+  '</base_run>',
+].join('\n')
+
 const REPORTS = [
   {
     attempt: 1,
+    base_runs: [BASE_RUN],
     tests: [
       {
         name: 'tests/unit/a.test.ts > adds "two" <numbers>',
@@ -45,6 +61,7 @@ const REPORTS = [
   },
   {
     attempt: 2,
+    base_runs: [],
     tests: [
       {
         name: 'c',
@@ -64,6 +81,7 @@ describe('the build reports element', () => {
     '<stub file="src/b.ts" kept="whole"/>',
     '</test>',
     '<test name="tests/unit/b.test.ts &gt; guards" reason="guards_base" why="the base has it" changed_assertions="no"/>',
+    BASE_RUN_TAG,
     '</build_report>',
   ].join('\n')
 
@@ -85,9 +103,36 @@ describe('the build reports element', () => {
     expect(buildHandoff({ ...BASE, ...over })).not.toContain('<build_reports>')
   })
 
+  it.each(['build', 'verify'] as const)(
+    'shows a group with only a base run in a %s handoff',
+    (phase) => {
+      const text = buildHandoff({
+        ...BASE,
+        phase,
+        buildReports: [{ attempt: 3, run: 2, tests: [], base_runs: [BASE_RUN] }],
+      })
+      expect(text).toContain(`<build_report run="2" attempt="3">\n${BASE_RUN_TAG}\n</build_report>`)
+    },
+  )
+
+  it('lists the groups in the order given, so the last is the latest', () => {
+    const text = buildHandoff({
+      ...BASE,
+      phase: 'verify',
+      buildReports: [
+        { attempt: 3, run: 1, tests: [], base_runs: [BASE_RUN] },
+        { attempt: 1, tests: [], base_runs: [BASE_RUN] },
+      ],
+    })
+    expect(text.indexOf('<build_report run="1" attempt="3">')).toBeGreaterThan(-1)
+    expect(text.indexOf('<build_report run="1" attempt="3">')).toBeLessThan(
+      text.indexOf('<build_report attempt="1">'),
+    )
+  })
+
   it('has the build return format, and no handoff names the old tag', () => {
     expect(buildHandoff(BASE)).toContain(
-      '<return_format>Call save_build_report for every test the branch adds or changes that no entry in &lt;build_reports&gt; proves, then reply with one paragraph.</return_format>',
+      '<return_format>Call save_build_report for every test the branch adds or changes, and every run on the base a criterion asks for, that no entry in &lt;build_reports&gt; proves, then reply with one paragraph.</return_format>',
     )
     for (const phase of ['spec', 'plan', 'build', 'verify', 'title', 'rephrase', 'help'] as const)
       expect(buildHandoff({ ...BASE, phase, buildReports: REPORTS })).not.toContain(
@@ -146,8 +191,8 @@ describe('buildHandoff', () => {
         { phase: 'build', attempt: 1, text: 'own build' },
       ],
       buildReports: [
-        { attempt: 2, run: 1, tests: [entry] },
-        { attempt: 1, tests: [{ ...entry, name: 'own' }] },
+        { attempt: 2, run: 1, tests: [entry], base_runs: [] },
+        { attempt: 1, tests: [{ ...entry, name: 'own' }], base_runs: [] },
       ],
     })
     expect(text).toContain('<build_report run="1" attempt="2">')

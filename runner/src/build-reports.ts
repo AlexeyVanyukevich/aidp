@@ -1,16 +1,19 @@
-import type { BuildEntry } from './phases/handoff.js'
+import type { BaseRunEntry, BuildEntry } from './phases/handoff.js'
 
 /** One `build_report` artifact, in save order: the Build phase that saved it, and its entries. */
 export interface SavedBuildReport {
   phaseId: string
   attempt: number
   tests: BuildEntry[]
+  /** Absent in an artifact saved before base runs existed. */
+  base_runs?: BaseRunEntry[]
 }
 
 /** A Build attempt's entries, as the handoff shows them. */
 export interface BuildReportGroup {
   attempt: number
   tests: BuildEntry[]
+  base_runs: BaseRunEntry[]
 }
 
 /**
@@ -18,25 +21,37 @@ export interface BuildReportGroup {
  * replaces the earlier; phases that share an attempt are folded together; groups run by attempt.
  */
 export function foldBuildReports(saves: readonly SavedBuildReport[]): BuildReportGroup[] {
-  const byPhase = new Map<string, { attempt: number; tests: Map<string, BuildEntry> }>()
-  for (const save of saves) {
-    const phase = byPhase.get(save.phaseId) ?? { attempt: save.attempt, tests: new Map() }
-    byPhase.set(save.phaseId, phase)
-    for (const entry of save.tests) {
-      phase.tests.delete(entry.name)
-      phase.tests.set(entry.name, entry)
-    }
+  interface Held {
+    tests: Map<string, BuildEntry>
+    runs: Map<string, BaseRunEntry>
   }
-  const byAttempt = new Map<number, Map<string, BuildEntry>>()
-  for (const phase of byPhase.values()) {
-    const group = byAttempt.get(phase.attempt) ?? new Map<string, BuildEntry>()
-    byAttempt.set(phase.attempt, group)
-    for (const entry of phase.tests.values()) {
-      group.delete(entry.name)
-      group.set(entry.name, entry)
+  const put = <T>(into: Map<string, T>, key: string, value: T) => {
+    into.delete(key)
+    into.set(key, value)
+  }
+  const byPhase = new Map<string, Held & { attempt: number }>()
+  for (const save of saves) {
+    const phase = byPhase.get(save.phaseId) ?? {
+      attempt: save.attempt,
+      tests: new Map(),
+      runs: new Map(),
     }
+    byPhase.set(save.phaseId, phase)
+    for (const entry of save.tests) put(phase.tests, entry.name, entry)
+    for (const entry of save.base_runs ?? []) put(phase.runs, entry.criterion, entry)
+  }
+  const byAttempt = new Map<number, Held>()
+  for (const phase of byPhase.values()) {
+    const group = byAttempt.get(phase.attempt) ?? { tests: new Map(), runs: new Map() }
+    byAttempt.set(phase.attempt, group)
+    for (const entry of phase.tests.values()) put(group.tests, entry.name, entry)
+    for (const entry of phase.runs.values()) put(group.runs, entry.criterion, entry)
   }
   return [...byAttempt]
     .sort(([a], [b]) => a - b)
-    .map(([attempt, tests]) => ({ attempt, tests: [...tests.values()] }))
+    .map(([attempt, held]) => ({
+      attempt,
+      tests: [...held.tests.values()],
+      base_runs: [...held.runs.values()],
+    }))
 }

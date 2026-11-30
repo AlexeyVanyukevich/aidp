@@ -9,6 +9,7 @@ import {
   buildHandoff,
   DIFF_MAX,
   pullRequestBody,
+  type BaseRunEntry,
   type BuildEntry,
   type HandoffInput,
 } from './phases/handoff.js'
@@ -177,9 +178,10 @@ export async function carryOut(
       return foldBuildReports(
         view.artifacts.flatMap((a) => {
           const attempt = a.phase_id === null ? undefined : attempts.get(a.phase_id)
-          const tests = (a.data as { tests?: BuildEntry[] } | null)?.tests
+          const data = a.data as { tests?: BuildEntry[]; base_runs?: BaseRunEntry[] } | null
+          const tests = data?.tests
           return a.kind === 'build_report' && a.phase_id !== null && attempt !== undefined && tests
-            ? [{ phaseId: a.phase_id, attempt, tests }]
+            ? [{ phaseId: a.phase_id, attempt, tests, base_runs: data?.base_runs ?? [] }]
             : []
         }),
       )
