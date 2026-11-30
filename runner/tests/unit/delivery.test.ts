@@ -289,19 +289,25 @@ describe('a run whose spec has an approval note', () => {
       ]),
     )
 
-  it('hands it to the planner only', async () => {
+  it('AC2: hands it to the plan, build and verify handoffs', async () => {
     const h = harness({})
     await carryOut({ kind: 'start', run: WITH } as Extract<Work, { kind: 'start' }>, h.deps)
     expect(h.handoffs['plan-1']).toContain(`<approval_note>\n${NOTE}\n</approval_note>`)
-    expect(counts(h)).toMatchObject({ 'plan-1': 1, 'build-1': 0, 'verify-1': 0 })
+    expect(counts(h)).toMatchObject({ 'plan-1': 1, 'build-1': 1, 'verify-1': 1 })
   })
 
-  it('hands it to no phase when the plan is kept', async () => {
+  it('hands it to build and verify when the plan is kept', async () => {
     const h = harness({})
     withPlan(h)
     const run: RunWork = { ...WITH, kept_plan: { artifact_id: 'plan-1', from_run: 1 } }
     await carryOut({ kind: 'start', run } as Extract<Work, { kind: 'start' }>, h.deps)
-    expect(counts(h)).toEqual({ 'build-1': 0, 'verify-1': 0 })
+    expect(counts(h)).toEqual({ 'build-1': 1, 'verify-1': 1 })
+  })
+
+  it('hands it to every attempt, a send-back’s included', async () => {
+    const h = harness({ verdicts: ['fail', 'pass'] })
+    await carryOut({ kind: 'start', run: WITH } as Extract<Work, { kind: 'start' }>, h.deps)
+    expect(counts(h)).toMatchObject({ 'build-2': 1, 'verify-2': 1 })
   })
 
   it('hands it with the Re-run note when planning again', async () => {
@@ -316,6 +322,38 @@ describe('a run whose spec has an approval note', () => {
     const h = harness({})
     await carryOut({ kind: 'start', run: RUN } as Extract<Work, { kind: 'start' }>, h.deps)
     expect(Object.values(counts(h)).every((n) => n === 0)).toBe(true)
+  })
+})
+
+describe('the pass rule on the report’s notes', () => {
+  type Note = { note: string; point: string; status: string; evidence: string }
+  const note = (status: string): Note => ({ note: 'approval', point: 'p', status, evidence: 'e' })
+  const ROWS: { name: string; notes: Note[] | undefined; pushes: boolean }[] = [
+    { name: 'one dropped entry', notes: [note('kept'), note('dropped')], pushes: false },
+    { name: 'a dropped entry alone', notes: [note('dropped')], pushes: false },
+    {
+      name: 'only kept, ruled_out and owner entries',
+      notes: [note('kept'), note('ruled_out'), note('owner')],
+      pushes: true,
+    },
+    { name: 'no notes field', notes: undefined, pushes: true },
+    { name: 'an empty notes array', notes: [], pushes: true },
+  ]
+  it.each(ROWS)('AC7: every criterion passing with $name', async ({ notes, pushes }) => {
+    const h = harness({ verdicts: ['pass', 'pass', 'pass'] })
+    const push = h.artifacts.push.bind(h.artifacts)
+    let reports = 0
+    h.artifacts.push = (...added) => {
+      for (const a of added)
+        if (a.kind === 'verify_report' && notes !== undefined && ++reports === 1)
+          (a.data as { notes?: Note[] }).notes = notes
+      return push(...added)
+    }
+    await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)
+    const started = h.calls.filter((c) => c.startsWith('start'))
+    expect(started.includes('start build-2')).toBe(!pushes)
+    // The first report decides: a push before any second Build, or the second Build first.
+    expect(h.gitCalls.includes(`push ${BRANCH}`)).toBe(true)
   })
 })
 

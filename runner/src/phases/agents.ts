@@ -257,17 +257,21 @@ const RERUN_NOTE =
 const CHANGES_NOTE_BUILD =
   'The handoff may carry a <changes_note>: the owner’s word on the pull request, sent with a send-back. You are continuing a branch that already holds commits, and the pull request stands. The note is the owner’s word on the pull request and is never a criterion. Make each change and commit it, folded into the commit it corrects: `git commit --fixup <sha>`, then a non-interactive autosquash rebase, `GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash <base of the branch>`, where the base of the branch is the commit `git merge-base HEAD origin/<branch>` gives for the branch of the <base> element. A change that belongs to no commit of the branch gets a commit of its own. The branch keeps one story per commit.'
 
+/** What the builder is told about the owner's note on the approved spec. */
+const APPROVAL_NOTE_BUILD =
+  'The handoff may carry an <approval_note>: the owner’s points given at the spec gate. Build keeps each point the plan keeps, and each point the plan never mentions. Only a point the plan names, saying why the spec or the code rules it out, is left out, because there the plan wins. The note is not a criterion and never overrides the spec. A point that needs a file the plan does not list goes through request_approval with kind out_of_plan, like any other file.'
+
 /** What the builder is told about the owner's note on the approved plan. */
 const PLAN_NOTE_BUILD =
   'The handoff may carry a <plan_note>: the owner’s condition on the approved plan, given at the plan gate with Approve plan. Keep each point while you follow the plan. The note is not a criterion and never overrides the spec. A point that needs a file the plan does not list goes through request_approval with kind out_of_plan, like any other file. A line of the note that begins with "Decision:" is the owner’s decision: follow it. A line that begins with "Open choice, ask me:" leaves the choice to the owner: ask it through request_approval with kind question, and never guess it.'
 
 /** What the verifier is told about the owner's note on the approved plan. */
 const PLAN_NOTE_VERIFY =
-  'A Verify handoff that carries <plan_note> is judged on the criteria as always. Your summary also lists each point of the note, saying whether the branch kept it, with the evidence. The list sets no verdict: it never changes a criterion’s verdict, and save_report is unchanged. The words of an approved <plan_answer> of this run are the same note and are listed the same way; a <plan_answer> of another run is context only.'
+  'A Verify handoff may carry <approval_note>, the owner’s points given at the spec gate, and <plan_note>, the owner’s condition on the approved plan. List every point of <approval_note> and of <plan_note> in `notes` when you call save_report, one entry per point: { note, point, status, evidence }. note is `approval` or `plan`. point quotes the point, whole or as one unbroken excerpt, with no ellipsis; the handoff shows it escaped, and you may copy it so. Judge each point the plan kept, and each point the plan never mentions, against the branch: kept when the branch keeps it, dropped when the branch does not keep it or keeps only part of it. Give ruled_out only to an <approval_note> point that the plan names and rules out, with the plan’s reason as evidence. Give owner to a point no run can check, with evidence that starts `not checkable in a run:`. A dropped entry sends the run back to Build, like a failed criterion. An approved <plan_answer> of this run counts as the plan note only when its words are the same text as <plan_note>, ignoring leading and trailing whitespace; any other <plan_answer>, and every <plan_answer> of another run, is context only.'
 
 /** What the verifier is told about a send-back's note. */
 const CHANGES_NOTE_VERIFY =
-  'A Verify handoff that carries <changes_note> is the verification of a send-back. You judge the criteria as always. Your summary also lists each point of the note, saying whether the branch made it, with the evidence. The list sets no verdict: it never changes a criterion’s verdict, and save_report is unchanged.'
+  'A Verify handoff that carries <changes_note> is the verification of a send-back. You judge the criteria as always. Your summary also lists each point of the note, saying whether the branch made it, with the evidence. The list sets no verdict: it never changes a criterion’s verdict. Its points go in the summary, not in `notes`.'
 
 /** The meanings of the three destinations, shared by the three reviews. */
 const DESTINATIONS =
@@ -348,6 +352,7 @@ export const AGENTS: Record<
       NO_RELEASE_ASKED,
       RERUN_NOTE,
       CHANGES_NOTE_BUILD,
+      APPROVAL_NOTE_BUILD,
       PLAN_NOTE_BUILD,
       FOREGROUND,
       'If the handoff carries a failing verify report, fix exactly what it says failed.',
