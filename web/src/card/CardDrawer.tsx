@@ -27,6 +27,10 @@ import {
   decisionHelp,
   defaultRerunPicks,
   fillRerunNote,
+  noFindingFits,
+  noteLimitProblem,
+  withFit,
+  type NoteFit,
   latestPrReview,
   goneResults,
   helpAnnouncement,
@@ -209,7 +213,7 @@ export function CardDrawer() {
   const [picks, setPicks] = useState<RerunPick[] | undefined>()
   const noteField = useRef<HTMLTextAreaElement>(null)
   const rerun = useMutation({
-    mutationFn: (plan: 'keep' | 'again') => api.rerun(taskId, plan, rerunNote),
+    mutationFn: (plan: 'keep' | 'again') => api.rerun(taskId, plan, rerunNote.trim()),
     onMutate: () => {
       setProblem(undefined)
       setNoteError(undefined)
@@ -231,7 +235,7 @@ export function CardDrawer() {
   })
   // Redraft spec: the same note goes to the spec-writer. A blank note sends nothing.
   const redraft = useMutation({
-    mutationFn: () => api.redraft(taskId, rerunNote),
+    mutationFn: () => api.redraft(taskId, rerunNote.trim()),
     onMutate: () => {
       setProblem(undefined)
       setNoteError(undefined)
@@ -250,6 +254,15 @@ export function CardDrawer() {
     },
     onSettled: refresh,
   })
+  /** Refuses a note over the limit before it is sent: the field says how long it is. */
+  const noteTooLong = (): boolean => {
+    const text = noteLimitProblem(rerunNote.trim())
+    if (text === undefined) return false
+    setNoteError(text)
+    announceAgain(text)
+    noteField.current?.focus()
+    return true
+  }
   const askRedraft = (key: string) => {
     if (rerunNote.trim() === '') {
       const text = 'Say what to change in the spec.'
@@ -258,6 +271,7 @@ export function CardDrawer() {
       noteField.current?.focus()
       return
     }
+    if (noteTooLong()) return
     redraft.mutate(undefined, {
       onSuccess: () => {
         leave()
@@ -452,14 +466,15 @@ export function CardDrawer() {
                   <Button
                     variant="primary"
                     busy={rerun.isPending}
-                    onClick={() =>
+                    onClick={() => {
+                      if (noteTooLong()) return
                       rerun.mutate('keep', {
                         onSuccess: () =>
                           announce(
                             `${t.key} re-run with the plan from run ${t.plan_to_keep?.run ?? ''}.`,
                           ),
                       })
-                    }
+                    }}
                   >
                     Re-run with this plan
                   </Button>
@@ -468,11 +483,12 @@ export function CardDrawer() {
                   <Button
                     {...(offered.rerunKeep ? {} : { variant: 'primary' as const })}
                     busy={rerun.isPending}
-                    onClick={() =>
+                    onClick={() => {
+                      if (noteTooLong()) return
                       rerun.mutate('again', {
                         onSuccess: () => announce(`${t.key} re-run; the planner plans again.`),
                       })
-                    }
+                    }}
                   >
                     Re-run and plan again
                   </Button>
@@ -498,12 +514,15 @@ export function CardDrawer() {
                     setRerunNote(value)
                     setNoteError(undefined)
                   }}
-                  onFilled={(value) => {
-                    setRerunNote(value)
+                  onFilled={(fit) => {
+                    setRerunNote(fit.note)
                     setNoteError(undefined)
                     setPicks(undefined)
-                    announceAgain('Pull request review put in the note for the next run.')
+                    announceAgain(
+                      withFit('Pull request review put in the note for the next run.', fit),
+                    )
                   }}
+                  onNoFit={() => announceAgain(noFindingFits('Note for the next run'))}
                 />
               )}
               <Notice className="announce">{message}</Notice>
@@ -560,6 +579,7 @@ function RerunNote({
   setPicks,
   onChange,
   onFilled,
+  onNoFit,
 }: {
   value: string
   error: string | undefined
@@ -568,7 +588,9 @@ function RerunNote({
   picks: RerunPick[] | undefined
   setPicks: (picks: RerunPick[] | undefined) => void
   onChange: (value: string) => void
-  onFilled: (value: string) => void
+  onFilled: (fit: NoteFit) => void
+  /** The limit left out every chosen finding: the note stays as it was. */
+  onNoFit: () => void
 }) {
   return (
     <div className="rerun-note">
@@ -611,8 +633,14 @@ function RerunNote({
           </ul>
           <Button
             onClick={() => {
-              const next = fillRerunNote(value, review.result, review.createdAt, picks)
-              flushSync(() => onFilled(next))
+              const fit = fillRerunNote(value, review.result, review.createdAt, picks)
+              const next = fit.note
+              if (next === value && fit.leftOut > 0) {
+                onNoFit()
+                field.current?.focus()
+                return
+              }
+              flushSync(() => onFilled(fit))
               field.current?.focus()
               field.current?.setSelectionRange(next.length, next.length)
             }}

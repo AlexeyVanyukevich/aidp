@@ -539,7 +539,10 @@ function SpecGate({
                     onPress: (picks) => {
                       const press = specStepPress(step, result, picks, form.choice)
                       if (press.send.send) form.submit(press.choice)
-                      else form.reject(press.choice, press.send.message)
+                      else if (press.send.notice) {
+                        form.put(press.choice)
+                        onAnnounce(press.send.message)
+                      } else form.reject(press.choice, press.send.message)
                     },
                   }
                 },
