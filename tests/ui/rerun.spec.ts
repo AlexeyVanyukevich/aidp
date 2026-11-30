@@ -170,6 +170,50 @@ test('Use the pull request review fills the note with the chosen findings and se
   await expectAccessible(page)
 })
 
+test('Fill note over the limit writes a note that fits and says what was shortened', async ({
+  page,
+  request,
+}) => {
+  const long = {
+    ...NEW_SHAPE,
+    findings: [{ ...NEW_SHAPE.findings[0]!, text: 'x'.repeat(5_000) }],
+  }
+  await page.route('**/api/tasks/*/helps', (route) => route.fulfill({ json: [prReview(long)] }))
+  const card = await openFailed(page, request, 'Fail after a confident plan, a long review')
+  const note = card.getByRole('textbox', { name: 'Note for the next run' })
+  await card.getByRole('button', { name: 'Use the pull request review' }).click()
+  await card.getByRole('button', { name: 'Fill note' }).click()
+  expect(Array.from(await note.inputValue()).length).toBeLessThanOrEqual(4_000)
+  await expect(
+    card.getByRole('status').filter({
+      hasText: 'To fit the 4,000-character limit, 1 finding was shortened.',
+    }),
+  ).toBeVisible()
+  await expectAccessible(page)
+})
+
+test('Re-run refuses a note over 4,000 characters before sending, with its length', async ({
+  page,
+  request,
+}) => {
+  const card = await openFailed(page, request, 'Fail after a confident plan, a long note')
+  const note = card.getByRole('textbox', { name: 'Note for the next run' })
+  await note.fill('x'.repeat(4_001))
+  let calls = 0
+  await page.route('**/api/tasks/*/actions/rerun', (route) => {
+    calls += 1
+    return route.fulfill({ status: 200, json: {} })
+  })
+  await card.getByRole('button', { name: 'Re-run and plan again' }).click()
+  await expect(note).toHaveAttribute('aria-invalid', 'true')
+  await expect(note).toHaveAccessibleDescription(
+    /The note is 4,001 characters; at most 4,000 can be sent\./,
+  )
+  await expect(note).toBeFocused()
+  expect(calls).toBe(0)
+  await expectAccessible(page)
+})
+
 test('a review of the old shape offers no Use the pull request review', async ({
   page,
   request,
