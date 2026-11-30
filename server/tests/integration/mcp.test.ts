@@ -1115,8 +1115,22 @@ describe('save_build_report', () => {
     name: string
     events: Event[]
     tests: unknown[]
-    result: { saved: number } | { refused: [string, string][] }
+    baseRuns?: unknown[]
+    result: { saved: number; runs?: number } | { refused: [string, string][] }
   }
+  const HASH = 'abc1234'
+  const TALLY = 'runs 3 passed 2 failed 1'
+  const baseRun = (over: Record<string, unknown> = {}) => ({
+    criterion: 'AC1',
+    command: CMD,
+    base_commit: HASH,
+    runs: 3,
+    passed: 2,
+    failed: 1,
+    quoted_lines: [TALLY],
+    ...over,
+  })
+  const BASE_EVENTS = [ran(`${TALLY}\n${HASH}`)]
   const ROWS: Row[] = [
     {
       name: 'a failing run its Bash event backs',
@@ -1190,22 +1204,62 @@ describe('save_build_report', () => {
       tests: [failing(), failing({ name: 'tests/unit/z.test.ts > other', command: 'nope' })],
       result: { refused: [['tests/unit/z.test.ts > other', NO_CALL]] },
     },
+    {
+      name: 'one valid base run and no tests',
+      events: BASE_EVENTS,
+      tests: [],
+      baseRuns: [baseRun()],
+      result: { saved: 0, runs: 1 },
+    },
+    {
+      name: 'one valid test and one valid base run',
+      events: [ran(`${FAILING}\n${TALLY}\n${HASH}`)],
+      tests: [failing()],
+      baseRuns: [baseRun()],
+      result: { saved: 1, runs: 1 },
+    },
+    {
+      name: 'a valid test and a refused base run',
+      events: [ran(`${FAILING}\n${TALLY}`)],
+      tests: [failing()],
+      baseRuns: [baseRun()],
+      result: {
+        refused: [
+          ['base run AC1', 'no Bash call in this Build phase printed or named the base commit'],
+        ],
+      },
+    },
+    {
+      name: 'a refused test and a refused base run, tests first',
+      events: [ran(FAILING)],
+      tests: [failing({ command: 'nope' })],
+      baseRuns: [baseRun({ criterion: 'AC7' })],
+      result: {
+        refused: [
+          [failing().name, NO_CALL],
+          ['base run AC7', 'the spec has no criterion AC7'],
+        ],
+      },
+    },
   ]
 
-  it.each(ROWS)('$name', async ({ events, tests, result }) => {
+  it.each(ROWS)('$name', async ({ events, tests, baseRuns, result }) => {
     const { client, runId, phaseId, give } = await buildSession()
     for (const event of events) await give(event)
-    const answer = await client.callTool({ name: 'save_build_report', arguments: { tests } })
+    const answer = await client.callTool({
+      name: 'save_build_report',
+      arguments: baseRuns === undefined ? { tests } : { tests, base_runs: baseRuns },
+    })
     const rows = await saved(runId)
     if ('saved' in result) {
       expect(answer.isError).toBeFalsy()
-      expect(text(answer)).toBe(`Build report saved: ${result.saved} tests.`)
+      expect(text(answer)).toBe(
+        `Build report saved: ${result.saved} tests and ${result.runs ?? 0} base runs.`,
+      )
       expect(rows).toHaveLength(1)
       expect(rows[0]).toMatchObject({ phase_id: phaseId, kind: 'build_report' })
-      expect((rows[0]?.data as { tests: unknown[] }).tests).toHaveLength(result.saved)
-      expect(rows[0]?.body_md).toContain(
-        tests.length > 0 ? (tests[0] as { name: string }).name : '',
-      )
+      expect(rows[0]?.data).toEqual({ tests, base_runs: baseRuns ?? [] })
+      if (tests.length > 0) expect(rows[0]?.body_md).toContain((tests[0] as { name: string }).name)
     } else {
       expect(answer.isError).toBe(true)
       const lines = text(answer).split('\n')
@@ -1223,6 +1277,36 @@ describe('save_build_report', () => {
     })
     expect(answer.isError).toBe(true)
     expect(text(answer)).toBe(NOT_BUILD)
+    expect(await saved(runId)).toEqual([])
+  })
+
+  const EMPTY =
+    'save_build_report needs at least one entry in tests or base_runs; nothing was saved.'
+  it.each([
+    { name: 'both arrays empty', args: { tests: [], base_runs: [] } },
+    { name: 'neither array', args: {} },
+  ])('saves nothing for a call with $name', async ({ args }) => {
+    const { client, runId } = await buildSession()
+    const answer = await client.callTool({ name: 'save_build_report', arguments: args })
+    expect(answer.isError).toBe(true)
+    expect(text(answer)).toBe(EMPTY)
+    expect(await saved(runId)).toEqual([])
+  })
+
+  it('checks the phase before the empty call', async () => {
+    const { client } = await buildSession('plan')
+    const answer = await client.callTool({ name: 'save_build_report', arguments: {} })
+    expect(text(answer)).toBe(NOT_BUILD)
+  })
+
+  it('rejects an unknown field in a base-run entry', async () => {
+    const { client, runId, give } = await buildSession()
+    for (const event of BASE_EVENTS) await give(event)
+    const answer = await client.callTool({
+      name: 'save_build_report',
+      arguments: { base_runs: [baseRun({ extra: 1 })] },
+    })
+    expect(answer.isError).toBe(true)
     expect(await saved(runId)).toEqual([])
   })
 
