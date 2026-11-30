@@ -150,3 +150,73 @@ describe('the PR tab of a card back in Review after a failed continuing run (AC1
     expect(out).toMatch(/<h3[^>]*>Send back with changes<\/h3>/)
   })
 })
+
+describe("the Owner's notes table on the PR tab (AC9)", () => {
+  const NOTES = [
+    { note: 'approval', point: 'Correct line 51', status: 'kept', evidence: 'changed' },
+    { note: 'approval', point: 'Add a test', status: 'dropped', evidence: 'none added' },
+    { note: 'approval', point: 'Skip the doc', status: 'ruled_out', evidence: 'the plan says no' },
+    {
+      note: 'plan',
+      point: 'Read it from the spec',
+      status: 'owner',
+      evidence: 'not checkable in a run: needs eyes',
+    },
+  ]
+  const render = (data: Record<string, unknown>) => {
+    const client = new QueryClient()
+    const run = {
+      id: 'r2',
+      number: 2,
+      kind: 'delivery',
+      status: 'succeeded',
+      branch: 'board/PAY-1-r1',
+      pr_number: 7,
+      pr_url: 'https://github.com/o/p/pull/7',
+      failure_reason: null,
+      phases: [],
+      artifacts: [
+        { id: 'a1', kind: 'verify_report', phase_id: 'p', body_md: 'x', uri: null, data },
+      ],
+    }
+    client.setQueryData(['runs', 't1'], [run])
+    client.setQueryData(['helps', 't1'], [])
+    client.setQueryData(['pr-files', 'r2'], { files: [] })
+    const task = { id: 't1', key: 'PAY-1', state: 'review', has_pull_request: true, block: null }
+    return renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <PrTab
+          task={task as unknown as TaskView}
+          onProblem={() => undefined}
+          onAnnounce={() => undefined}
+          onMoved={() => undefined}
+        />
+      </QueryClientProvider>,
+    )
+  }
+  const CRITERIA = [{ id: 'AC1', status: 'pass', evidence: 'ok' }]
+
+  it('renders a captioned table with four column headers and a row per entry', () => {
+    const out = render({ summary: 's', criteria: CRITERIA, notes: NOTES })
+    expect(out).toContain('<caption>Owner&#x27;s notes</caption>')
+    const table = out.slice(out.indexOf('<caption>Owner&#x27;s notes</caption>'))
+    for (const head of ['Note', 'Point', 'Verdict', 'Evidence'])
+      expect(table).toContain(`<th scope="col">${head}</th>`)
+    expect(table.match(/<tr>/g)).toHaveLength(NOTES.length + 1)
+    for (const text of ['kept', 'dropped', 'ruled out', 'owner'])
+      expect(table).toContain(`<span>${text}</span>`)
+    expect(table).toContain('Spec approval')
+    expect(table).toContain('Plan approval')
+    expect(out.indexOf('<caption>Verify report</caption>')).toBeLessThan(
+      out.indexOf('<caption>Owner&#x27;s notes</caption>'),
+    )
+    expect(table).not.toMatch(/<(button|a|input|h[1-6])[ >]/)
+  })
+
+  it.each([
+    ['no notes field', { summary: 's', criteria: CRITERIA }],
+    ['an empty notes array', { summary: 's', criteria: CRITERIA, notes: [] }],
+  ])('renders no such table for %s', (_name, data) => {
+    expect(render(data)).not.toContain('Owner&#x27;s notes')
+  })
+})

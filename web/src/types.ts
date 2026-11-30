@@ -387,6 +387,13 @@ export interface ReportData {
   criteria: { id: string; status: 'pass' | 'fail' | 'owner' | 'withdrawn'; evidence: string }[]
   /** Set by the server from the accepted plan; absent from an older board. */
   withdrawn?: { criterion: string; answer: string }[]
+  /** The verifier's verdict on each point of the owner's notes; absent from an older board. */
+  notes?: {
+    note: 'approval' | 'plan'
+    point: string
+    status: 'kept' | 'dropped' | 'ruled_out' | 'owner'
+    evidence: string
+  }[]
 }
 export interface PrFile {
   path: string

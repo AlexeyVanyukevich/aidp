@@ -8,6 +8,7 @@ import {
   specControls,
   lintMessage,
   lintSummary,
+  ownerSentence,
   plural,
   savedMessage,
   SPEC_TEMPLATE,
@@ -211,5 +212,36 @@ describe('viewButtons', () => {
   ]
   it.each(rows)('offers the right buttons in $name', ({ state, version, draft, expected }) => {
     expect(viewButtons(state, version, draft)).toEqual(expected)
+  })
+})
+
+describe('ownerSentence', () => {
+  const ROWS: { name: string; ids: string[]; notes?: number; text: string | undefined }[] = [
+    { name: 'nothing', ids: [], text: undefined },
+    { name: 'nothing, zero notes', ids: [], notes: 0, text: undefined },
+    { name: 'one criterion, as today', ids: ['AC3'], text: '1 criterion is yours to check: AC3.' },
+    {
+      name: 'two criteria, as today',
+      ids: ['AC1', 'AC2'],
+      notes: 0,
+      text: '2 criteria are yours to check: AC1, AC2.',
+    },
+    {
+      name: 'one criterion and two note points',
+      ids: ['AC3'],
+      notes: 2,
+      text: '1 criterion is yours to check: AC3, and 2 note points.',
+    },
+    {
+      name: 'two criteria and one note point',
+      ids: ['AC1', 'AC2'],
+      notes: 1,
+      text: '2 criteria are yours to check: AC1, AC2, and 1 note point.',
+    },
+    { name: 'one note point alone', ids: [], notes: 1, text: '1 note point is yours to check.' },
+    { name: 'two note points alone', ids: [], notes: 2, text: '2 note points are yours to check.' },
+  ]
+  it.each(ROWS)('AC10: $name', ({ ids, notes, text }) => {
+    expect(notes === undefined ? ownerSentence(ids) : ownerSentence(ids, notes)).toBe(text)
   })
 })
