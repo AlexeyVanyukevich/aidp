@@ -167,6 +167,42 @@ test('a project’s repository path is changed by the keyboard alone, and a refu
   await expect(item).toContainText(`Repository path: ${stored}`)
 })
 
+// AC13: a change refused because a run of the project is in flight says so in the form's alert,
+// which takes focus. The server's own 409 is proven by its suite (projects.test.ts AC9, AC18);
+// here the answer is the server's exact one, so the journey does not race the fake runner.
+test('a path change refused for a run in flight says so in the alert, which takes focus', async ({
+  page,
+}) => {
+  const key = `F${Math.random().toString(36).slice(2, 7).toUpperCase()}`
+  await page.goto(appUrl('/'))
+  await registerByKeyboard(page, key, repository())
+  await page.route(`**/api/projects/${key}`, (route) =>
+    route.request().method() === 'PATCH'
+      ? route.fulfill({
+          status: 409,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            error: 'conflict',
+            message: `${key}-2 has a run in flight`,
+            details: { reason: 'run_in_flight', task: `${key}-2` },
+          }),
+        })
+      : route.fallback(),
+  )
+  const item = page.getByRole('listitem').filter({ hasText: `${key} Moved ${key}` })
+  await tabTo(page, item.getByRole('button', { name: `Edit repository path of ${key}` }))
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('ControlOrMeta+A')
+  await page.keyboard.insertText(repository())
+  await page.keyboard.press('Enter')
+  const alert = item.getByText(
+    `${key}-2 has a run in flight; let it finish, or cancel it, then change the path.`,
+  )
+  await expect(alert).toBeVisible()
+  await expect(alert).toBeFocused()
+  await expectAccessible(page)
+})
+
 // AC14 (AIDP-46): the setup-command form returns focus to its Edit button after Save and Cancel.
 test('the setup-command form returns focus to its Edit button after Save and after Cancel', async ({
   page,
