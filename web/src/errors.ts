@@ -21,6 +21,30 @@ export function invalidField(error: unknown): string | undefined {
   return typeof missing === 'string' ? missing : undefined
 }
 
+/** Why the server refused a request, as its `details` say: the reason and what it names. */
+export interface Refusal {
+  reason: string
+  /** A test command's name. */
+  name?: string
+  /** The project that holds a repository path. */
+  key?: string
+  /** The task whose run is in flight. */
+  task?: string
+}
+
+/** The reason a refusal or a conflict gives, with what it names; undefined when it gives none. */
+export function invalidReason(error: unknown): Refusal | undefined {
+  if (!(error instanceof ApiError)) return undefined
+  const details = error.details ?? {}
+  if (typeof details.reason !== 'string') return undefined
+  const refusal: Refusal = { reason: details.reason }
+  for (const key of ['name', 'key', 'task'] as const) {
+    const value = details[key]
+    if (typeof value === 'string') refusal[key] = value
+  }
+  return refusal
+}
+
 /** The request lost a race: what the page showed was stale, and it has been read again. */
 export function isConflict(error: unknown): boolean {
   return error instanceof ApiError && error.code === 'conflict'

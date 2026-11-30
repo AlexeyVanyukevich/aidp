@@ -68,6 +68,8 @@ export const api = {
     request<ProjectView>('POST', '/api/projects', input),
   setSetupCommand: (key: string, setup_command: string | null) =>
     request<ProjectView>('PATCH', `/api/projects/${key}`, { setup_command }),
+  setRepoPath: (key: string, repo_path: string) =>
+    request<ProjectView>('PATCH', `/api/projects/${key}`, { repo_path }),
   setBatchSuggest: (key: string, batch_suggest: BatchSuggest) =>
     request<ProjectView>('PATCH', `/api/projects/${key}`, { batch_suggest }),
   testCommands: (key: string) =>

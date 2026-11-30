@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Field, Input, Notice, Radio, RadioGroup } from '@zellige/react'
 import { api } from '../api'
 import { invalidField } from '../errors'
+import { commandProblem } from '../projectProblems'
 import { Loaded } from '../Loaded'
 import { usePage } from '../page'
 import { testCommandsKey } from '../stream'
@@ -253,7 +254,11 @@ function TestCommands({
                 </Field>
                 <Field
                   label={`Command of ${command.name}`}
-                  error={editField === 'command' ? COMMAND_PROBLEM : undefined}
+                  error={
+                    editField === 'command'
+                      ? commandProblem(edit.error, COMMAND_PROBLEM)
+                      : undefined
+                  }
                 >
                   <Input
                     ref={editCommand}
@@ -335,7 +340,10 @@ function TestCommands({
             onChange={(e) => setForm({ ...form, name: e.target.value })}
           />
         </Field>
-        <Field label="Command" error={addField === 'command' ? COMMAND_PROBLEM : undefined}>
+        <Field
+          label="Command"
+          error={addField === 'command' ? commandProblem(add.error, COMMAND_PROBLEM) : undefined}
+        >
           <Input
             ref={addCommand}
             value={form.command}

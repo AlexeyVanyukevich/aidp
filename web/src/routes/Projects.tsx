@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
 import { Link } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Empty, Field, Input, Notice, Select } from '@zellige/react'
 import { api } from '../api'
 import { invalidField } from '../errors'
+import { commandProblem, inFlightProblem, repoPathProblem } from '../projectProblems'
 import { Loaded } from '../Loaded'
 import { usePage } from '../page'
 import type { ProjectView, ProjectWithLinks } from '../types'
@@ -12,6 +13,19 @@ type FieldName = Exclude<keyof ProjectView, 'id'>
 
 const COMMAND_PROBLEM = 'This command does not run in that repository.'
 const SETUP_PROBLEM = COMMAND_PROBLEM
+const REPO_PATH_HINT = 'The absolute path of the repository’s clone on this machine.'
+
+/**
+ * Moves focus back to an Edit button when its form closes, after Save or Cancel: the button the
+ * form replaced is mounted again, and focus would otherwise fall to the page (AIDP-46).
+ */
+function useReturnFocus(editing: boolean, button: RefObject<HTMLButtonElement | null>): void {
+  const wasEditing = useRef(false)
+  useEffect(() => {
+    if (wasEditing.current && !editing) button.current?.focus()
+    wasEditing.current = editing
+  }, [editing, button])
+}
 
 /** The page's own words for each field, and for what is wrong when the server refuses it. */
 const FIELDS: readonly { name: FieldName; label: string; hint: string; problem: string }[] = [
@@ -25,8 +39,9 @@ const FIELDS: readonly { name: FieldName; label: string; hint: string; problem: 
   {
     name: 'repo_path',
     label: 'Repository path',
-    hint: 'The absolute path of the repository on this machine.',
-    problem: 'There is no git repository at this path, or another project already uses it.',
+    hint: REPO_PATH_HINT,
+    // The sentence comes from the refusal's reason (`repoPathProblem`); this one is never shown.
+    problem: 'That path cannot be used.',
   },
   {
     name: 'github_repo',
@@ -92,6 +107,14 @@ export function Projects() {
     create.mutate()
   }
 
+  /** The sentence a refused field shows: the path's and the setup command's follow the reason. */
+  const problemOf = (f: (typeof FIELDS)[number]): string =>
+    f.name === 'repo_path'
+      ? repoPathProblem(create.error, form.github_repo)
+      : f.name === 'setup_command'
+        ? commandProblem(create.error, f.problem)
+        : f.problem
+
   return (
     <main className="page">
       <h1 ref={heading} tabIndex={-1}>
@@ -113,6 +136,7 @@ export function Projects() {
                     </Link>
                     <span className="muted">{project.github_repo}</span>
                     <DefaultTestCommand project={project} />
+                    <RepoPath project={project} announce={setAnnouncement} />
                     <SetupCommand project={project} />
                     <Links project={project} all={list} announce={setAnnouncement} />
                   </li>
@@ -132,7 +156,7 @@ export function Projects() {
               key={f.name}
               label={f.label}
               hint={f.hint}
-              error={field === f.name ? f.problem : undefined}
+              error={field === f.name ? problemOf(f) : undefined}
             >
               <Input
                 name={f.name}
@@ -172,6 +196,99 @@ function DefaultTestCommand({ project }: { project: ProjectWithLinks }) {
   )
 }
 
+/**
+ * A project's repository path, and the control that points it at another clone. A refusal stays on
+ * the field in the words of its reason; a run in flight, or any other failure, goes in the form's
+ * alert, which takes focus.
+ */
+function RepoPath({
+  project,
+  announce,
+}: {
+  project: ProjectView
+  announce: (message: string) => void
+}) {
+  const client = useQueryClient()
+  const [editing, setEditing] = useState(false)
+  const [value, setValue] = useState('')
+  const input = useRef<HTMLInputElement>(null)
+  const edit = useRef<HTMLButtonElement>(null)
+  const alert = useRef<HTMLDivElement>(null)
+  const save = useMutation({
+    mutationFn: () => api.setRepoPath(project.key, value.trim()),
+    onSuccess: async (saved) => {
+      setEditing(false)
+      announce(`${saved.key} now uses ${saved.repo_path}.`)
+      await client.invalidateQueries({ queryKey: ['projects'] })
+    },
+  })
+  const refused = invalidField(save.error) === 'repo_path'
+  const alertText =
+    save.isError && !refused
+      ? (inFlightProblem(save.error) ?? 'The repository path could not be saved. Try again.')
+      : ''
+
+  useEffect(() => {
+    if (save.error === null) return
+    if (refused) input.current?.focus()
+    else alert.current?.focus()
+  }, [save.error, refused])
+  useEffect(() => {
+    if (editing) input.current?.focus()
+  }, [editing])
+  useReturnFocus(editing, edit)
+
+  if (!editing) {
+    return (
+      <>
+        <span className="muted">{`Repository path: ${project.repo_path}`}</span>
+        <Button
+          ref={edit}
+          type="button"
+          onClick={() => {
+            setValue(project.repo_path)
+            save.reset()
+            setEditing(true)
+          }}
+        >
+          {`Edit repository path of ${project.key}`}
+        </Button>
+      </>
+    )
+  }
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault()
+        save.mutate()
+      }}
+    >
+      <Field
+        label={`Repository path of ${project.key}`}
+        hint={REPO_PATH_HINT}
+        error={refused ? repoPathProblem(save.error, project.github_repo) : undefined}
+      >
+        <Input
+          ref={input}
+          name="repo_path"
+          value={value}
+          autoComplete="off"
+          onChange={(e) => setValue(e.target.value)}
+        />
+      </Field>
+      <Notice tone="danger" className="announce" ref={alert} tabIndex={-1}>
+        {alertText}
+      </Notice>
+      <Button type="submit" variant="primary" busy={save.isPending}>
+        Save
+      </Button>
+      <Button type="button" onClick={() => setEditing(false)}>
+        Cancel
+      </Button>
+    </form>
+  )
+}
+
 /** A project's setup command, and the control that sets or clears it. */
 function SetupCommand({ project }: { project: ProjectView }) {
   const client = useQueryClient()
@@ -179,6 +296,7 @@ function SetupCommand({ project }: { project: ProjectView }) {
   const [value, setValue] = useState('')
   const input = useRef<HTMLInputElement>(null)
   const edit = useRef<HTMLButtonElement>(null)
+  const alert = useRef<HTMLDivElement>(null)
   const save = useMutation({
     mutationFn: () => api.setSetupCommand(project.key, value.trim() === '' ? null : value),
     onSuccess: async () => {
@@ -189,11 +307,14 @@ function SetupCommand({ project }: { project: ProjectView }) {
   const refused = invalidField(save.error) === 'setup_command'
 
   useEffect(() => {
-    if (save.error !== null && refused) input.current?.focus()
+    if (save.error === null) return
+    if (refused) input.current?.focus()
+    else alert.current?.focus()
   }, [save.error, refused])
   useEffect(() => {
     if (editing) input.current?.focus()
   }, [editing])
+  useReturnFocus(editing, edit)
 
   if (!editing) {
     return (
@@ -227,7 +348,7 @@ function SetupCommand({ project }: { project: ProjectView }) {
       <Field
         label={`Setup command of ${project.key}`}
         hint="Leave it empty to clear it."
-        error={refused ? SETUP_PROBLEM : undefined}
+        error={refused ? commandProblem(save.error, SETUP_PROBLEM) : undefined}
       >
         <Input
           ref={input}
@@ -237,7 +358,7 @@ function SetupCommand({ project }: { project: ProjectView }) {
           onChange={(e) => setValue(e.target.value)}
         />
       </Field>
-      <Notice tone="danger" className="announce">
+      <Notice tone="danger" className="announce" ref={alert} tabIndex={-1}>
         {save.isError && !refused ? 'The setup command could not be saved. Try again.' : ''}
       </Notice>
       <Button type="submit" variant="primary" busy={save.isPending}>

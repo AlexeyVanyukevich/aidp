@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, test } from '@playwright/test'
-import { appUrl, expectAccessible } from './helpers'
+import { expect, test, type Page } from '@playwright/test'
+import { appUrl, expectAccessible, tabTo } from './helpers'
 
 /** A repository of its own, so this journey registers a project no other journey uses. */
 function repository(): string {
@@ -78,5 +78,137 @@ test('registering offers no test command, and shows the default one', async ({ p
   await expect(item).toContainText('Default test command: tests (npm test)')
   await expect(item.getByRole('button', { name: `Edit test command of ${key}` })).toHaveCount(0)
   await expect(item.getByRole('button', { name: `Edit setup command of ${key}` })).toBeVisible()
+  await expectAccessible(page)
+})
+
+/** A folder that is not a git repository. */
+function plainFolder(): string {
+  return mkdtempSync(join(tmpdir(), 'plain-folder-'))
+}
+
+/** Registers a project at `path` through the page, by the keyboard, and waits for it. */
+async function registerByKeyboard(page: Page, key: string, path: string): Promise<void> {
+  const fields: [string, string][] = [
+    ['Key', key],
+    ['Name', `Moved ${key}`],
+    ['Repository path', path],
+    ['GitHub repository', 'owner/setup'],
+    ['Base branch', 'main'],
+  ]
+  for (const [name, value] of fields) {
+    await tabTo(page, page.getByRole('textbox', { name, exact: true }))
+    await page.keyboard.press('ControlOrMeta+A')
+    await page.keyboard.insertText(value)
+  }
+  await tabTo(page, page.getByRole('button', { name: 'Register' }))
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('status').filter({ hasText: `${key} registered.` })).toBeVisible()
+}
+
+// AC12, AC13: a project's path is pointed at another clone with the keyboard alone, and each
+// refusal stays on the field in its own words.
+test('a project’s repository path is changed by the keyboard alone, and a refusal says why', async ({
+  page,
+}) => {
+  const key = `R${Math.random().toString(36).slice(2, 7).toUpperCase()}`
+  const other = `O${Math.random().toString(36).slice(2, 7).toUpperCase()}`
+  const first = repository()
+  const taken = repository()
+  await page.goto(appUrl('/'))
+  await registerByKeyboard(page, key, first)
+  await registerByKeyboard(page, other, taken)
+
+  const item = page.getByRole('listitem').filter({ hasText: `${key} Moved ${key}` })
+  await expect(item).toContainText(`Repository path: ${realpathSync.native(first)}`)
+  const edit = item.getByRole('button', { name: `Edit repository path of ${key}` })
+  const field = item.getByRole('textbox', { name: `Repository path of ${key}` })
+
+  // A folder that is not a git repository.
+  await tabTo(page, edit)
+  await page.keyboard.press('Enter')
+  await expect(field).toBeFocused()
+  await page.keyboard.press('ControlOrMeta+A')
+  await page.keyboard.insertText(plainFolder())
+  await page.keyboard.press('Enter')
+  await expect(field).toBeFocused()
+  await expect(field).toHaveAttribute('aria-invalid', 'true')
+  await expect(field).toHaveAccessibleDescription(/That folder is not a git repository\./)
+  await expectAccessible(page)
+
+  // A repository another project already has.
+  await page.keyboard.press('ControlOrMeta+A')
+  await page.keyboard.insertText(taken)
+  await page.keyboard.press('Enter')
+  await expect(field).toBeFocused()
+  await expect(field).toHaveAccessibleDescription(
+    new RegExp(`${other} already uses that repository\\.`),
+  )
+  await expectAccessible(page)
+
+  // Another clone: saved, shown as the disk holds it, focus back on Edit, and announced.
+  const second = repository()
+  await page.keyboard.press('ControlOrMeta+A')
+  await page.keyboard.insertText(second)
+  await page.keyboard.press('Enter')
+  const stored = realpathSync.native(second)
+  await expect(item).toContainText(`Repository path: ${stored}`)
+  await expect(edit).toBeFocused()
+  await expect(
+    page.getByRole('status').filter({ hasText: `${key} now uses ${stored}.` }),
+  ).toBeVisible()
+  await expectAccessible(page)
+
+  // Cancel closes the form and returns focus to Edit, changing nothing.
+  await page.keyboard.press('Enter')
+  await expect(field).toBeFocused()
+  await tabTo(page, item.getByRole('button', { name: 'Cancel' }))
+  await page.keyboard.press('Enter')
+  await expect(edit).toBeFocused()
+  await expect(item).toContainText(`Repository path: ${stored}`)
+})
+
+// AC14 (AIDP-46): the setup-command form returns focus to its Edit button after Save and Cancel.
+test('the setup-command form returns focus to its Edit button after Save and after Cancel', async ({
+  page,
+}) => {
+  const key = `S${Math.random().toString(36).slice(2, 7).toUpperCase()}`
+  await page.goto(appUrl('/'))
+  await registerByKeyboard(page, key, repository())
+  const item = page.getByRole('listitem').filter({ hasText: `${key} Moved ${key}` })
+  const edit = item.getByRole('button', { name: `Edit setup command of ${key}` })
+
+  await tabTo(page, edit)
+  await page.keyboard.press('Enter')
+  await expect(item.getByRole('textbox', { name: `Setup command of ${key}` })).toBeFocused()
+  await page.keyboard.insertText('true')
+  await page.keyboard.press('Enter')
+  await expect(item).toContainText('Setup command: true')
+  await expect(edit).toBeFocused()
+
+  await page.keyboard.press('Enter')
+  await tabTo(page, item.getByRole('button', { name: 'Cancel' }))
+  await page.keyboard.press('Enter')
+  await expect(edit).toBeFocused()
+  await expectAccessible(page)
+})
+
+// AC15: registration words a refused path by its reason.
+test('registering a folder that is not a git repository says so on the path field', async ({
+  page,
+}) => {
+  await page.goto(appUrl('/'))
+  const fields: [string, string][] = [
+    ['Key', `P${Math.random().toString(36).slice(2, 7).toUpperCase()}`],
+    ['Name', 'Plain'],
+    ['Repository path', plainFolder()],
+    ['GitHub repository', 'owner/setup'],
+    ['Base branch', 'main'],
+  ]
+  for (const [name, value] of fields)
+    await page.getByRole('textbox', { name, exact: true }).fill(value)
+  await page.getByRole('button', { name: 'Register' }).click()
+  const path = page.getByRole('textbox', { name: 'Repository path', exact: true })
+  await expect(path).toBeFocused()
+  await expect(path).toHaveAccessibleDescription(/That folder is not a git repository\./)
   await expectAccessible(page)
 })
