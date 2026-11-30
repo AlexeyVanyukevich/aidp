@@ -8,7 +8,8 @@ export const CreateProjectBody = Type.Object(
   {
     key: Type.String({ pattern: '^[A-Z][A-Z0-9]{1,9}$' }),
     name: NonBlankString({ maxLength: 100 }),
-    repo_path: Type.String({ pattern: '^/', maxLength: 1000 }),
+    // Absolute by the rules of the server's OS, which the service checks, naming the reason.
+    repo_path: Type.String({ minLength: 1, maxLength: 1000 }),
     github_repo: Type.String({ pattern: '^[^/\\s]+/[^/\\s]+$', maxLength: 200 }),
     base_branch: NonBlankString({ maxLength: 200 }),
     setup_command: Type.Optional(SetupCommand),

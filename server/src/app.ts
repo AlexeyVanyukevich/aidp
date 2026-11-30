@@ -12,6 +12,7 @@ import { registerProposals } from './modules/proposals/proposal.routes.js'
 import { registerMcp } from './modules/mcp/mcp.routes.js'
 import { registerProjects } from './modules/projects/project.routes.js'
 import { createRepoInspector, type RepoInspector } from './modules/projects/repo-inspector.js'
+import { realPathRules, type PathRules } from './modules/projects/repo-path.js'
 import { registerRunner } from './modules/runner/runner.routes.js'
 import { registerPrFiles } from './modules/runs/pr-files.js'
 import { resolveGhBin } from './modules/runs/gh-bin.js'
@@ -30,6 +31,8 @@ export interface AppDeps {
   /** Injected so sweepers and expiries are testable without waiting. */
   clock?: () => Date
   repoInspector?: RepoInspector
+  /** How a repository path is judged: the machine's own rules unless a test injects others. */
+  paths?: PathRules
   bus?: Bus
   gh?: Gh
 }
@@ -40,6 +43,7 @@ declare module 'fastify' {
     config: Config
     clock: () => Date
     repoInspector: RepoInspector
+    paths: PathRules
     bus: Bus
     gh: Gh
   }
@@ -74,6 +78,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   })
   registerErrorHandler(app)
   app.decorate('repoInspector', deps.repoInspector ?? createRepoInspector())
+  app.decorate('paths', deps.paths ?? realPathRules)
   // One gh for every call: the poller, a pull request opened, a merge or close pressed.
   app.decorate(
     'gh',

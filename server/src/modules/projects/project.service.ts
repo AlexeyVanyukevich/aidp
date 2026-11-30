@@ -8,11 +8,19 @@ import {
 } from './project.repository.js'
 import type { BatchSuggest } from '../../shared/vocabulary.js'
 import { matchesGithubRepo, type RepoInspector } from './repo-inspector.js'
+import {
+  normalizeRepoPath,
+  realPathRules,
+  samePath,
+  storedForm,
+  type PathRules,
+} from './repo-path.js'
 
 export class ProjectService {
   constructor(
     private readonly repository: ProjectRepository,
     private readonly inspector: RepoInspector,
+    private readonly paths: PathRules = realPathRules,
   ) {}
 
   list(): Promise<ProjectWithLinks[]> {
@@ -58,27 +66,64 @@ export class ProjectService {
       setup_command?: string | null
     },
   ): Promise<ProjectView> {
-    const input = { ...body, setup_command: blankToNull(body.setup_command) }
-    const taken = await this.repository.exists(input.key, input.repo_path)
-    if (taken !== undefined) {
-      throw new ValidationError(`A project already uses this ${taken.replace('_', ' ')}`, {
-        field: taken,
+    const setupCommand = blankToNull(body.setup_command)
+    if (await this.repository.keyTaken(body.key)) {
+      throw new ValidationError('A project already uses this key', { field: 'key' })
+    }
+    const repoPath = await this.usablePath(body.repo_path)
+    const repo = await this.inspector.inspect(repoPath)
+    if (!repo.isGitRepo) {
+      throw new ValidationError('repo_path is not a git repository', {
+        field: 'repo_path',
+        reason: 'not_git',
       })
     }
-    const repo = await this.inspector.inspect(input.repo_path)
-    if (!repo.isGitRepo) {
-      throw new ValidationError('repo_path is not a git repository', { field: 'repo_path' })
-    }
-    if (!matchesGithubRepo(repo.remotes, input.github_repo)) {
+    if (!matchesGithubRepo(repo.remotes, body.github_repo)) {
       throw new ValidationError('No remote of that repository points at github_repo', {
         field: 'github_repo',
+        reason: 'remote_mismatch',
         remotes: repo.remotes,
       })
     }
-    if (input.setup_command !== null)
-      await this.checkSetupCommand(input.setup_command, input.repo_path)
+    if (setupCommand !== null) await this.checkSetupCommand(setupCommand, repoPath)
     // `npm test` is not checked: the repository may not have been set up yet.
-    return this.repository.insert(input, 'npm test')
+    return this.repository.insert(
+      { ...body, repo_path: repoPath, setup_command: setupCommand },
+      'npm test',
+    )
+  }
+
+  /**
+   * The canonical form of a repository path the owner gave, refused on `repo_path` when it is not
+   * absolute on this OS (`not_absolute`), when another project already has it (`taken`, naming
+   * that project; compared with each stored path's real path where it still resolves, and with
+   * its text where it does not), or when it names no folder (`not_a_directory`). The taken check
+   * comes before the last, so a path a project keeps after its clone went is still taken.
+   */
+  private async usablePath(raw: string, exceptKey?: string): Promise<string> {
+    const normal = normalizeRepoPath(raw, this.paths)
+    if ('reason' in normal) {
+      throw new ValidationError('repo_path is not an absolute path on this machine', {
+        field: 'repo_path',
+        reason: normal.reason,
+      })
+    }
+    for (const stored of await this.repository.paths()) {
+      if (stored.key === exceptKey) continue
+      if (samePath(storedForm(stored.repo_path, this.paths), normal.path, this.paths.platform))
+        throw new ValidationError(`${stored.key} already uses that repository`, {
+          field: 'repo_path',
+          reason: 'taken',
+          key: stored.key,
+        })
+    }
+    if (!normal.directory) {
+      throw new ValidationError('repo_path names no folder', {
+        field: 'repo_path',
+        reason: 'not_a_directory',
+      })
+    }
+    return normal.path
   }
 
   /** Sets the setup command (cleared by null or a blank value) and how a batch is suggested. */

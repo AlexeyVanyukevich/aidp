@@ -15,7 +15,7 @@ import {
 
 export function registerProjects(instance: FastifyInstance): void {
   const app = instance.withTypeProvider<TypeBoxTypeProvider>()
-  const service = new ProjectService(new ProjectRepository(app.db), app.repoInspector)
+  const service = new ProjectService(new ProjectRepository(app.db), app.repoInspector, app.paths)
 
   app.get('/api/projects', async () => service.list())
 

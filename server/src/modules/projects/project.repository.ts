@@ -113,14 +113,18 @@ export class ProjectRepository {
     return this.db.selectFrom('projects').select(COLUMNS).where('key', '=', key).executeTakeFirst()
   }
 
-  async exists(key: string, repoPath: string): Promise<'key' | 'repo_path' | undefined> {
+  async keyTaken(key: string): Promise<boolean> {
     const row = await this.db
       .selectFrom('projects')
-      .select(['key', 'repo_path'])
-      .where((eb) => eb.or([eb('key', '=', key), eb('repo_path', '=', repoPath)]))
+      .select('key')
+      .where('key', '=', key)
       .executeTakeFirst()
-    if (row === undefined) return undefined
-    return row.key === key ? 'key' : 'repo_path'
+    return row !== undefined
+  }
+
+  /** Every project's key and stored path: the service compares them as paths, not as text. */
+  paths(): Promise<{ key: string; repo_path: string }[]> {
+    return this.db.selectFrom('projects').select(['key', 'repo_path']).orderBy('key').execute()
   }
 
   /** Sets only the fields given, in one statement. */

@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
-import { buildTestApp, closeTestDb, getTestDb, resetDb } from './helpers.js'
+import { ANY_FOLDER, buildTestApp, closeTestDb, getTestDb, resetDb } from './helpers.js'
+import { seedProject } from './fixtures.js'
+import type { PathRules } from '../../src/modules/projects/repo-path.js'
 import type { RepoInspector } from '../../src/modules/projects/repo-inspector.js'
 
 const fakeInspector: RepoInspector = {
@@ -674,5 +676,96 @@ describe('a command checked with no shell to check it with', () => {
       error: 'validation_error',
       details: { field, reason: 'no_shell' },
     })
+  })
+})
+
+// AC6, AC19: paths are compared as folders, by the rules of the OS the server runs on.
+describe('a repository path as a folder', () => {
+  /** A disk where each folder is found whatever the case on Windows, as the disk holds it. */
+  const windowsDisk: PathRules = {
+    platform: 'win32',
+    stat: (path) =>
+      ['d:\\repos\\pay', 'd:\\repos\\other'].includes(path.toLowerCase()) ? 'directory' : null,
+    realpath: (path) => {
+      const found = ['D:\\repos\\pay', 'D:\\repos\\other'].find(
+        (folder) => folder.toLowerCase() === path.toLowerCase(),
+      )
+      if (found === undefined) throw new Error(`ENOENT: ${path}`)
+      return found
+    },
+  }
+  const gitEverywhere: RepoInspector = {
+    inspect: async () => ({ isGitRepo: true, remotes: ['git@github.com:owner/pay.git'] }),
+    commandExists: async () => 'yes',
+  }
+  let windows: FastifyInstance
+  beforeAll(async () => {
+    windows = await buildTestApp({ repoInspector: gitEverywhere, paths: windowsDisk })
+  })
+  afterAll(async () => windows.close())
+  const register = (target: FastifyInstance, key: string, repo_path: string) =>
+    target.inject({ method: 'POST', url: '/api/projects', payload: { ...VALID, key, repo_path } })
+
+  it('stores the folder as the disk holds it, whatever was typed', async () => {
+    const response = await register(windows, 'PAY', 'd:/Repos/Pay/')
+    expect(response.statusCode).toBe(201)
+    expect(response.json().repo_path).toBe('D:\\repos\\pay')
+  })
+
+  it('AC6: refuses on Windows another spelling of a folder a project has, naming it', async () => {
+    expect((await register(windows, 'PAY', 'D:\\repos\\pay')).statusCode).toBe(201)
+    const again = await register(windows, 'TWO', 'd:/Repos/Pay')
+    expect(again.statusCode).toBe(400)
+    expect(again.json()).toMatchObject({
+      details: { field: 'repo_path', reason: 'taken', key: 'PAY' },
+    })
+  })
+
+  it('AC6: accepts on Ubuntu two paths that differ only in case', async () => {
+    const linux = await buildTestApp({ repoInspector: gitEverywhere })
+    try {
+      expect((await register(linux, 'PAY', '/repos/pay')).statusCode).toBe(201)
+      expect((await register(linux, 'TWO', '/repos/Pay')).statusCode).toBe(201)
+    } finally {
+      await linux.close()
+    }
+  })
+
+  it.each([
+    { name: 'a trailing separator', stored: '/repos/pay/', typed: '/repos/pay' },
+    { name: 'a path that no longer resolves', stored: '/gone/pay', typed: '/gone/pay' },
+  ])('AC19: refuses as taken a path stored before this change with $name', async (row) => {
+    const linux = await buildTestApp({
+      repoInspector: gitEverywhere,
+      paths: { ...ANY_FOLDER, stat: (path) => (path.startsWith('/repos') ? 'directory' : null) },
+    })
+    try {
+      await seedProject(getTestDb(), { key: 'OLD', repo_path: row.stored })
+      const response = await register(linux, 'NEW', row.typed)
+      expect(response.statusCode).toBe(400)
+      expect(response.json()).toMatchObject({
+        details: { field: 'repo_path', reason: 'taken', key: 'OLD' },
+      })
+    } finally {
+      await linux.close()
+    }
+  })
+
+  it.each([
+    { name: 'not absolute on Windows', path: '/Users/me/pay', reason: 'not_absolute' },
+    { name: 'no folder there', path: 'D:\\repos\\gone', reason: 'not_a_directory' },
+  ])('refuses a path $name, with its reason', async ({ path, reason }) => {
+    const response = await register(windows, 'PAY', path)
+    expect(response.statusCode).toBe(400)
+    expect(response.json()).toMatchObject({ details: { field: 'repo_path', reason } })
+  })
+
+  it('refuses a folder that is not a git repository as not_git', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/projects',
+      payload: { ...VALID, repo_path: '/repos/missing' },
+    })
+    expect(response.json()).toMatchObject({ details: { field: 'repo_path', reason: 'not_git' } })
   })
 })

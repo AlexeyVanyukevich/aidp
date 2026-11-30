@@ -5,6 +5,18 @@ import { buildApp, type AppDeps } from '../../src/app.js'
 import type { Config } from '../../src/config.js'
 import { createDb } from '../../src/db/client.js'
 import type { Database } from '../../src/db/schema.js'
+import type { PathRules } from '../../src/modules/projects/repo-path.js'
+
+/**
+ * The suites' default path rules: POSIX rules on every OS, every absolute path a folder whose real
+ * path is itself, so the repository paths tests register (`/repos/pay`) mean the same on Windows,
+ * macOS and Ubuntu. A test about paths injects its own.
+ */
+export const ANY_FOLDER: PathRules = {
+  platform: 'linux',
+  realpath: (path) => path,
+  stat: (path) => (path.startsWith('/') ? 'directory' : null),
+}
 
 let cached: Kysely<Database> | undefined
 
@@ -51,7 +63,12 @@ export async function buildTestApp(
   extend?: (app: FastifyInstance) => void,
 ): Promise<FastifyInstance> {
   const { config, ...rest } = overrides
-  const app = await buildApp({ config: testConfig(config), db: getTestDb(), ...rest })
+  const app = await buildApp({
+    config: testConfig(config),
+    db: getTestDb(),
+    paths: ANY_FOLDER,
+    ...rest,
+  })
   extend?.(app)
   await app.ready()
   return app
