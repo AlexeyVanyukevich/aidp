@@ -184,11 +184,27 @@ export class ProjectService {
         field: 'command',
       })
     }
-    if (!(await this.inspector.commandExists(command, project.repo_path))) {
-      throw new ValidationError('The test command does not resolve in that repository', {
-        field: 'command',
+    await this.resolves(command, project.repo_path, 'command', 'The test command')
+  }
+
+  /**
+   * Refuses a command whose first word does not resolve in `repoPath`, on `field`; and, on that
+   * field with reason `no_shell`, one the server could not check for want of a shell.
+   */
+  private async resolves(
+    command: string,
+    repoPath: string,
+    field: string,
+    what: string,
+  ): Promise<void> {
+    const answer = await this.inspector.commandExists(command, repoPath)
+    if (answer === 'no_shell')
+      throw new ValidationError(`${what} could not be checked: no shell was found`, {
+        field,
+        reason: 'no_shell',
       })
-    }
+    if (answer === 'no')
+      throw new ValidationError(`${what} does not resolve in that repository`, { field })
   }
 
   /** Two requests can pass the name check together; the index decides, and it is a 400. */
@@ -201,11 +217,7 @@ export class ProjectService {
   }
 
   private async checkSetupCommand(command: string, repoPath: string): Promise<void> {
-    if (!(await this.inspector.commandExists(command, repoPath))) {
-      throw new ValidationError('The setup command does not resolve in that repository', {
-        field: 'setup_command',
-      })
-    }
+    await this.resolves(command, repoPath, 'setup_command', 'The setup command')
   }
 }
 

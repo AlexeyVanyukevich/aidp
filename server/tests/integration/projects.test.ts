@@ -10,8 +10,10 @@ const fakeInspector: RepoInspector = {
       return { isGitRepo: true, remotes: ['git@github.com:owner/other.git'] }
     return { isGitRepo: false, remotes: [] }
   },
+  // `pnpm …` does not resolve; `noshell …` stands for a machine with no shell to check it with.
   async commandExists(command) {
-    return !command.startsWith('pnpm')
+    if (command.startsWith('noshell')) return 'no_shell'
+    return command.startsWith('pnpm') ? 'no' : 'yes'
   },
 }
 
@@ -50,7 +52,7 @@ describe('POST /api/projects', () => {
         ...fakeInspector,
         commandExists: async (command) => {
           asked.push(command)
-          return true
+          return 'yes' as const
         },
       },
     })
@@ -287,7 +289,7 @@ describe('test commands', () => {
         ...fakeInspector,
         commandExists: async (command) => {
           asked.push(command)
-          return true
+          return 'yes' as const
         },
       },
     })
@@ -318,7 +320,7 @@ describe('test commands', () => {
           if (waiting >= 2) release()
           // Only the two adds below wait; registration's own checks come first.
           await Promise.race([both, new Promise((resolve) => setTimeout(resolve, 3000))])
-          return true
+          return 'yes' as const
         },
       },
     })
@@ -627,5 +629,50 @@ describe('batch_suggest', () => {
     await post()
     const response = await patch({ batch_suggest: 'one', setup_command: null })
     expect(response.json()).toMatchObject({ batch_suggest: 'one', setup_command: null })
+  })
+})
+
+// AC10: a command the server could not check, for want of a shell, is never called unresolvable.
+describe('a command checked with no shell to check it with', () => {
+  const register = (payload: object = {}) =>
+    app.inject({ method: 'POST', url: '/api/projects', payload: { ...VALID, ...payload } })
+
+  it.each([
+    {
+      name: 'the setup command at registration',
+      send: () => register({ setup_command: 'noshell install' }),
+      field: 'setup_command',
+    },
+    {
+      name: 'a change of the setup command',
+      send: async () => {
+        await register()
+        return app.inject({
+          method: 'PATCH',
+          url: '/api/projects/PAY',
+          payload: { setup_command: 'noshell install' },
+        })
+      },
+      field: 'setup_command',
+    },
+    {
+      name: 'a test command added',
+      send: async () => {
+        await register()
+        return app.inject({
+          method: 'POST',
+          url: '/api/projects/PAY/test-commands',
+          payload: { name: 'unit', command: 'noshell run unit' },
+        })
+      },
+      field: 'command',
+    },
+  ])('AC10: $name is refused as no_shell on its field', async ({ send, field }) => {
+    const response = await send()
+    expect(response.statusCode).toBe(400)
+    expect(response.json()).toMatchObject({
+      error: 'validation_error',
+      details: { field, reason: 'no_shell' },
+    })
   })
 })
