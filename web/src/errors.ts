@@ -27,6 +27,13 @@ export function isConflict(error: unknown): boolean {
 }
 
 export const NO_NOTE = 'Say what to change.'
+/** The most characters a note or answer may hold: the board's own limit, one number for the page. */
+export const NOTE_LIMIT = 4000
+
+/** The refusal before sending, for a note of `length` characters. */
+export const noteTooLong = (length: number): string =>
+  `The note is ${length.toLocaleString('en-US')} characters; at most ${NOTE_LIMIT.toLocaleString('en-US')} can be sent.`
+
 export const NOTE_TOO_LONG = 'The note is longer than 4,000 characters.'
 
 /** The note field's message for a Redraft the board refused, or undefined for any other failure. */

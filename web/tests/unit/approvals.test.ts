@@ -49,6 +49,10 @@ import {
   type PlanReviewResult,
   wordsField,
   unfiledNotice,
+  limitSentence,
+  noteLimitProblem,
+  noteLength,
+  prMovedMessage,
 } from '../../src/card/approvals'
 import { keysFor } from '../../src/stream'
 import type { ApprovalView, BatchQuestion, HelpView } from '../../src/types'
@@ -541,7 +545,11 @@ describe('fillNoteFromReview', () => {
       '- blocker, missing: a\n- blocker, contradiction (R2): b\n- blocker, uncheckable: c\n- blocker, risk (R4): d',
     ],
   ])('fills %s', (_name, note, findings, expected) => {
-    expect(fillNoteFromReview(note, review(findings))).toBe(expected)
+    expect(fillNoteFromReview(note, review(findings))).toEqual({
+      note: expected,
+      shortened: 0,
+      leftOut: 0,
+    })
   })
 })
 
@@ -602,7 +610,11 @@ describe('fillNoteFromReview with picks', () => {
     ['every finding left out, blank note', '', [plain], ['out'], ''],
     ['a choice after words', 'Words.', [ab(0)], [1], `Words.\n\n${head}\n  Decision: B`],
   ])('fills %s', (_name, note, findings, picks, expected) => {
-    expect(fillNoteFromReview(note, review(findings), picks)).toBe(expected)
+    expect(fillNoteFromReview(note, review(findings), picks)).toEqual({
+      note: expected,
+      shortened: 0,
+      leftOut: 0,
+    })
   })
 })
 
@@ -936,7 +948,7 @@ describe('fillNoteFromReview by destination', () => {
   })
 
   it('names each destination and never writes an outside finding', () => {
-    const note = fillNoteFromReview(
+    const { note } = fillNoteFromReview(
       '',
       result([finding('blocker'), finding('next_gate'), finding('outside')]),
     )
@@ -946,7 +958,7 @@ describe('fillNoteFromReview by destination', () => {
   })
 
   it('puts a Decision line under a blocker with a chosen choice', () => {
-    const note = fillNoteFromReview(
+    const { note } = fillNoteFromReview(
       '',
       result([finding('blocker', { choices: ['A', 'B'], recommended: 0 }), finding('outside')]),
       [1, 'written'],
@@ -983,7 +995,7 @@ describe('fillRerunNote', () => {
   const at = '2026-11-17T10:30:00.000Z'
 
   it('begins with the review’s date and commit and lists the chosen findings with evidence', () => {
-    const text = fillRerunNote(
+    const { note: text } = fillRerunNote(
       'Mine.',
       review('0123456789abcdef', finding('blocker', 'Off by one'), finding('outside', 'Elsewhere')),
       at,
@@ -995,13 +1007,17 @@ describe('fillRerunNote', () => {
   })
 
   it('says unknown when the review has no commit', () => {
-    expect(fillRerunNote('', review(null, finding('blocker', 'x')), at, ['in'])).toContain(
+    expect(fillRerunNote('', review(null, finding('blocker', 'x')), at, ['in']).note).toContain(
       'at commit unknown:',
     )
   })
 
   it('leaves the note as it was when nothing is chosen', () => {
-    expect(fillRerunNote('Mine.', review(null, finding('outside', 'x')), at, ['out'])).toBe('Mine.')
+    expect(fillRerunNote('Mine.', review(null, finding('outside', 'x')), at, ['out'])).toEqual({
+      note: 'Mine.',
+      shortened: 0,
+      leftOut: 0,
+    })
   })
 
   it('starts blockers at Put in the note and outside findings at Leave out', () => {
@@ -1456,8 +1472,8 @@ describe('rerunNoteFor (R11, AC14)', () => {
       skipped: [],
     } as unknown as PrReviewResult
     const at = '2026-11-20T10:30:00Z'
-    const note = rerunNoteFor(result, at)
-    expect(note).toBe(fillRerunNote('', result, at, defaultRerunPicks(result)))
+    const { note } = rerunNoteFor(result, at)
+    expect(note).toBe(fillRerunNote('', result, at, defaultRerunPicks(result)).note)
     expect(note).toContain('Off by one')
     expect(note).not.toContain('Stray')
   })
@@ -1483,5 +1499,447 @@ describe('actionProblem (R13)', () => {
     ['anything else', new Error('x'), 'That did not work. Try again.'],
   ])('%s', (_name, error, expected) => {
     expect(actionProblem(error)).toBe(expected)
+  })
+})
+
+// A note built from findings fits the 4,000 limit (AIDP-261).
+
+const pts = (text: string) => Array.from(text).length
+const ASTRAL = '\u{1D49C}'
+const lonePair = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+
+const fitFinding = (i: number, text: string, extra: object = {}) => ({
+  kind: 'risk' as const,
+  where: `w${i}`,
+  text,
+  destination: 'blocker' as const,
+  evidence: 'e',
+  ...extra,
+})
+const fitReview = (findings: object[]): ReviewResult =>
+  ({ ...REVIEW_BASE, blockers: findings.length, findings }) as ReviewResult
+const headW = (i: number) => `- blocker, risk (w${i}): `
+
+describe('fillNoteFromReview over the limit (R2, R3, R4)', () => {
+  it('cuts the longest texts to one length and keeps the short one whole (AC2)', () => {
+    const words = 'w'.repeat(500)
+    const texts = ['a'.repeat(3000), 'b'.repeat(2000), 'c'.repeat(30)]
+    const fit = fillNoteFromReview(words, fitReview(texts.map((t, i) => fitFinding(i, t))))
+    const fixed = words.length + 2 + [0, 1, 2].reduce((n, i) => n + headW(i).length, 0) + 2
+    const c = Math.floor((4000 - fixed - 30) / 2)
+    expect(fit).toEqual({
+      note: `${words}\n\n${headW(0)}${'a'.repeat(c - 1)}…\n${headW(1)}${'b'.repeat(c - 1)}…\n${headW(2)}${'c'.repeat(30)}`,
+      shortened: 2,
+      leftOut: 0,
+    })
+    expect(pts(fit.note)).toBeLessThanOrEqual(4000)
+    expect(fixed + 2 * (c + 1) + 30).toBeGreaterThan(4000)
+  })
+
+  it('keeps every head and every line under a finding as in the uncut note (AC3)', () => {
+    const a = fitFinding(0, 'a'.repeat(3000), { choices: ['A', 'B'], recommended: 0 })
+    const b = fitFinding(1, 'b'.repeat(3000), { choices: ['A', 'B'], recommended: 1 })
+    const decision = '\n  Decision: B'
+    const open = '\n  Open choice, ask me: A; or B (recommended)'
+    const fit = fillNoteFromReview('', fitReview([a, b]), [1, 'written'])
+    const fixed = headW(0).length + decision.length + 1 + headW(1).length + open.length
+    const c = Math.floor((4000 - fixed) / 2)
+    expect(fit.note).toBe(
+      `${headW(0)}${'a'.repeat(c - 1)}…${decision}\n${headW(1)}${'b'.repeat(c - 1)}…${open}`,
+    )
+    expect(fit).toMatchObject({ shortened: 2, leftOut: 0 })
+  })
+
+  it('leaves out findings from the last when no cap of 41 fits (AC4)', () => {
+    const choices = ['p', 'q', 'r', 's', 't'].map((x) => x.repeat(200))
+    const findings = Array.from({ length: 30 }, (_, i) =>
+      fitFinding(i, `T${i} ${'x'.repeat(300)}`, { choices, recommended: 0 }),
+    )
+    const tail = `\n  Open choice, ask me: ${choices[0]} (recommended); ${choices.slice(1, 4).join('; ')}; or ${choices[4]}`
+    const per = (i: number) => headW(i).length + tail.length + 41
+    let k = 0
+    let used = 0
+    for (let i = 0; i < 30; i++) {
+      const add = per(i) + (k > 0 ? 1 : 0)
+      if (used + add > 4000) break
+      used += add
+      k++
+    }
+    const fit = fillNoteFromReview('', fitReview(findings))
+    const lines = fit.note.split('\n').filter((l) => l.startsWith('- blocker'))
+    expect(k).toBeGreaterThan(0)
+    expect(k).toBeLessThan(30)
+    expect(lines.map((l, i) => l.slice(0, headW(i).length))).toEqual(
+      Array.from({ length: k }, (_, i) => headW(i)),
+    )
+    for (let i = 0; i < 30; i++) expect(fit.note.includes(`(w${i}):`)).toBe(i < k)
+    expect(pts(fit.note)).toBeLessThanOrEqual(4000)
+    expect(fit.leftOut).toBe(30 - k)
+    expect(fit.shortened).toBe(k)
+    lines.forEach((l, i) => expect(pts(l.slice(headW(i).length))).toBeGreaterThanOrEqual(41))
+  })
+
+  it('returns the owner’s words unchanged when they leave no room', () => {
+    const words = 'w'.repeat(4000)
+    expect(fillNoteFromReview(words, fitReview([fitFinding(0, 'x'), fitFinding(1, 'y')]))).toEqual({
+      note: words,
+      shortened: 0,
+      leftOut: 2,
+    })
+  })
+
+  it('splits no surrogate pair, whichever measure counts (AC5)', () => {
+    const head = '- blocker, risk (w): '
+    const result = fitReview([fitFinding(0, `a${ASTRAL.repeat(4100)}`, { where: 'w' })])
+    const byPoints = fillNoteFromReview('', result, [], 'points')
+    const byUnits = fillNoteFromReview('', result, [], 'units')
+    const cap = 4000 - head.length
+    // by points the cut text keeps cap - 1 characters; by units the pair that straddles goes
+    expect(byPoints.note).toBe(`${head}a${ASTRAL.repeat(cap - 2)}…`)
+    expect(pts(byPoints.note)).toBe(4000)
+    expect(byUnits.note).toBe(`${head}a${ASTRAL.repeat(Math.floor((cap - 2) / 2))}…`)
+    expect(byUnits.note.length).toBe(3999)
+    expect(byUnits.note.endsWith(`${ASTRAL}…`)).toBe(true)
+    expect(byPoints.note.endsWith(`${ASTRAL}…`)).toBe(true)
+    expect(lonePair.test(byPoints.note)).toBe(false)
+    expect(lonePair.test(byUnits.note)).toBe(false)
+    expect([byPoints.shortened, byUnits.shortened]).toEqual([1, 1])
+  })
+})
+
+describe('noteLength (R1)', () => {
+  it.each<[string, string, 'points' | 'units', number]>([
+    ['ASCII by points', 'abc', 'points', 3],
+    ['ASCII by units', 'abc', 'units', 3],
+    ['an emoji by points', '😀', 'points', 1],
+    ['an emoji by units', '😀', 'units', 2],
+  ])('%s', (_name, text, measure, expected) => {
+    expect(noteLength(text, measure)).toBe(expected)
+  })
+})
+
+describe('fillRerunNote over the limit (R2, R3, R4)', () => {
+  const at = '2026-11-17T10:30:00.000Z'
+  const header = 'From the pull request review of 2026-11-17 10:30, at commit 0123456789ab:'
+  const prFinding = (text: string) => ({
+    kind: 'bug' as const,
+    where: 'a.ts:1',
+    text,
+    matters: 'm',
+    destination: 'blocker' as const,
+    evidence: 'a.ts:1',
+  })
+  const pr = (...findings: object[]) =>
+    ({
+      mode: 'code_review',
+      verdict: 'changes',
+      blockers: findings.length,
+      findings,
+      next_step: 'fix_by_hand',
+      reasoning: 'r',
+      unsure: 'u',
+      commit: '0123456789abcdef',
+      skipped: [],
+    }) as unknown as PrReviewResult
+  const head = '- blocker, bug (a.ts:1): '
+  const tail = ' Evidence: a.ts:1'
+  it.each([
+    ['owner’s words', 'Mine.'],
+    ['no words', ''],
+  ])('keeps Evidence and the From line whole, with %s (AC6)', (_name, words) => {
+    const prefix = words === '' ? `${header}\n` : `${words}\n\n${header}\n`
+    const fixed = prefix.length + 2 * (head.length + tail.length) + 1
+    const c = Math.floor((4000 - fixed) / 2)
+    const fit = fillRerunNote(
+      words,
+      pr(prFinding('a'.repeat(3000)), prFinding('b'.repeat(3000))),
+      at,
+      ['in', 'in'],
+    )
+    expect(fit).toEqual({
+      note: `${prefix}${head}${'a'.repeat(c - 1)}…${tail}\n${head}${'b'.repeat(c - 1)}…${tail}`,
+      shortened: 2,
+      leftOut: 0,
+    })
+    expect(pts(fit.note)).toBeLessThanOrEqual(4000)
+  })
+
+  it('returns the words with every chosen finding left out when they leave no room (AC6)', () => {
+    const words = 'w'.repeat(4000)
+    expect(
+      fillRerunNote(words, pr(prFinding('x'), prFinding('y'), prFinding('z')), at, [
+        'in',
+        'in',
+        'out',
+      ]),
+    ).toEqual({ note: words, shortened: 0, leftOut: 2 })
+  })
+})
+
+describe('limitSentence (R5, AC7)', () => {
+  it.each<[number, number, string]>([
+    [1, 0, 'To fit the 4,000-character limit, 1 finding was shortened.'],
+    [2, 0, 'To fit the 4,000-character limit, 2 findings were shortened.'],
+    [0, 1, 'To fit the 4,000-character limit, 1 finding was left out.'],
+    [0, 3, 'To fit the 4,000-character limit, 3 findings were left out.'],
+    [1, 2, 'To fit the 4,000-character limit, 1 finding was shortened and 2 were left out.'],
+    [2, 1, 'To fit the 4,000-character limit, 2 findings were shortened and 1 was left out.'],
+  ])('(%i shortened, %i left out)', (shortened, leftOut, expected) => {
+    expect(limitSentence(shortened, leftOut)).toBe(expected)
+  })
+})
+
+describe('the findings buttons over the limit (R6, AC8)', () => {
+  const longBlock = { ...BLOCK, text: 'x'.repeat(5000) }
+  const sentence = 'To fit the 4,000-character limit, 1 finding was shortened.'
+  it('specFindings adds the sentence after today’s message', () => {
+    const head = '- blocker, missing (R1): '
+    const c = 4000 - 4 - 2 - head.length
+    expect(specFindings({ text: 'Mine' }, fitReview([longBlock]), [], true)).toEqual({
+      choice: { text: `Mine\n\n${head}${'x'.repeat(c - 1)}…` },
+      message: `Findings put in What to change. ${sentence}`,
+    })
+  })
+  it('specFindings changes nothing when the limit leaves out every finding', () => {
+    const choice = { option: 'approve', text: 'w'.repeat(4000) }
+    expect(specFindings(choice, fitReview([{ ...NEXT }]), [], true)).toEqual({
+      choice,
+      message: 'No finding fits in the 4,000-character limit; Note for the planner is unchanged.',
+    })
+  })
+  it('planFindings fits by UTF-16 units', () => {
+    const head = '- blocker, missing (R1): '
+    const text = `a${ASTRAL.repeat(3000)}`
+    const cap = 4000 - head.length
+    const out = planFindings(
+      { text: '' },
+      fitReview([{ ...BLOCK, text }]) as unknown as PlanReviewResult,
+      [],
+    )
+    expect(out.choice.text).toBe(`${head}a${ASTRAL.repeat(Math.floor((cap - 2) / 2))}…`)
+    expect(out.choice.text.length).toBeLessThanOrEqual(4000)
+    expect(out.message).toBe(`Findings put in Changes to ask for. ${sentence}`)
+  })
+  it('planFindings changes nothing when the limit leaves out every finding', () => {
+    const choice = { text: 'w'.repeat(4000) }
+    expect(planFindings(choice, fitReview([BLOCK]) as unknown as PlanReviewResult, [])).toEqual({
+      choice,
+      message: 'No finding fits in the 4,000-character limit; Changes to ask for is unchanged.',
+    })
+  })
+})
+
+describe('specStepPress over the limit (R7, AC9)', () => {
+  const sentence = 'To fit the 4,000-character limit, 1 finding was shortened.'
+  const stop = 'Nothing was sent; check the note and press Send answer.'
+  const words = 'w'.repeat(4000)
+  const noFit = (label: string) =>
+    `No finding fits in the 4,000-character limit; ${label} is unchanged.`
+  const tooLong = 'The note is 4,001 characters; at most 4,000 can be sent.'
+  const rows: {
+    name: string
+    step: 'approve' | 'approve_with_note' | 'redraft'
+    findings: object[]
+    picks?: FindingPick[]
+    choice: { option?: string; text: string }
+    expected: object
+  }[] = [
+    {
+      name: 'approve_with_note that cut sends nothing and holds the fitted note',
+      step: 'approve_with_note',
+      findings: [{ ...NEXT, text: 'x'.repeat(5000) }],
+      choice: { text: 'Mine' },
+      expected: {
+        choice: {
+          option: 'approve',
+          text: `Mine\n\n- next gate, missing (R1): ${'x'.repeat(4000 - 33 - 1)}…`,
+        },
+        send: {
+          send: false,
+          notice: true,
+          message: `Findings put in Note for the planner. ${sentence} ${stop}`,
+        },
+      },
+    },
+    {
+      name: 'redraft that cut sends nothing and holds the fitted note',
+      step: 'redraft',
+      findings: [{ ...BLOCK, text: 'x'.repeat(5000) }],
+      choice: { text: 'Mine' },
+      expected: {
+        choice: { text: `Mine\n\n- blocker, missing (R1): ${'x'.repeat(4000 - 31 - 1)}…` },
+        send: {
+          send: false,
+          notice: true,
+          message: `Findings put in What to change. ${sentence} ${stop}`,
+        },
+      },
+    },
+    {
+      name: 'approve_with_note with every finding left out by the limit',
+      step: 'approve_with_note',
+      findings: [NEXT],
+      choice: { option: 'approve', text: words },
+      expected: {
+        choice: { option: 'approve', text: words },
+        send: { send: false, notice: true, message: noFit('Note for the planner') },
+      },
+    },
+    {
+      name: 'redraft with every finding left out by the limit',
+      step: 'redraft',
+      findings: [BLOCK],
+      choice: { text: words },
+      expected: {
+        choice: { text: words },
+        send: { send: false, notice: true, message: noFit('What to change') },
+      },
+    },
+    {
+      name: 'approve with words over the limit is refused with the count',
+      step: 'approve',
+      findings: [],
+      choice: { text: 'x'.repeat(4001) },
+      expected: {
+        choice: { option: 'approve', text: 'x'.repeat(4001) },
+        send: { send: false, message: tooLong },
+      },
+    },
+    {
+      name: 'approve_with_note with every finding picked out and words over the limit',
+      step: 'approve_with_note',
+      findings: [NEXT],
+      picks: ['out'],
+      choice: { text: 'x'.repeat(4001) },
+      expected: {
+        choice: { option: 'approve', text: 'x'.repeat(4001) },
+        send: { send: false, message: tooLong },
+      },
+    },
+    {
+      name: 'a note that fits sends as before',
+      step: 'redraft',
+      findings: [BLOCK],
+      choice: { text: 'Mine' },
+      expected: {
+        choice: { text: 'Mine\n\n- blocker, missing (R1): No retry limit' },
+        send: {
+          send: true,
+          action: 'redraft',
+          note: 'Mine\n\n- blocker, missing (R1): No retry limit',
+        },
+      },
+    },
+  ]
+  it.each(rows)('$name', (row) => {
+    const result = {
+      ...REVIEW_BASE,
+      findings: row.findings,
+      next_step: 'redraft',
+      reasoning: 'r',
+    } as ReviewResult
+    expect(specStepPress(row.step, result, row.picks ?? [], row.choice)).toEqual(row.expected)
+  })
+})
+
+describe('the refusal before sending (R10, AC14)', () => {
+  const emoji = '😀'.repeat(2001)
+  it.each<[string, 'points' | 'units', string, string | undefined]>([
+    [
+      '4,001 characters by points',
+      'points',
+      'x'.repeat(4001),
+      'The note is 4,001 characters; at most 4,000 can be sent.',
+    ],
+    ['exactly 4,000', 'points', 'x'.repeat(4000), undefined],
+    ['2,001 emoji by points', 'points', emoji, undefined],
+    [
+      '2,001 emoji by units',
+      'units',
+      emoji,
+      'The note is 4,002 characters; at most 4,000 can be sent.',
+    ],
+    [
+      'a long note with a thousands separator',
+      'points',
+      'x'.repeat(12345),
+      'The note is 12,345 characters; at most 4,000 can be sent.',
+    ],
+  ])('noteLimitProblem: %s', (_name, measure, text, expected) => {
+    expect(noteLimitProblem(text, measure)).toBe(expected)
+  })
+  it.each<
+    [
+      string,
+      'plan' | 'question' | 'out_of_plan',
+      { option?: string; text: string },
+      string | undefined,
+    ]
+  >([
+    [
+      'a plan answer of 2,001 emoji',
+      'plan',
+      { text: emoji },
+      'The note is 4,002 characters; at most 4,000 can be sent.',
+    ],
+    [
+      'a plan answer counts the trimmed words',
+      'plan',
+      { text: ` ${'x'.repeat(4000)} ` },
+      undefined,
+    ],
+    ['a question of 2,001 emoji', 'question', { text: emoji }, undefined],
+    ['an out-of-plan answer over the limit', 'out_of_plan', { text: 'x'.repeat(9000) }, undefined],
+  ])('preSendProblem: %s', (_name, kind, choice, expected) => {
+    expect(preSendProblem(kind, choice)).toBe(expected)
+  })
+  it('the spec gate counts code points: 2,001 emoji pass, 4,001 characters do not', () => {
+    expect(specGateAnswer({ option: 'approve', text: emoji })).toEqual({
+      send: true,
+      action: 'approve',
+      note: emoji,
+    })
+    expect(specGateAnswer({ text: 'x'.repeat(4001) })).toEqual({
+      send: false,
+      message: 'The note is 4,001 characters; at most 4,000 can be sent.',
+    })
+  })
+})
+
+describe('rerunNoteFor over the limit (R9, AC12)', () => {
+  const at = '2026-11-20T10:30:00Z'
+  const long = (text: string) => ({
+    kind: 'bug',
+    where: 'a.ts:1',
+    text,
+    matters: 'm',
+    destination: 'blocker',
+    evidence: 'a.ts:1',
+  })
+  const result = {
+    mode: 'code_review',
+    verdict: 'changes',
+    blockers: 2,
+    findings: [long('a'.repeat(3000)), long('b'.repeat(3000))],
+    next_step: 'rerun_again',
+    reasoning: 'r',
+    unsure: 'u',
+    commit: 'abcdef1234567',
+    skipped: [],
+  } as unknown as PrReviewResult
+  it('fits and says so in the moved message', () => {
+    const fit = rerunNoteFor(result, at)
+    expect(pts(fit.note)).toBeLessThanOrEqual(4000)
+    expect(fit).toMatchObject({ shortened: 2, leftOut: 0 })
+    expect(prMovedMessage('rerun', 'AIDP-1', fit)).toBe(
+      'AIDP-1 re-run; its pull request is closed. To fit the 4,000-character limit, 2 findings were shortened.',
+    )
+  })
+  it.each<['send_back' | 'rerun' | 'merge', string]>([
+    ['send_back', 'AIDP-1 sent back with changes.'],
+    ['rerun', 'AIDP-1 re-run; its pull request is closed.'],
+    ['merge', 'AIDP-1 merged.'],
+  ])('%s with nothing cut says what it did and no more', (kind, expected) => {
+    expect(prMovedMessage(kind, 'AIDP-1', { note: '', shortened: 0, leftOut: 0 })).toBe(expected)
   })
 })

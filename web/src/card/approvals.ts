@@ -1,5 +1,13 @@
 import { ApiError } from '../api'
-import { invalidField, isConflict, NO_NOTE, NOTE_TOO_LONG, noteRefusal } from '../errors'
+import {
+  invalidField,
+  isConflict,
+  NO_NOTE,
+  NOTE_LIMIT,
+  NOTE_TOO_LONG,
+  noteRefusal,
+  noteTooLong,
+} from '../errors'
 import type {
   ApprovalAnswer,
   ApprovalKind,
@@ -413,32 +421,114 @@ const DESTINATION_WORDS = {
   outside: 'outside',
 } as const
 
+/** How a note's length is counted: Unicode code points, or UTF-16 code units as `String.length`. */
+export type Measure = 'points' | 'units'
+
+/** The length of a text as its destination route counts it. */
+export function noteLength(text: string, measure: Measure): number {
+  if (measure === 'units') return text.length
+  let count = 0
+  for (const _ of text) count++
+  return count
+}
+
+/** The longest prefix of at most `size` units of the measure, splitting no surrogate pair. */
+function prefixOf(text: string, size: number, measure: Measure): string {
+  if (measure === 'points') return Array.from(text).slice(0, size).join('')
+  let end = Math.min(size, text.length)
+  const last = text.charCodeAt(end - 1)
+  if (end < text.length && last >= 0xd800 && last <= 0xdbff) end--
+  return text.slice(0, end)
+}
+
+/** What a builder of a note from findings made: the note, and what the limit made it give up. */
+export interface NoteFit {
+  note: string
+  /** Findings whose text was cut. */
+  shortened: number
+  /** Findings the limit left out, from the last. */
+  leftOut: number
+}
+
+/** The smallest cap a finding text is cut to. */
+const MIN_CAP = 41
+
+/** One finding of a note: the parts that stay whole around the one text that may be cut. */
+interface Piece {
+  head: string
+  text: string
+  tail: string
+}
+
+/**
+ * Fits the pieces after `prefix` in the limit. A note that fits is returned as it is; else one cap
+ * cuts the longest texts, and when no cap of MIN_CAP fits the last piece is left out and the cap
+ * is worked out again. With no piece left the owner's words come back as they were.
+ */
+function fitPieces(words: string, prefix: string, pieces: Piece[], measure: Measure): NoteFit {
+  const build = (kept: Piece[], cap: number) => {
+    const cut = (text: string) =>
+      noteLength(text, measure) <= cap ? text : `${prefixOf(text, cap - 1, measure)}…`
+    return `${prefix}${kept.map((p) => `${p.head}${cut(p.text)}${p.tail}`).join('\n')}`
+  }
+  const fits = (note: string) => noteLength(note, measure) <= NOTE_LIMIT
+  for (let count = pieces.length; count > 0; count--) {
+    const kept = pieces.slice(0, count)
+    const longest = Math.max(...kept.map((p) => noteLength(p.text, measure)))
+    const whole = build(kept, longest)
+    if (fits(whole)) return { note: whole, shortened: 0, leftOut: pieces.length - count }
+    if (!fits(build(kept, MIN_CAP))) continue
+    let low = MIN_CAP
+    let high = longest - 1
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2)
+      if (fits(build(kept, middle))) low = middle
+      else high = middle - 1
+    }
+    return {
+      note: build(kept, low),
+      shortened: kept.filter((p) => noteLength(p.text, measure) > low).length,
+      leftOut: pieces.length - count,
+    }
+  }
+  return { note: words, shortened: 0, leftOut: pieces.length }
+}
+
 /**
  * The words after Use these findings: one line per blocker and next-gate finding that is not left
  * out, with the owner's decision or an open-choice marker under it, added after a blank line to
  * words already there. Outside findings, Unsure about and the verdict stay out. A missing pick is
- * "Use as written". When nothing is left to write the words are returned as they were.
+ * "Use as written". When nothing is left to write the words are returned as they were. A note
+ * over the limit has its finding texts cut, then findings left out from the last; the report says
+ * how many of each.
  */
 export function fillNoteFromReview(
   note: string,
   result: GateReviewResult,
   picks: readonly FindingPick[] = [],
-): string {
-  const lines = result.findings.flatMap((finding, index) => {
+  measure: Measure = 'points',
+): NoteFit {
+  const pieces = result.findings.flatMap((finding, index): Piece[] => {
     if (finding.destination === 'outside') return []
     const pick = picks[index] ?? 'written'
     if (pick === 'out') return []
-    const line = `- ${DESTINATION_WORDS[finding.destination]}, ${finding.kind}${finding.where === undefined ? '' : ` (${finding.where})`}: ${finding.text}`
+    const head = `- ${DESTINATION_WORDS[finding.destination]}, ${finding.kind}${finding.where === undefined ? '' : ` (${finding.where})`}: `
     const choices = finding.choices ?? []
     if (typeof pick === 'number' && choices[pick] !== undefined)
-      return [`${line}\n  Decision: ${choices[pick]}`]
+      return [{ head, text: finding.text, tail: `\n  Decision: ${choices[pick]}` }]
     if (choices.length > 0)
-      return [`${line}\n  Open choice, ask me: ${choicesText(choices, finding.recommended)}`]
-    return [line]
+      return [
+        {
+          head,
+          text: finding.text,
+          tail: `\n  Open choice, ask me: ${choicesText(choices, finding.recommended)}`,
+        },
+      ]
+    return [{ head, text: finding.text, tail: '' }]
   })
-  if (lines.length === 0) return note
+  if (pieces.length === 0) return { note, shortened: 0, leftOut: 0 }
   const words = note.trimEnd()
-  return words === '' ? lines.join('\n') : `${words}\n\n${lines.join('\n')}`
+  return fitPieces(note, words === '' ? '' : `${words}\n\n`, pieces, measure)
 }
 
 /** What the owner chose for a finding of the pull request review: put it in the note, or not. */
@@ -454,31 +544,67 @@ const dateTime = (iso: string) => `${iso.slice(0, 10)} ${iso.slice(11, 16)}`
 
 /**
  * The Re-run note after Fill note: the chosen findings of the pull request review, each with its
- * evidence, after any words already there. Nothing chosen leaves the note as it was.
+ * evidence, after any words already there. Nothing chosen leaves the note as it was. A note over
+ * the limit is fitted as Use these findings fits its own.
  */
 export function fillRerunNote(
   note: string,
   result: PrReviewResult,
   createdAt: string,
   picks: readonly RerunPick[],
-): string {
-  const lines = result.findings.flatMap((finding, index) =>
+): NoteFit {
+  const pieces = result.findings.flatMap((finding, index): Piece[] =>
     (picks[index] ?? 'out') === 'out'
       ? []
       : [
-          `- ${DESTINATION_WORDS[finding.destination]}, ${finding.kind} (${finding.where}): ${finding.text} Evidence: ${finding.evidence}`,
+          {
+            head: `- ${DESTINATION_WORDS[finding.destination]}, ${finding.kind} (${finding.where}): `,
+            text: finding.text,
+            tail: ` Evidence: ${finding.evidence}`,
+          },
         ],
   )
-  if (lines.length === 0) return note
+  if (pieces.length === 0) return { note, shortened: 0, leftOut: 0 }
   const commit = result.commit === null ? 'unknown' : result.commit.slice(0, 12)
-  const block = `From the pull request review of ${dateTime(createdAt)}, at commit ${commit}:\n${lines.join('\n')}`
+  const header = `From the pull request review of ${dateTime(createdAt)}, at commit ${commit}:\n`
   const words = note.trimEnd()
-  return words === '' ? block : `${words}\n\n${block}`
+  return fitPieces(note, words === '' ? header : `${words}\n\n${header}`, pieces, 'points')
 }
 
-/** A refusal the form can give before sending. None today: the board's own refusals come back on the words field. */
-export function preSendProblem(_kind: ApprovalKind, _choice: Choice): string | undefined {
-  return undefined
+/** The sentence that says what the limit made a note give up; empty when it made it give up nothing. */
+export function limitSentence(shortened: number, leftOut: number): string {
+  const count = (n: number) => `${n} ${n === 1 ? 'finding' : 'findings'}`
+  const shortenedText = `${count(shortened)} ${shortened === 1 ? 'was' : 'were'} shortened`
+  const leftText = `${leftOut} ${leftOut === 1 ? 'was' : 'were'} left out`
+  if (shortened > 0 && leftOut > 0)
+    return `To fit the ${NOTE_LIMIT.toLocaleString('en-US')}-character limit, ${shortenedText} and ${leftText}.`
+  if (shortened > 0)
+    return `To fit the ${NOTE_LIMIT.toLocaleString('en-US')}-character limit, ${shortenedText}.`
+  return `To fit the ${NOTE_LIMIT.toLocaleString('en-US')}-character limit, ${count(leftOut)} ${leftOut === 1 ? 'was' : 'were'} left out.`
+}
+
+const fitSentence = (fit: NoteFit): string =>
+  fit.shortened === 0 && fit.leftOut === 0 ? '' : ` ${limitSentence(fit.shortened, fit.leftOut)}`
+
+/** A message followed by what the limit cost the note, when it cost anything. */
+export const withFit = (message: string, fit: NoteFit): string => `${message}${fitSentence(fit)}`
+
+/** What the status region says when the limit leaves out every picked finding. */
+export const noFindingFits = (label: string): string =>
+  `No finding fits in the ${NOTE_LIMIT.toLocaleString('en-US')}-character limit; ${label} is unchanged.`
+
+/** The message a note over the limit gets before it is sent, or undefined when it fits. */
+export function noteLimitProblem(text: string, measure: Measure = 'points'): string | undefined {
+  const length = noteLength(text, measure)
+  return length > NOTE_LIMIT ? noteTooLong(length) : undefined
+}
+
+/**
+ * A refusal the form can give before sending: a plan answer over the limit, counted in UTF-16
+ * units as the board counts an answer. The board's own refusals come back on the words field.
+ */
+export function preSendProblem(kind: ApprovalKind, choice: Choice): string | undefined {
+  return kind === 'plan' ? noteLimitProblem(choice.text.trim(), 'units') : undefined
 }
 
 /** What a single request sends: the chosen option, the words, or both; null with neither. */
@@ -606,7 +732,7 @@ export const NO_SPEC_WORDS = 'Write what to change, or choose Approve spec.'
 export type SpecSend =
   | { send: true; action: 'approve'; note?: string }
   | { send: true; action: 'redraft'; note: string }
-  | { send: false; message: string }
+  | { send: false; message: string; notice?: true }
 
 /** The words field of a gate: its label, which is its accessible name, and its hint. */
 export function wordsField(
@@ -634,6 +760,8 @@ export function wordsField(
 /** What the spec gate's Send answer does with the owner's choice and words. */
 export function specGateAnswer(choice: Choice): SpecSend {
   const words = choice.text.trim()
+  const tooLong = noteLimitProblem(words)
+  if (tooLong !== undefined) return { send: false, message: tooLong }
   if (choice.option !== undefined)
     return words === ''
       ? { send: true, action: 'approve' }
@@ -653,42 +781,62 @@ export function specFindings(
   picks: readonly FindingPick[],
   approveEnabled: boolean,
 ): { choice: Choice; message: string } {
-  const text = fillNoteFromReview(choice.text, result, picks)
-  if (text === choice.text)
+  const fit = fillNoteFromReview(choice.text, result, picks)
+  const label = wordsField('spec', choice.option).label
+  if (fit.note === choice.text)
     return {
       choice,
-      message: `Every finding is left out; ${wordsField('spec', choice.option).label} is unchanged.`,
+      message:
+        fit.leftOut > 0
+          ? noFindingFits(label)
+          : `Every finding is left out; ${label} is unchanged.`,
     }
   const toNote = result.blockers === 0 && approveEnabled
   return toNote
-    ? { choice: { option: 'approve', text }, message: 'Findings put in Note for the planner.' }
-    : { choice: { text }, message: 'Findings put in What to change.' }
+    ? {
+        choice: { option: 'approve', text: fit.note },
+        message: `Findings put in Note for the planner.${fitSentence(fit)}`,
+      }
+    : { choice: { text: fit.note }, message: `Findings put in What to change.${fitSentence(fit)}` }
 }
 
 /**
- * Use these findings at the plan gate: the lines go after the words. A blocker clears Approve
- * plan; next-gate findings alone choose it. Nothing is sent.
+ * Use these findings at the plan gate: the lines go after the words, fitted by UTF-16 units as
+ * the board counts an answer. A blocker clears Approve plan; next-gate findings alone choose it.
+ * Nothing is sent.
  */
 export function planFindings(
   choice: Choice,
   result: PlanReviewResult,
   picks: readonly FindingPick[],
 ): { choice: Choice; message: string } {
-  const text = fillNoteFromReview(choice.text, result, picks)
-  if (text === choice.text)
+  const fit = fillNoteFromReview(choice.text, result, picks, 'units')
+  const label = wordsField('plan', choice.option).label
+  if (fit.note === choice.text)
     return {
       choice,
-      message: `Every finding is left out; ${wordsField('plan', choice.option).label} is unchanged.`,
+      message:
+        fit.leftOut > 0
+          ? noFindingFits(label)
+          : `Every finding is left out; ${label} is unchanged.`,
     }
   return result.blockers === 0
-    ? { choice: { option: 'approve', text }, message: 'Findings put in Note for the builder.' }
-    : { choice: { text }, message: 'Findings put in Changes to ask for.' }
+    ? {
+        choice: { option: 'approve', text: fit.note },
+        message: `Findings put in Note for the builder.${fitSentence(fit)}`,
+      }
+    : {
+        choice: { text: fit.note },
+        message: `Findings put in Changes to ask for.${fitSentence(fit)}`,
+      }
 }
 
 /**
  * A press of a Review spec step button: the choice becomes the step's, the picked lines go after
  * the owner's words as Use these findings writes them, and the decision is sent unless the words
- * it would send are blank.
+ * it would send are blank or over the limit. A press whose note had to give sends nothing: the
+ * fitted note is put in the field to check. A press the limit leaves no finding in changes
+ * nothing.
  */
 export function specStepPress(
   step: ReviewStep,
@@ -700,19 +848,33 @@ export function specStepPress(
     const next = { option: 'approve', text: choice.text }
     return { choice: next, send: specGateAnswer(next) }
   }
-  const text = fillNoteFromReview(choice.text, result, picks)
-  if (step === 'redraft') {
-    const next = { text }
+  const fit = fillNoteFromReview(choice.text, result, picks)
+  const text = fit.note
+  if (fit.note === choice.text && fit.leftOut > 0)
+    return {
+      choice,
+      send: {
+        send: false,
+        notice: true,
+        message: noFindingFits(wordsField('spec', choice.option).label),
+      },
+    }
+  const next = step === 'redraft' ? { text } : { option: 'approve', text }
+  if (fit.shortened > 0 || fit.leftOut > 0)
     return {
       choice: next,
-      send: text.trim() === '' ? { send: false, message: NO_NOTE } : specGateAnswer(next),
+      send: {
+        send: false,
+        notice: true,
+        message: `Findings put in ${wordsField('spec', next.option).label}.${fitSentence(fit)} Nothing was sent; check the note and press Send answer.`,
+      },
     }
-  }
-  const next = { option: 'approve', text }
-  return {
-    choice: next,
-    send: text.trim() === '' ? { send: false, message: NO_APPROVAL_NOTE } : specGateAnswer(next),
-  }
+  if (text.trim() === '')
+    return {
+      choice: next,
+      send: { send: false, message: step === 'redraft' ? NO_NOTE : NO_APPROVAL_NOTE },
+    }
+  return { choice: next, send: specGateAnswer(next) }
 }
 
 /** What a refused spec send shows: a message on the words field, or the card's problem notice. */
@@ -788,8 +950,19 @@ export function prStepControl(result: PrReviewResult): PrStepControl {
 }
 
 /** The note of a Close-and-re-run or Send-back press: blockers in, outside findings out. */
-export function rerunNoteFor(result: PrReviewResult, createdAt: string): string {
+export function rerunNoteFor(result: PrReviewResult, createdAt: string): NoteFit {
   return fillRerunNote('', result, createdAt, defaultRerunPicks(result))
+}
+
+/** What the card announces when a pull request review's step moved it, with what the limit cost. */
+export function prMovedMessage(kind: PrStepControl['kind'], key: string, fit?: NoteFit): string {
+  const moved =
+    kind === 'send_back'
+      ? `${key} sent back with changes.`
+      : kind === 'rerun'
+        ? `${key} re-run; its pull request is closed.`
+        : `${key} merged.`
+  return fit === undefined ? moved : `${moved}${fitSentence(fit)}`
 }
 
 /** The card's problem notice for a refused or failed press: gh's reason or the duplicate's key. */

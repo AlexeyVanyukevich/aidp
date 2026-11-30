@@ -1,7 +1,15 @@
 import { useId, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Button, Field, Radio, RadioGroup, Textarea } from '@zellige/react'
-import { defaultRerunPicks, fillRerunNote, type PrReviewResult, type RerunPick } from './approvals'
+import {
+  defaultRerunPicks,
+  fillRerunNote,
+  noFindingFits,
+  noteLimitProblem,
+  limitSentence,
+  type PrReviewResult,
+  type RerunPick,
+} from './approvals'
 
 /** The error a blank field gets, tied to the field and read out. */
 export const SEND_BACK_BLANK = 'Say what to change.'
@@ -20,12 +28,15 @@ export function SendBack({
   review,
   busy,
   onSend,
+  onAnnounce,
 }: {
   branch: string
   review: { result: PrReviewResult; createdAt: string } | undefined
   busy: boolean
   /** Sends the trimmed note; a blank one never reaches it. */
   onSend: (note: string) => void
+  /** Writes to the card's status region, announcing a message equal to the last one again. */
+  onAnnounce?: (message: string) => void
 }) {
   const headingId = useId()
   const [note, setNote] = useState('')
@@ -39,6 +50,13 @@ export function SendBack({
     if (words === '') {
       flushSync(() => setError(SEND_BACK_BLANK))
       field.current?.focus()
+      return
+    }
+    const tooLong = noteLimitProblem(words)
+    if (tooLong !== undefined) {
+      flushSync(() => setError(tooLong))
+      field.current?.focus()
+      onAnnounce?.(tooLong)
       return
     }
     onSend(words)
@@ -87,7 +105,13 @@ export function SendBack({
           <Button
             type="button"
             onClick={() => {
-              const next = fillRerunNote(note, review.result, review.createdAt, picks)
+              const fit = fillRerunNote(note, review.result, review.createdAt, picks)
+              const next = fit.note
+              if (next === note && fit.leftOut > 0) {
+                field.current?.focus()
+                onAnnounce?.(noFindingFits('Changes to make'))
+                return
+              }
               flushSync(() => {
                 setNote(next)
                 setError(undefined)
@@ -95,6 +119,8 @@ export function SendBack({
               })
               field.current?.focus()
               field.current?.setSelectionRange(next.length, next.length)
+              if (fit.shortened > 0 || fit.leftOut > 0)
+                onAnnounce?.(limitSentence(fit.shortened, fit.leftOut))
             }}
           >
             Fill note

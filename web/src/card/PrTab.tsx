@@ -10,6 +10,7 @@ import {
   latestPrReview,
   NO_HELP,
   prStepControl,
+  prMovedMessage,
   rerunNoteFor,
   type PrReviewResult,
 } from './approvals'
@@ -103,20 +104,15 @@ export function PrTab({
       else if (control.kind === 'merge_and_file') await api.mergeAndFileReview(task.id, helpId)
       else {
         const createdAt = (helps.data ?? []).find((help) => help.id === helpId)?.created_at ?? ''
-        const note = rerunNoteFor(result, createdAt)
-        if (control.kind === 'send_back') await api.sendBack(task.id, note, helpId)
-        else await api.closeAndRerun(task.id, helpId, note)
+        const fit = rerunNoteFor(result, createdAt)
+        if (control.kind === 'send_back') await api.sendBack(task.id, fit.note, helpId)
+        else await api.closeAndRerun(task.id, helpId, fit.note)
+        return fit
       }
+      return undefined
     },
-    onSuccess: (_data, { result }) => {
-      const kind = prStepControl(result).kind
-      onMoved(
-        kind === 'send_back'
-          ? `${task.key} sent back with changes.`
-          : kind === 'rerun'
-            ? `${task.key} re-run; its pull request is closed.`
-            : `${task.key} merged.`,
-      )
+    onSuccess: (fit, { result }) => {
+      onMoved(prMovedMessage(prStepControl(result).kind, task.key, fit))
     },
     onError: (error) => onProblem(actionProblem(error)),
     onSettled: refreshAll,
@@ -206,6 +202,7 @@ export function PrTab({
                 review={latestPrReview(helps.data ?? [])}
                 busy={sendBack.isPending}
                 onSend={(note) => sendBack.mutate(note)}
+                onAnnounce={onAnnounce}
               />
             )}
             <section aria-labelledby={filesId}>
