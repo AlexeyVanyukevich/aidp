@@ -387,7 +387,10 @@ locks the project, the task and the run before it reads the cap or the titles, s
 calls cannot pass the cap or save one title twice. A settle locks the proposal, then for `file` and
 `workaround` the project, then for a related proposal the task and the run. Cancel locks the task
 then the run, as it always did, and Prioritise locks the project before its tasks, which this order
-keeps. Every other lock (the approval row, the phase row, `moveTask`'s task row, the helps rows)
+keeps. These take the project `FOR NO KEY UPDATE`. A change of a project's path takes it `FOR
+UPDATE`, first; the inserts of runs and helps take it `FOR KEY SHARE` after their task's lock (see
+"A project's repository path"), which conflicts with the change alone, so they never wait on
+Prioritise, a proposal or a settle, nor those on them. Every other lock (the approval row, the phase row, `moveTask`'s task row, the helps rows)
 comes after these.
 
 **HTTP.** `GET /api/tasks/:id/proposals` returns every proposal of the task's spec and delivery
@@ -820,16 +823,63 @@ entry, after the owner sentence and before the table; the PR tab shows a `neutra
 text `withdrawn` and the same words as a paragraph and a list above the table. A report with
 `pass`, `owner` and `withdrawn` verdicts and no `fail` opens the pull request.
 
+**A project's repository path.** `repo_path` is accepted when it is absolute by the rules of the
+OS the server runs on (a drive or UNC path, with `\` or `/`, on Windows; a path from `/`
+elsewhere), and stored as the folder's real path from Node's native `realpath`: long names instead
+of 8.3 short ones, the case the disk holds, symlinks resolved, no trailing separator
+(`server/src/modules/projects/repo-path.ts`; the rules are `AppDeps.paths`, so the suites inject
+their own). Each refusal is a `400 validation_error` on `repo_path` with a `details.reason`:
+`not_absolute`; `taken`, with `details.key` naming the project that has it; `not_a_directory`;
+`not_git`. Paths are compared as folders, case-insensitively when the server runs on Windows or
+macOS: a new path against each stored path's real path where that still resolves on this machine,
+and against its text where it does not (a project stored before paths were canonical, or one whose
+clone is gone), and this comes before `not_a_directory`, so such a path is still `taken`. A unique
+violation on `repo_path` after the check, a race lost to another request, answers the same `taken`.
+At registration a remote not pointing at `github_repo` is refused on `github_repo`, with reason
+`remote_mismatch`. Two paths inside one repository are not told apart (AIDP-272).
+
+`PATCH /api/projects/:key` takes `repo_path` too. In one transaction holding the project's row
+`FOR UPDATE`, a path that is the same folder as the stored one changes nothing; any other is
+refused, before anything is written, with `409 conflict`, `details.reason` `run_in_flight` and
+`details.task` (the first task's key, by number) while the project has a run queued, running,
+paused or blocked of any kind, a run whose cleanup the runner has not claimed (`pending
+'cleanup'`), or a help queued or running; and on `repo_path` when the new path fails the checks
+above, is not a git repository (`not_git`), has no remote pointing at the project's `github_repo`
+(`remote_mismatch`), or does not resolve the project's setup command (`setup_command`, unless the
+same request replaces it) or any of its test commands (`test_command`, with `details.name`), or
+when there is no shell to check them with (`no_shell`). A paused or blocked run is ended by Cancel
+first. Every insert of a run or a help (`queueDeliveryRun`, `queueSpecRun`, `rephraseTitle`,
+`rephraseDescription`, `HelpService.create`, `HelpService.createForDecision`) first takes `FOR KEY
+SHARE` on its project's row (`lockProjectOfTask`), after its task's lock: a change of the path waits
+for such an insert and then refuses it as in flight, or the insert waits for the change and the
+run is claimed on the new path. Changing the setup command or `batch_suggest` alone is never
+refused this way.
+
+The Projects page shows each project's `Repository path: <path>` with an `Edit repository path of
+<KEY>` button, which opens a form (`Repository path of <KEY>`, hinted "The absolute path of the
+repository's clone on this machine.", `Save`, `Cancel`). A refusal on `repo_path` stays on the field
+in one sentence per reason (`web/src/projectProblems.ts`, `repoPathProblem`; "That path cannot be
+used." for a reason the page does not know) and takes focus; `run_in_flight` ("<KEY-n> has a run in
+flight; let it finish, or cancel it, then change the path.") and any other failure ("The repository
+path could not be saved. Try again.") go in the form's alert, which takes focus. A save announces
+"<KEY> now uses <path>." in the page's status region. The registration form's path field shows the
+same sentences.
+
 **The setup command.** A project may carry a `setup_command` (at most 500 characters), set when
 it is registered or later with `PATCH /api/projects/:key`, whose body is `setup_command` (string
-or null), `batch_suggest` (`whole` or `one`), or both: any other field or value, or an empty body,
-is refused with 400 (a bad `batch_suggest` is a `validation_error` naming it), and an unknown key
-answers 404. A null or blank `setup_command` clears it. A command whose first
-word does not resolve in `repo_path` is refused with `validation_error` on its field. The
-Projects page shows each project's setup command with an `Edit setup command of <KEY>` button,
-which opens a form (`Setup command of <KEY>`, `Save`, `Cancel`). A refusal stays on the field,
-and any other failure is written into the form's own alert. The next claim carries the changed
-command to the runner.
+or null), `batch_suggest` (`whole` or `one`), `repo_path` (above), or any of them: any other field
+or value, or an empty body, is refused with 400 (a bad `batch_suggest` is a `validation_error`
+naming it), and an unknown key answers 404. A null or blank `setup_command` clears it. A setup or
+test command's first word is checked with `command -v` in the project's shell, as the runner runs
+it (`projectShell` from `@board/platform`: `sh`, or Git for Windows' bash on Windows, found on each
+check): one that does not resolve in `repo_path` is refused with `validation_error` on its field,
+and one the server could not check, for want of a shell, on its field with `details.reason`
+`no_shell`, which every command field shows as "No shell was found to check the commands with;
+install Git for Windows.". The Projects page shows each project's setup command with an `Edit setup
+command of <KEY>` button, which opens a form (`Setup command of <KEY>`, `Save`, `Cancel`). A
+refusal stays on the field, which takes focus, and any other failure is written into the form's own
+alert, which takes focus. Save and Cancel of either form on the page return focus to its Edit
+button. The next claim carries the changed command to the runner.
 In the `prepare`
 stage of every spec run and delivery run, once the worktree is checked out, the runner runs it
 with `sh -c` in the worktree (on Windows, `bash -c` with Git for Windows' bash; see "The project's
@@ -1496,7 +1546,12 @@ finding is not an outside one. A finding already on the board shows "On the boar
 (<state>)" in place of File.
 
 **`gh`.** The server runs `pr view`, `pr list` and, on the owner's press, `pr merge` and `pr
-close`. The runner runs `pr view`, `pr list`, `pr create` and, for a continuing run, `pr edit`
+close`, every call through one `gh` (`app.gh`, which the PR poller uses too): `GH_BIN` (default
+`gh`) resolved once at start by `@board/platform`'s rules, as the runner resolves it, and started
+with no window of its own. When it cannot be resolved the server still starts, logs one line naming
+`GH_BIN` and "the server's PATH", and each `gh` call then fails as it would with no `gh`: the
+poller logs it, and a merge, close or pull request read from the card answers with the error those
+routes give for a failed `gh`. The runner runs `pr view`, `pr list`, `pr create` and, for a continuing run, `pr edit`
 (`--body-file -`, to rewrite the continued pull request's body). Any other is refused before it
 runs.
 
@@ -2464,11 +2519,13 @@ call; the event hooks do not.
 **The runner's code fingerprint.** Hooks run the main checkout's current code, while the daemon
 keeps the code it started with, so a pull that changes the hooks' contract would break phases
 until a restart. The fingerprint is a SHA-256 digest over the `.ts` files under `runner/src`
-(recursively) and `runner/bin/board-cli.mjs`, in sorted relative-path order, each as its path and its
-content. It reads the files as they are on disk, so uncommitted edits in the main checkout count,
-and it makes no `git` call. Nothing else counts: a non-`.ts` file under `runner/src`,
-`runner/tests`, `node_modules`, `.env`, `server/`, `web/`, and any other checkout or task
-worktree. The daemon computes it once at start and gives it to every phase process as
+(recursively), `runner/bin/board-cli.mjs`, and the `.ts` files under `platform/src` (the shared
+`@board/platform` helpers the runner imports), in sorted order of their paths from the checkout,
+each as its path and its content. A missing `platform/src` makes it fail, which the guard refuses
+as it refuses any fingerprint failure. It reads the files as they are on disk, so uncommitted edits
+in the main checkout count, and it makes no `git` call. Nothing else counts: a non-`.ts` file under
+`runner/src`, `runner/tests`, `platform/tests`, `node_modules`, `.env`, `server/`, `web/`, and any
+other checkout or task worktree. The daemon computes it once at start and gives it to every phase process as
 `BOARD_RUNNER_CODE`.
 
 - **The guard** computes the fingerprint at its own location before it decides a call. When

@@ -49,8 +49,15 @@ started, in either mode: the runner first, so it can block its run, then the ser
 app, giving each up to 30 s before SIGKILL. A process `./run dev` did not record — a board from
 before this rule, or from the directory under another name — is yours to end by hand.
 
-Register a repository on the Projects page (give it a setup command, such as `npm ci`, if the
-repository needs its dependencies installed in each run's fresh checkout). In this repository
+Register a repository on the Projects page by the absolute path of its clone on this machine (a
+`C:\…` path on Windows), and give it a setup command, such as `npm ci`, if the repository needs its
+dependencies installed in each run's fresh checkout.
+
+A project whose clone moved — a renamed folder, or a board moved to another machine with its
+database — is pointed at the new clone on the Projects page with Edit repository path. Clone the
+repository there first; then cancel, from its card, any run of the project that is paused or
+blocked, since a path cannot change while a run or help of the project is in flight; then edit the
+path. Start a cancelled task's run again from its card. In this repository
 `npm test` runs `./run check:all`, the full check (Types, Lint, Formatting and the suites)
 followed by the browser journeys, every step run whatever the earlier ones returned, so the project's default test command, `npm test`, covers all
 of them; `./run check` is the check without the journeys, and `./run test` runs the suites
