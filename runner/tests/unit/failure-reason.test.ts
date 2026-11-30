@@ -2,10 +2,58 @@ import { describe, expect, it } from 'vitest'
 import { verifyFailedReason } from '../../src/failure-reason.js'
 
 type Criteria = { id: string; status: string }[]
+const dropped = (n: number) => Array.from({ length: n }, () => ({ status: 'dropped' as const }))
 const fails = (n: number): Criteria =>
   Array.from({ length: n }, (_, i) => ({ id: `AC${i + 1}`, status: 'fail' }))
 
-const ROWS: { name: string; attempt: number; runs: number; criteria: Criteria; text: string }[] = [
+const ROWS: {
+  name: string
+  attempt: number
+  runs: number
+  criteria: Criteria
+  notes?: { status: string }[]
+  text: string
+}[] = [
+  {
+    name: 'AC8: criteria and one dropped point',
+    attempt: 3,
+    runs: 1,
+    criteria: fails(2),
+    notes: [{ status: 'kept' }, ...dropped(1)],
+    text: 'verify failed on attempt 3, after 1 Verify run: AC1, AC2; 1 note point dropped',
+  },
+  {
+    name: 'AC8: criteria and three dropped points',
+    attempt: 3,
+    runs: 2,
+    criteria: fails(1),
+    notes: dropped(3),
+    text: 'verify failed on attempt 3, after 2 Verify runs: AC1; 3 note points dropped',
+  },
+  {
+    name: 'AC8: one dropped point alone',
+    attempt: 3,
+    runs: 1,
+    criteria: [{ id: 'AC1', status: 'pass' }],
+    notes: dropped(1),
+    text: 'verify failed on attempt 3, after 1 Verify run: 1 note point dropped',
+  },
+  {
+    name: 'AC8: two dropped points alone',
+    attempt: 2,
+    runs: 2,
+    criteria: [],
+    notes: [{ status: 'owner' }, ...dropped(2)],
+    text: 'verify failed on attempt 2, after 2 Verify runs: 2 note points dropped',
+  },
+  {
+    name: 'AC8: notes with nothing dropped keep the text as today',
+    attempt: 3,
+    runs: 1,
+    criteria: fails(1),
+    notes: [{ status: 'kept' }, { status: 'owner' }],
+    text: 'verify failed on attempt 3, after 1 Verify run: AC1',
+  },
   {
     name: 'one Verify run',
     attempt: 3,
@@ -44,7 +92,7 @@ const ROWS: { name: string; attempt: number; runs: number; criteria: Criteria; t
 ]
 
 describe('verifyFailedReason', () => {
-  it.each(ROWS)('$name', ({ attempt, runs, criteria, text }) => {
-    expect(verifyFailedReason(attempt, runs, criteria)).toBe(text)
+  it.each(ROWS)('$name', ({ attempt, runs, criteria, notes, text }) => {
+    expect(verifyFailedReason(attempt, runs, criteria, notes)).toBe(text)
   })
 })

@@ -86,11 +86,44 @@ describe('the agents', () => {
     ['builder', 'Open choice, ask me:', 'asks about an open choice'],
     ['verifier', '<plan_note>', 'names the element'],
     ['verifier', 'each point of the note', 'lists the points'],
-    ['verifier', 'sets no verdict', 'changes no verdict'],
     ['verifier', 'context only', 'treats another run’s note as context'],
     ['helper', 'Approve plan with a short note', 'suggests a note'],
     ['helper', 'goes into the note for the builder', 'writes a next-gate finding for the builder'],
   ]
+  const APPROVAL_PHRASES: [string, string, string][] = [
+    ['builder', '<approval_note>', 'names the element'],
+    ['builder', 'the owner’s points given at the spec gate', 'says what it is'],
+    ['builder', 'keeps each point the plan keeps', 'keeps the plan’s points'],
+    ['builder', 'each point the plan never mentions', 'keeps an unmentioned point'],
+    ['builder', 'the plan wins', 'lets the plan win over a ruled-out point'],
+    ['builder', 'out_of_plan', 'sends a file the plan lacks to the owner'],
+    ['verifier', '<approval_note>', 'names the element'],
+    ['verifier', '`notes`', 'names the field'],
+    ['verifier', 'one entry per point', 'lists every point'],
+    ['verifier', 'dropped', 'names the dropped status'],
+    ['verifier', 'ruled_out', 'names the ruled-out status'],
+    ['verifier', 'sends the run back to Build', 'a dropped entry sends the run back'],
+    ['verifier', 'same text as <plan_note>', 'counts a plan answer as the plan note'],
+  ]
+  it.each(APPROVAL_PHRASES)('AC3: the %s prompt contains “%s” (%s)', (agent, phrase) => {
+    expect(AGENTS[agent]!.prompt.toLowerCase()).toContain(phrase.toLowerCase())
+  })
+  it('AC3: the plan note’s verifier text sets a verdict', () => {
+    const prompt = AGENTS.verifier!.prompt
+    const plan = prompt.slice(prompt.indexOf('A Verify handoff may carry <approval_note>'))
+    const own = plan.slice(0, plan.indexOf('\n\n'))
+    expect(own).not.toContain('The list sets no verdict')
+    expect(own).not.toContain('save_report is unchanged')
+  })
+  it('AC3: the changes note’s verifier text keeps its no-verdict list, in the summary', () => {
+    const prompt = AGENTS.verifier!.prompt
+    const from = prompt.indexOf('A Verify handoff that carries <changes_note>')
+    const own = prompt.slice(from, prompt.indexOf('\n\n', from))
+    expect(own).toContain('The list sets no verdict')
+    expect(own).not.toContain('save_report is unchanged')
+    expect(own).toContain('go in the summary, not in `notes`')
+  })
+
   it.each(NOTE_PHRASES)('the %s prompt contains “%s” (%s)', (agent, phrase) => {
     expect(AGENTS[agent]!.prompt.toLowerCase()).toContain(phrase.toLowerCase())
   })

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import type { PhaseName } from '../../src/contract.js'
 import {
   buildHandoff,
   diffCut,
@@ -171,14 +172,25 @@ describe('buildHandoff', () => {
     )
   })
 
-  it('carries a spec’s approval note in one escaped element, in the Plan handoff only', () => {
-    const text = buildHandoff({ ...BASE, phase: 'plan', approvalNote: 'avoid <fake> & clocks' })
-    expect(text.match(/<approval_note>/g)).toHaveLength(1)
-    expect(text).toContain('<approval_note>\navoid &lt;fake&gt; &amp; clocks\n</approval_note>')
-    for (const phase of ['build', 'verify'] as const)
-      expect(buildHandoff({ ...BASE, phase, approvalNote: 'x' })).not.toContain('<approval_note>')
-    expect(buildHandoff({ ...BASE, phase: 'plan' })).not.toContain('<approval_note>')
-  })
+  const PHASES_FOR_NOTE: { phase: PhaseName; carries: boolean }[] = [
+    { phase: 'plan', carries: true },
+    { phase: 'build', carries: true },
+    { phase: 'verify', carries: true },
+    { phase: 'spec', carries: false },
+    { phase: 'title', carries: false },
+    { phase: 'rephrase', carries: false },
+    { phase: 'help', carries: false },
+  ]
+  it.each(PHASES_FOR_NOTE)(
+    'AC1: the approval note in one escaped element for $phase: $carries',
+    ({ phase, carries }) => {
+      const text = buildHandoff({ ...BASE, phase, approvalNote: 'avoid <fake> & clocks' })
+      expect(text.match(/<approval_note>/g)?.length ?? 0).toBe(carries ? 1 : 0)
+      if (carries)
+        expect(text).toContain('<approval_note>\navoid &lt;fake&gt; &amp; clocks\n</approval_note>')
+      expect(buildHandoff({ ...BASE, phase })).not.toContain('<approval_note>')
+    },
+  )
 
   it('carries the approval note and the Re-run note together when planning again', () => {
     const text = buildHandoff({

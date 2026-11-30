@@ -281,6 +281,7 @@ export async function carryOut(
       specVersion: specOf().version,
       specMd: specOf().body_md,
       budgetUsd: task.budget_usd,
+      ...(approvalNote === null || approvalNote === undefined ? {} : { approvalNote }),
       ...(name === 'plan' || run.plan_note === undefined || run.plan_note === null
         ? {}
         : { planNote: run.plan_note }),
@@ -293,7 +294,6 @@ export async function carryOut(
     if (name === 'plan')
       return buildHandoff({
         ...common,
-        ...(approvalNote === null || approvalNote === undefined ? {} : { approvalNote }),
         previousPlans: (run.previous_plans ?? []).map((p) => ({
           run: p.run,
           spec_version: p.spec_version,
@@ -862,7 +862,11 @@ export async function carryOut(
             throw new End('failed', 'the verifier saved no report')
           }
           await steps.endPhase(true)
-          if ((report.data as ReportData).criteria.every((c) => c.status !== 'fail'))
+          const verdicts = report.data as ReportData
+          if (
+            verdicts.criteria.every((c) => c.status !== 'fail') &&
+            (verdicts.notes ?? []).every((n) => n.status !== 'dropped')
+          )
             state.stage = 'push'
           else {
             const judgedByRunner =
@@ -874,7 +878,7 @@ export async function carryOut(
               const runs = new Set(reports.map((a) => a.phase_id)).size
               throw new End(
                 'failed',
-                verifyFailedReason(state.attempt, runs, (report.data as ReportData).criteria),
+                verifyFailedReason(state.attempt, runs, verdicts.criteria, verdicts.notes),
               )
             }
             nextAttempt(report.id)

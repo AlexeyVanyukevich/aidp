@@ -9,9 +9,15 @@ export function verifyFailedReason(
   attempt: number,
   verifyRuns: number,
   criteria: readonly { id: string; status: string }[],
+  notes: readonly { status: string }[] = [],
 ): string {
   const ids = criteria.filter((c) => c.status === 'fail').map((c) => c.id)
   const more = ids.length > LISTED ? `, and ${ids.length - LISTED} more` : ''
   const runs = verifyRuns === 1 ? 'run' : 'runs'
-  return `verify failed on attempt ${attempt}, after ${verifyRuns} Verify ${runs}: ${ids.slice(0, LISTED).join(', ')}${more}`
+  const dropped = notes.filter((n) => n.status === 'dropped').length
+  const droppedText = dropped === 1 ? '1 note point dropped' : `${dropped} note points dropped`
+  const failed = `${ids.slice(0, LISTED).join(', ')}${more}`
+  const reason =
+    dropped === 0 ? failed : ids.length === 0 ? droppedText : `${failed}; ${droppedText}`
+  return `verify failed on attempt ${attempt}, after ${verifyRuns} Verify ${runs}: ${reason}`
 }

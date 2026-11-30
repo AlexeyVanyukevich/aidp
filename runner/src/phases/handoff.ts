@@ -230,7 +230,10 @@ export function buildHandoff(input: HandoffInput): string {
     parts.push(`<description>\n${escape(input.description)}\n</description>`)
   if (input.specVersion !== undefined && input.specMd !== undefined)
     parts.push(`<spec version="${input.specVersion}">\n${escape(input.specMd)}\n</spec>`)
-  if (input.phase === 'plan' && input.approvalNote !== undefined)
+  if (
+    (input.phase === 'plan' || input.phase === 'build' || input.phase === 'verify') &&
+    input.approvalNote !== undefined
+  )
     parts.push(`<approval_note>\n${escape(input.approvalNote)}\n</approval_note>`)
   if (input.phase === 'spec' && input.failedRun !== undefined && input.failedRun !== null)
     parts.push(
