@@ -34,6 +34,22 @@ const VERDICT_TONE = {
   withdrawn: 'neutral',
 } as const
 
+const NOTE_TONE = {
+  kept: 'success',
+  dropped: 'danger',
+  ruled_out: 'neutral',
+  owner: 'warning',
+} as const
+
+const NOTE_TEXT = {
+  kept: 'kept',
+  dropped: 'dropped',
+  ruled_out: 'ruled out',
+  owner: 'owner',
+} as const
+
+const NOTE_SOURCE = { approval: 'Spec approval', plan: 'Plan approval' } as const
+
 export function PrTab({
   task,
   onProblem,
@@ -158,6 +174,7 @@ export function PrTab({
           ReportData | undefined
         const owned = ownerSentence(
           report?.criteria.filter((c) => c.status === 'owner').map((c) => c.id) ?? [],
+          report?.notes?.filter((n) => n.status === 'owner').length ?? 0,
         )
         return (
           <div className="pr-tab">
@@ -239,6 +256,31 @@ export function PrTab({
                         <Badge tone={VERDICT_TONE[c.status]}>{c.status}</Badge>
                       </td>
                       <td>{c.evidence}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {report?.notes !== undefined && report.notes.length > 0 && (
+              <table>
+                <caption>{"Owner's notes"}</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Note</th>
+                    <th scope="col">Point</th>
+                    <th scope="col">Verdict</th>
+                    <th scope="col">Evidence</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {report.notes.map((n, index) => (
+                    <tr key={index}>
+                      <td>{NOTE_SOURCE[n.note]}</td>
+                      <td>{n.point}</td>
+                      <td>
+                        <Badge tone={NOTE_TONE[n.status]}>{NOTE_TEXT[n.status]}</Badge>
+                      </td>
+                      <td>{n.evidence}</td>
                     </tr>
                   ))}
                 </tbody>
