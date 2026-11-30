@@ -691,6 +691,49 @@ test('Approve as it stands sends the words already in the field as the note', as
   await expect.poll(() => body).toEqual({ note: 'Mind the cap.' })
 })
 
+test('Approve with these findings over the limit puts the fitted note in the field and sends nothing', async ({
+  page,
+  request,
+}) => {
+  const task = await newTask(request, 'Step approve cut', SPEC)
+  await serveStepReview(page, task.id, {
+    verdict: 'ready',
+    blockers: 0,
+    findings: [nextGate('x'.repeat(5_000))],
+    next_step: 'approve_with_note',
+  })
+  const { card, gate } = await openApprovals(page, task.key, 'Step approve cut')
+  const posts: (string | null)[] = []
+  await page.route('**/api/specs/*/approve', (route) => {
+    posts.push(route.request().postData())
+    return refuseWith500(route)
+  })
+  const step = gate.getByRole('button', { name: 'Approve with these findings' })
+  await step.focus()
+  await page.keyboard.press('Enter')
+
+  const note = gate.getByRole('textbox', { name: NOTE_FIELD })
+  await expect(note).toBeFocused()
+  await expect(note).not.toHaveAttribute('aria-invalid', 'true')
+  expect(
+    await note.evaluate((el: HTMLTextAreaElement) => el.selectionStart === el.value.length),
+  ).toBe(true)
+  await expect(
+    card.getByRole('status').filter({
+      hasText:
+        'Findings put in Note for the planner. To fit the 4,000-character limit, 1 finding was shortened. Nothing was sent; check the note and press Send answer.',
+    }),
+  ).toBeVisible()
+  expect(Array.from(await note.inputValue()).length).toBeLessThanOrEqual(4_000)
+  expect(posts).toEqual([])
+  await expectAccessible(page)
+
+  await gate.getByRole('button', { name: 'Send answer' }).click()
+  await expect.poll(() => posts.length).toBe(1)
+  const sent = JSON.parse(posts[0] ?? 'null') as { note: string }
+  expect(Array.from(sent.note).length).toBeLessThanOrEqual(4_000)
+})
+
 test('a Redraft step with every finding left out and nothing written sends nothing and marks the field', async ({
   page,
   request,

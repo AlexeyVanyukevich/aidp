@@ -152,11 +152,19 @@ test('a note over 4,000 characters is refused where it was written', async ({ pa
   // With Approve spec chosen the words are the note for the planner.
   await approvals.getByRole('radio', { name: 'Approve spec' }).check()
   const note = approvals.getByRole('textbox', { name: 'Note for the planner' })
+  const posts: string[] = []
+  await page.route('**/api/specs/*/approve', (route) => {
+    posts.push(route.request().url())
+    return route.continue()
+  })
   await note.fill('x'.repeat(4_001))
   await approvals.getByRole('button', { name: 'Send answer' }).click()
   await expect(note).toBeFocused()
   await expect(note).toHaveAttribute('aria-invalid', 'true')
-  await expect(note).toHaveAccessibleDescription(/The note is longer than 4,000 characters\./)
+  await expect(note).toHaveAccessibleDescription(
+    /The note is 4,001 characters; at most 4,000 can be sent\./,
+  )
+  expect(posts).toEqual([])
   await expect(card.getByText(`${created.key} · Spec review`)).toBeVisible()
   await expectAccessible(page)
 })

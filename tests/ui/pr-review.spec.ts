@@ -399,6 +399,31 @@ test('Send back: a blank field sends nothing and is invalid; words send the trim
   ).toBeVisible()
 })
 
+test('Send back refuses a note over 4,000 characters before sending, with its length', async ({
+  page,
+  request,
+}) => {
+  const title = 'Send back too long'
+  const task = await inReview(request, title)
+  let calls = 0
+  await page.route(`**/api/tasks/${task.id}/actions/send-back`, (route) => {
+    calls += 1
+    return route.fulfill({ status: 200, json: { state: 'ready' } })
+  })
+  const { pr } = await openPrTab(page, task.key, title)
+  const field = pr.getByRole('textbox', { name: 'Changes to make' })
+  await expect(field).toBeVisible(RUN)
+  await field.fill('x'.repeat(4_001))
+  await pr.getByRole('button', { name: 'Send back', exact: true }).click()
+  await expect(field).toHaveAttribute('aria-invalid', 'true')
+  await expect(field).toHaveAccessibleDescription(
+    /The note is 4,001 characters; at most 4,000 can be sent\./,
+  )
+  await expect(field).toBeFocused()
+  expect(calls).toBe(0)
+  await expectAccessible(page)
+})
+
 test('Send back to fix on the branch sends the help id and the note built from the blockers', async ({
   page,
   request,
