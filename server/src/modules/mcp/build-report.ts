@@ -56,11 +56,54 @@ export function refusalOf(entry: BuildEntry, calls: readonly BashCall[]): string
   return null
 }
 
-/** The refusal text of a call: one line per refused entry. */
-export function refusalText(refused: { name: string; reason: string }[]): string {
+/** A run on the base a criterion asks for: the command, the base commit, the counts and the quoted lines. */
+export interface BaseRunEntry {
+  criterion: string
+  command: string
+  base_commit: string
+  runs: number
+  passed: number
+  failed: number
+  quoted_lines: string[]
+}
+
+export const NO_BASE_COMMIT = 'no Bash call in this Build phase printed or named the base commit'
+export const BAD_COUNTS =
+  'the counts do not add up: runs must be at least 1 and equal passed plus failed'
+
+/** The first reason a base-run entry is refused for, or null. */
+export function baseRunRefusal(
+  entry: BaseRunEntry,
+  calls: readonly BashCall[],
+  criterionIds: readonly string[],
+): string | null {
+  if (!criterionIds.includes(entry.criterion)) return `the spec has no criterion ${entry.criterion}`
+  if (entry.runs < 1 || entry.passed + entry.failed !== entry.runs) return BAD_COUNTS
+  const command = entry.command.trim()
+  const matching = calls.filter((c) => c.command.trim() === command)
+  if (matching.length === 0) return NO_CALL
+  const outputs = matching.map((c) => stripAnsi(c.output))
+  const missing = entry.quoted_lines.findIndex((line) => {
+    const wanted = stripAnsi(line).trim()
+    return !outputs.some((o) => o.includes(wanted))
+  })
+  if (missing >= 0)
+    return `the command ran in this Build phase, but the output kept from it (its last 64 KiB) does not contain quoted line ${missing + 1}`
+  const named = calls.some(
+    (c) => c.command.includes(entry.base_commit) || stripAnsi(c.output).includes(entry.base_commit),
+  )
+  return named ? null : NO_BASE_COMMIT
+}
+
+/** The refusal text of a call: one line per refused test, then one per refused base run. */
+export function refusalText(
+  refused: { name: string; reason: string }[],
+  refusedRuns: { criterion: string; reason: string }[] = [],
+): string {
   return [
     'The build report was not saved:',
     ...refused.map((r) => `- ${r.name}: ${r.reason}`),
+    ...refusedRuns.map((r) => `- base run ${r.criterion}: ${r.reason}`),
   ].join('\n')
 }
 
@@ -68,8 +111,15 @@ const yes = (flag: boolean | undefined) => (flag === true ? 'yes' : 'no')
 const cell = (text: string) => text.replaceAll('|', '\\|').replaceAll('\n', ' ')
 
 /** The Markdown a saved report is shown as. */
-export function renderBuildReport(tests: readonly BuildEntry[]): string {
-  return tests
+export function renderBuildReport(
+  tests: readonly BuildEntry[],
+  baseRuns: readonly BaseRunEntry[] = [],
+): string {
+  const runs = baseRuns.map(
+    (r) =>
+      `- base run ${cell(r.criterion)}: \`${cell(r.command)}\` on ${r.base_commit}, ${r.runs} runs, ${r.passed} passed, ${r.failed} failed; lines: ${r.quoted_lines.map((l) => `"${cell(l)}"`).join(', ')}`,
+  )
+  const lines = tests
     .map((t) => {
       if (isReason(t))
         return `- ${cell(t.name)}: ${t.reason}, ${cell(t.why)} (changed assertions: ${yes(t.changed_assertions)})`
@@ -82,4 +132,5 @@ export function renderBuildReport(tests: readonly BuildEntry[]): string {
       ].join('\n')
     })
     .join('\n')
+  return [lines, ...runs].filter((l) => l !== '').join('\n')
 }
