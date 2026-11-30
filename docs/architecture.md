@@ -1102,6 +1102,7 @@ field after any words already there, and sends nothing. With a blocker it clears
 chooses Approve plan and the lines go into the note for the builder ("Goes into the note for the
 builder" group, "Findings put in Note for the builder." announced). Focus moves to the words
 field with the caret at its end. A result of outside findings only offers no Use these findings.
+At the plan gate the lines are fitted by UTF-16 code units, as the board counts an answer's text.
 
 **Where a next-gate point goes.** At the spec gate with a blocker it joins What to change; with
 no blocker it goes into the Note for the planner (the "Goes into the approval note" group), which
@@ -1144,8 +1145,11 @@ the labels "Approve as it stands", "Approve with these findings" and "Redraft wi
 findings", and one step button under Why, for the latest version's result only. One press sets
 the choice to the step's (Approve spec for the two approve steps, none for redraft), writes the
 picked lines after the words in the one words field as Use these findings does, and sends the form
-as Send answer would; Approve as it stands sends the words already there as the note. A note that
-would be blank marks the field invalid ("Write the note for the planner, or choose Approve spec and
+as Send answer would, unless the note had to give to fit the limit (see "A note built from
+findings fits the limit"): then the press sends nothing, puts the fitted note in the field with
+focus and the caret at its end, and announces "Findings put in <Note for the planner | What to
+change>. <the limit sentence> Nothing was sent; check the note and press Send answer." Approve as
+it stands sends the words already there as the note. A note that would be blank marks the field invalid ("Write the note for the planner, or choose Approve spec and
 press Send answer." or "Say what to change.") and sends nothing. The approve steps are disabled
 while the Approve spec radio is, every step while a rephrase runs, each described by the same
 reason. Use these findings stays for editing before sending.
@@ -1225,7 +1229,8 @@ it was. The exception is a run that ends because its pull request was merged or 
 Failed through `fail`. The PR tab shows a section "Send back with changes" (`h3`, after the review
 result, before Files changed) on a card in Review with a pull request: the field "Changes to
 make", Use the pull request review with Fill note, and Send back; a blank field sends nothing and
-sets `aria-invalid` with the error "Say what to change.". A send-back focuses the card's state
+sets `aria-invalid` with the error "Say what to change."; a note over 4,000 characters sets it with
+"The note is <n> characters; at most 4,000 can be sent." and sends nothing. A send-back focuses the card's state
 line and announces "<KEY> sent back with changes."
 
 A decision help is claimed on the help lane (`POST /api/runner/helps/claim`) and shares its three
@@ -1389,14 +1394,36 @@ context only. On a Failed card the Re-run buttons sit beside the field "Note for
 "Sent with either Re-run button, or with Redraft spec, which needs it." **Redraft spec** sends
 that note to the spec-writer: a note blank after trimming sends nothing and shows "Say what to
 change in the spec." on the field (`aria-invalid`, announced, focus in the field); a note over 4,000
-characters shows "The note is longer than 4,000 characters."; on success focus moves to the state
+characters is refused before sending with "The note is <n> characters; at most 4,000 can be sent."
+(`aria-invalid`, announced, focus in the field; the board's own refusal keeps its words as a
+fallback); the note is sent trimmed; on success focus moves to the state
 line and "<key> goes back to the spec-writer." is announced.
 Use the pull request review appears when a succeeded `code_review` help of the new shape, retired
 or not, names the latest delivery run as its `pr_run_id`; the helps listing returns the newest
 such help for a Failed card. Each finding is put in the note or left out (blockers start in,
 outside findings out), and Fill note writes the chosen lines, each with its evidence, after the
 words already there, under "From the pull request review of <date and time>, at commit <12
-characters, or unknown>:". It sends nothing.
+characters, or unknown>:". It sends nothing. Over the limit it fits the note as below, and
+announces the limit sentence after "Pull request review put in the note for the next run."; when
+the limit leaves out every chosen finding the field stays and "No finding fits in the 4,000-character
+limit; Note for the next run is unchanged." is announced.
+
+**A note built from findings fits the limit.** The builders (Use these findings at both gates, the
+step presses, Fill note on a Failed card and in Send back, and the PR tab's step press) count a
+note as its route does: in Unicode code points, and in UTF-16 code units for the plan gate. A note
+that fits is built as always. Over 4,000, the owner's words, each finding's head, its `Decision:` or
+`Open choice, ask me:` line, a pull request finding's evidence and the "From the pull request
+review" line stay whole, and only the finding texts are cut, to one cap: the largest of 41 or more
+with which the note fits. A longer text becomes its longest prefix of at most cap − 1 units that
+splits no surrogate pair, then "…". When no cap of 41 fits, the last finding is left out whole and the
+cap is worked out again, until the note fits or none is left, when the note is the owner's words.
+The sentence "To fit the 4,000-character limit, <n> finding(s) was/were shortened [and <m>
+was/were left out]." follows the usual message (and ends the PR tab's moved message). When every
+picked finding is left out, "No finding fits in the 4,000-character limit; <field label> is
+unchanged." is announced, and nothing is sent by a step press. Before sending, the spec gate's
+words field, the plan gate's, the Failed card's note (both Re-run buttons and Redraft spec) and
+Send back's field refuse a note whose trimmed length passes the limit: "The note is <n>
+characters; at most 4,000 can be sent." with `aria-invalid`, `aria-describedby` and focus.
 
 - **Re-run and plan again** queues a run whose planner is handed the earlier plans. The
   handoff carries the newest plan any earlier delivery run saved on the same spec version in a
