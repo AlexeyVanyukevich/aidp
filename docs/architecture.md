@@ -47,14 +47,19 @@ validation_error` naming the field. The note is stored trimmed in the nullable c
 `specs.approval_note` of the approved version (migration 016); a note blank after trimming is
 stored as null, and no other version changes. `SpecView` carries `approval_note` for every
 version. Every delivery run of that version gets the note, a Re-run that plans again included: the
-claim's `spec` holds `approval_note` beside `version`, `body_md` and `criteria`. It reaches two
-readers only. The Plan handoff carries a non-null note in one escaped `<approval_note>` element
-(beside `<rerun_note>` on a Re-run that plans again), and the planner's prompt says it is the
+claim's `spec` holds `approval_note` beside `version`, `body_md` and `criteria`. It reaches three
+phases. The Plan, Build and Verify handoffs of every attempt, a send-back's included, carry a
+non-null note in one escaped `<approval_note>` element (beside `<rerun_note>` on a Re-run that
+plans again); no other phase's handoff does. The planner's prompt says it is the
 owner's points for planning: the plan keeps each or names it and says why the spec or the code
 rules it out; it is not a criterion, never overrides the spec, and loses to a conflicting plan-gate
 answer. For a `review_plan` help `get_question` also returns `approval_note` (the note on the spec
 version the asking run works to, or null), and the helper raises a dropped or partly taken point
-as a blocker quoting it. No Build or Verify handoff carries it, and `get_spec` never returns it.
+as a blocker quoting it. The builder keeps each point the plan keeps and each point the plan never
+mentions; only a point the plan names, saying why the spec or the code rules it out, is left out,
+because there the plan wins. The note is not a criterion and never overrides the spec, and a point
+that needs a file the plan does not list goes through an `out_of_plan` request. The verifier judges
+each point in `save_report`'s `notes` (below). `get_spec` never returns the note.
 The spec gate's words field is the "Note for the planner" while Approve spec is chosen, and the Spec
 tab shows "Note for the planner:" with the note wherever it shows an approved version that has one.
 Approve spec and Approve plan both take words: the planner reads the spec's note, and the builder
@@ -601,22 +606,49 @@ closing paragraph, with the criterion id, the command, the base commit, the coun
 result lines; it never writes a criterion whose Then holds only by chance, an attempt to reproduce
 one being a requirement the builder reports on, with no criterion, and the criterion going on a
 deterministic proof; and it never writes a criterion on the session's review, which no run writes,
-but asks for the build's closing paragraph instead. A report with no `fail` opens the
-pull request whether the rest are `pass` or `owner`; one `fail` starts the next Build round, and
+but asks for the build's closing paragraph instead. A report with no `fail` criterion and no
+`dropped` note entry opens the pull request whether the rest are `pass` or `owner`; one `fail`, or
+one `dropped` entry (a report saved by an older board, without `notes`, has none), starts the next Build round, and
 a failed Verify on attempt 3 starts one more Build, attempt 4, when the Build it judged was started
 by the runner (the failing report is `test_command`, `files_gate`, `base_conflict` or `no_commit`);
 otherwise it ends the run `failed`, and so does any failed Verify on attempt 4, so a run never goes
 past attempt 4. The reason is `verify failed on attempt <n>, after <v> Verify run: <ids>` (`runs`
 when <v> is not 1), where <v> counts the distinct phases among the run's `verify_report` artifacts,
 so a Verify that saved its report twice counts once, and <ids> are the failing report's criteria
-whose status is `fail`, in report order (the first 20, then `, and <k> more`). A build with no
+whose status is `fail`, in report order (the first 20, then `, and <k> more`). When any note entry
+is `dropped`, `1 note point dropped` or `<n> note points dropped` follows the ids after `; `, and
+stands alone when no criterion failed. A build with no
 commit that ends the run gives `the build made no commit on attempt <n>`. A failing test command is
 not a criterion failure: see "The tests stage on the current base". The owner sees what is left to
 them as a sentence — "1 criterion is yours to check: AC5." or "2 criteria are yours to check:
 AC5, AC6." — before the report table in the pull request body and above the table in the card's
-PR tab, where an `owner` verdict is a `warning` badge with the text `owner`. The planner's check
+PR tab, which also counts `owner` note points: "1 criterion is yours to check: AC3, and 2 note
+points.", or "1 note point is yours to check." when no criterion is left to the owner. There an `owner` verdict is a `warning` badge with the text `owner`. The planner's check
 for an owner-check criterion names the hand check, plus whatever a run can still check. The board
 records no result of the hand check.
+
+**The owner's notes in the report.** `save_report` takes an optional `notes` array of `{ note,
+point, status, evidence }`, stored in the report's `data`; a report saved without it reads as having
+none. `note` is `approval` (the spec's approval note) or `plan` (the plan's note, as `planNote`
+gives it); `point` quotes the point, whole or as one unbroken excerpt, with no ellipsis; `evidence`
+is not empty. `kept`: the branch keeps the point. `dropped`: it does not, or keeps only part of it.
+`ruled_out`: the plan names the point and says why it is ruled out, and the evidence gives the
+reason; only an approval-note point gets it. `owner`: no run can check the point, and the evidence
+starts `not checkable in a run:`. `save_report` reads the approval note from the spec version the
+run works to, and refuses, saving nothing, with these findings, each naming the entry as
+`notes[<n>]` (or the note, for the first two): `unknown_note` (an entry on a note the run lacks),
+`missing_note` (a note the run has with no entry), `point_not_found` (a `point`, whitespace
+collapsed, empty or absent from its note collapsed; the handoff's escaped `&lt;`, `&gt;`, `&amp;` form
+matches as well as the raw one), `ruled_out_on_plan_note` and `owner_note_checkable`. The body
+ends with an `Owner's notes` table (Note, Point, Verdict, Evidence; `✔ kept`, `✘ dropped`,
+`⊘ ruled out`, `👁 owner`), written only when `notes` is not empty. The verifier lists every point
+of both notes, judging each point the plan kept and each it never mentions. The send-back note
+(`<changes_note>`) and the Re-run note stay context: their points go in the summary, with no
+verdict. The card's PR tab shows the latest report's `notes` in a table captioned `Owner's notes`
+under the `Verify report` table: column headers Note, Point, Verdict and Evidence, the Note cell
+`Spec approval` or `Plan approval`, and a `Badge` whose text is `kept` (success), `dropped`
+(danger), `ruled out` (neutral) or `owner` (warning); it adds no control or heading, and a report
+without `notes` shows no such table.
 
 **Withdrawn criteria.** When the owner drops or changes an approved criterion in words at the
 plan gate, `save_plan` takes an optional `withdrawn` list of `{ criterion, answer }`, stored in
@@ -1295,8 +1327,10 @@ migration: the note is the stored answer's `text`, at most 4,000 characters. Eve
 the run, on every attempt, and every Verify handoff carries it in one escaped `<plan_note>`
 element; the Plan handoff never does. The builder keeps each point while following the plan; the
 note is not a criterion and never overrides the spec, and a point that needs a file the plan does
-not list goes through an `out_of_plan` request. The verifier judges the criteria as always, and its
-summary lists each point of the note and whether the branch kept it; the list sets no verdict. A plan's rendered text is limited to 20,000
+not list goes through an `out_of_plan` request. The verifier judges the criteria as always and
+gives each point of the note a verdict in `save_report`'s `notes` (below); an approved
+`<plan_answer>` of the run counts as the plan note only when its words are the same text as
+`<plan_note>`, leading and trailing whitespace ignored. A plan's rendered text is limited to 20,000
 characters, the most a `plan` approval's `context_md` holds: `save_plan` refuses a longer plan,
 whatever its confidence, and asks the planner to shorten it. The rendered text escapes each `|` in a
 check as `\|` and writes a line break as a space, so the table holds its columns, and the limit
