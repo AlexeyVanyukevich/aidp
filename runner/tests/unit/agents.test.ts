@@ -225,6 +225,10 @@ describe('the spec-writer', () => {
     expect(prompt).toContain('(R3, owner)')
     expect(prompt).toContain('Prefer a criterion a run can check')
   })
+
+  it('no longer has the builder report a base run in its closing paragraph', () => {
+    expect(AGENTS['spec-writer']!.prompt).not.toContain('reports it in its closing paragraph')
+  })
 })
 
 const SPEC_WRITER_RULES: { rule: string; clause: string }[] = [
@@ -234,9 +238,9 @@ const SPEC_WRITER_RULES: { rule: string; clause: string }[] = [
       'A criterion’s evidence is something a run holds while Verify runs: the branch’s files and diff, the test command’s output, a command run on the branch’s tree, the build’s closing paragraph, or the board.',
   },
   {
-    rule: 'a base-run criterion says the builder makes and reports the run',
+    rule: 'a base-run criterion says the builder makes and saves the run',
     clause:
-      'A criterion that needs a run on the base’s code or the base commit says that the builder makes the run and reports it in its closing paragraph, with the criterion id, the command, the base commit, the counts and the quoted result lines.',
+      'A criterion that needs a run on the base’s code or the base commit says that the builder makes the run and saves it with save_build_report, with the criterion id, the command, the base commit, the counts and the quoted result lines.',
   },
   {
     rule: 'no criterion whose Then holds only by chance',
@@ -447,19 +451,19 @@ const VERIFIER_TEST_RULES: { rule: string; clause: string }[] = [
       'A test the diff adds or changes that is written for no criterion, and has neither proof nor an accepted reason, is named in your summary and never fails a criterion',
   },
   {
-    rule: 'a base-run criterion’s evidence is the builder’s report in the build summaries',
+    rule: 'a base-run criterion’s evidence is its saved entry in the build reports',
     clause:
-      'Evidence for a criterion that asks for a run on the base’s code or on the base commit is the base-run report in the build summaries in <context>: the criterion’s id, the command, the base commit’s hash, the counts and the quoted output lines.',
+      'Evidence for a criterion that asks for a run on the base’s code or on the base commit is its base-run entry in <build_reports>, saved with save_build_report: the criterion’s id, the command, the base commit’s hash, the counts and the quoted output lines. The board saved it only once the criterion was one of the spec’s, the counts added up, it found that command among the Build’s own Bash calls with each quoted line in their output, and it found the hash in a Bash call’s command or output. A build summary is never such evidence, whatever it says.',
   },
   {
-    rule: 'the verifier judges a base run from the report and never makes it',
+    rule: 'the verifier judges a base run from the entry, the latest attempt’s, and never makes it',
     clause:
-      'Judge such a criterion’s Then from the report’s counts and quoted lines, and never make the run yourself. A report whose counts make the Then hold passes the criterion.',
+      'Judge such a criterion’s Then from the entry’s counts and quoted lines, and never make the run yourself. An entry whose counts and quoted lines make the Then hold passes the criterion. When more than one Build attempt saved an entry for the criterion, judge the latest attempt’s, and name that attempt in the evidence, as in `Build 3`.',
   },
   {
-    rule: 'a missing or incomplete base-run report fails with no base-run report',
+    rule: 'a missing or short base-run entry fails with no base-run report',
     clause:
-      'When no summary has the report, or the report leaves out the id, the command, the base commit, the counts or the quoted lines, the criterion fails, and its evidence starts with `no base-run report:` and says what is missing.',
+      'When no Build saved an entry for the criterion, or its entry does not show the runs the criterion asks for, the criterion fails, and its evidence starts with `no base-run report:` and says what the saved entries lack.',
   },
   {
     rule: 'a criterion on the closing paragraph or the session’s review is judged from the build summaries',
@@ -474,17 +478,17 @@ const VERIFIER_TEST_RULES: { rule: string; clause: string }[] = [
   {
     rule: 'case (a) needs something no route holds, and visibly wrong work still fails',
     clause:
-      '(a) it needs something that none of these routes holds: the branch’s files and diff, the test output, a command run on the branch’s tree, the build summaries, or the board through list_tasks and list_proposals; a criterion whose work you can see is wrong still gets fail.',
+      '(a) it needs something that none of these routes holds: the branch’s files and diff, the test output, a command run on the branch’s tree, the build summaries and build reports, or the board through list_tasks and list_proposals; a criterion whose work you can see is wrong still gets fail.',
   },
   {
     rule: 'case (b) needs a report showing at least the runs asked for, with counts',
     clause:
-      '(b) its Then depends on an outcome no run can force, such as a flake showing, and a base-run report shows that the runs the criterion asks for were made, with counts at least the number it asks for.',
+      '(b) its Then depends on an outcome no run can force, such as a flake showing, and the criterion’s base-run entry in <build_reports> shows that the runs the criterion asks for were made, with runs at least the number it asks for.',
   },
   {
     rule: 'a case (b) criterion with a missing report or fewer runs fails',
     clause:
-      'A case (b) criterion whose report is missing, or shows fewer runs than asked for, fails with evidence that starts with `no base-run report:`.',
+      'A case (b) criterion with no such entry, or whose entry shows fewer runs than asked for, fails with evidence that starts with `no base-run report:`.',
   },
 ]
 
@@ -507,7 +511,7 @@ const BUILDER_TEST_RULES: { rule: string; clause: string }[] = [
   {
     rule: 'the builder ends by saving every proof not yet saved',
     clause:
-      'Finish by saving with save_build_report every proof not yet saved, then reply with one paragraph.',
+      'Finish by saving with save_build_report every proof and every run on the base not yet saved, then reply with one paragraph.',
   },
   {
     rule: 'each test is written and run before the code, and seen failing',
@@ -576,14 +580,24 @@ const BUILDER_TEST_RULES: { rule: string; clause: string }[] = [
       'restore every file with `git checkout HEAD -- <file>` at once, before any further edit or commit, as above.',
   },
   {
-    rule: 'the closing paragraph reports id, command, base hash, counts and quoted lines',
+    rule: 'each base run is saved in base_runs with id, command, hash, counts and lines',
     clause:
-      'report each such run in your closing paragraph: the criterion’s id, the command, the base commit’s hash, the counts (runs made, passed and failed) and the quoted output lines that show the result.',
+      'Then save each such run with save_build_report, in base_runs: the criterion’s id, the command exactly as you ran it in Bash, the base commit’s hash, the counts (runs made, passed and failed, where passed and failed add up to runs) and the lines of that command’s output that show the result.',
   },
   {
-    rule: 'a later attempt reports every base-run criterion no summary reports',
+    rule: 'the base commit is named in a Bash call of this Build',
     clause:
-      'On a later attempt, report every such criterion that no summary in <context> already reports.',
+      'Name the base commit in a Bash call of this Build, for example by running `git merge-base HEAD origin/<branch>`, since save_build_report refuses a hash no Bash call printed or named.',
+  },
+  {
+    rule: 'many runs are one command that ends with a quotable tally',
+    clause:
+      'When the criterion asks for many runs, make one command that runs them all, keeps each run’s own output short, and ends by printing a tally of runs, passed and failed, so that the command succeeds and its tally ends its output, and quote that tally: the board keeps only the end of a command’s output, and of a command that fails only its start.',
+  },
+  {
+    rule: 'a later attempt saves every base run no entry holds, and prose does not count',
+    clause:
+      'On a later attempt, save every such run that no entry in <build_reports> already holds. Only saved entries count: a run on the base reported only in your closing paragraph does not.',
   },
   {
     rule: 'the closing paragraph gives what a criterion asks of it or of the session’s review',
@@ -595,6 +609,18 @@ const BUILDER_TEST_RULES: { rule: string; clause: string }[] = [
 describe('the builder’s rules for seeing a test fail', () => {
   it.each(BUILDER_TEST_RULES)('says $rule', ({ clause }) => {
     expect(AGENTS.builder!.prompt).toContain(clause)
+  })
+
+  it('no longer asks for the base-run report in the closing paragraph', () => {
+    for (const phrase of [
+      'report each such run in your closing paragraph',
+      'no summary in <context> already reports',
+    ])
+      expect(AGENTS.builder!.prompt).not.toContain(phrase)
+    for (const { clause } of BUILDER_TEST_RULES) {
+      expect(clause).not.toContain('report each such run in your closing paragraph')
+      expect(clause).not.toContain('no summary in <context> already reports')
+    }
   })
 
   it('names no build_report tag and offers the tool', () => {
@@ -614,6 +640,14 @@ describe('the verifier’s rules for tests', () => {
     for (const phrase of [
       'look for its proof in the build summaries',
       'says what the summaries lack',
+    ])
+      expect(AGENTS.verifier!.prompt).not.toContain(phrase)
+  })
+
+  it('no longer reads a base run from a summary', () => {
+    for (const phrase of [
+      'base-run report in the build summaries',
+      'When no summary has the report',
     ])
       expect(AGENTS.verifier!.prompt).not.toContain(phrase)
   })
