@@ -234,7 +234,7 @@ report saved: <n> tests and <m> base runs.`. Storage is append-only; the runner 
   is skipped. Each attempt is a table captioned `Build <n>` (columns Test, Proof, Evidence; the
   proof a badge reading `before code`, `against base`, `guards base`, `refactor` or `cannot run`,
   and the evidence the command, the failing line, the stubs, or the reason, then `Assertions
-  changed` when set) and, when it has base runs, a second table captioned `Build <n> base runs`
+changed` when set) and, when it has base runs, a second table captioned `Build <n> base runs`
   (Criterion, Counts, Evidence). The PR tab shows the latest delivery run's groups only: with none
   it says `No Build of this run saved a build report.`, and when an earlier delivery run exists it
   adds that the earlier run's proofs are on that run's Timeline. On a continuing run the verifier
