@@ -558,14 +558,17 @@ export async function carryOut(
       },
       (path) => deps.git.fileAtHead(worktree, path),
     )
-    const found = violationsOf({
-      committed: changed.committed,
-      uncommitted: changed.uncommitted,
-      excluded: readExcluded(runDir),
-      allowed: readAllowed(runDir) ?? [],
-      approvedMigrations: approved,
-      ...copies,
-    })
+    const found = violationsOf(
+      {
+        committed: changed.committed,
+        uncommitted: changed.uncommitted,
+        excluded: readExcluded(runDir),
+        allowed: readAllowed(runDir) ?? [],
+        approvedMigrations: approved,
+        ...copies,
+      },
+      process.platform,
+    )
     await deps.sink.send([
       newEvent(
         { runId: run.id, phaseId: null, type: 'tool_call', agent: 'runner' },

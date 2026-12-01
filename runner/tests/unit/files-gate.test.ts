@@ -162,9 +162,9 @@ const ROWS: Row[] = [
   },
 ]
 
-describe('violationsOf', () => {
+describe('violationsOf, on Linux', () => {
   it.each(ROWS)('$name', ({ input, expected }) => {
-    expect(violationsOf(changes(input))).toEqual(expected)
+    expect(violationsOf(changes(input), 'linux')).toEqual(expected)
   })
 
   // AC4 and AC5: what setup wrote is excluded; a commit of it still counts.
@@ -176,8 +176,23 @@ describe('violationsOf', () => {
           uncommitted: ['package-lock.json', '.setup-cache'],
           excluded: ['package-lock.json', '.setup-cache'],
         }),
+        'linux',
       ),
     ).toEqual([])
+  })
+})
+
+// AC14: a migration in any case the OS ignores counts as one, as the guard counts it.
+describe('violationsOf, by OS', () => {
+  const RESPELT = 'db/Migrations/003_new.ts'
+  it.each<{ platform: NodeJS.Platform; expected: Violation[] }>([
+    { platform: 'win32', expected: [{ path: RESPELT, reason: UNAPPROVED, committed: true }] },
+    { platform: 'darwin', expected: [{ path: RESPELT, reason: UNAPPROVED, committed: true }] },
+    { platform: 'linux', expected: [] },
+  ])('$platform: `db/Migrations/003_new.ts` unapproved', ({ platform, expected }) => {
+    expect(violationsOf(changes({ committed: [RESPELT], allowed: [RESPELT] }), platform)).toEqual(
+      expected,
+    )
   })
 })
 

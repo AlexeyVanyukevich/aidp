@@ -56,8 +56,11 @@ export async function readApprovedCopies(
 const differs = (approved: string, actual: string | null | undefined) =>
   actual === null || actual === undefined || !sameMigrationContent(actual, approved)
 
-/** Each changed path once: a committed path is never excluded, an uncommitted one may be. */
-export function violationsOf(changes: Changes): Violation[] {
+/**
+ * Each changed path once: a committed path is never excluded, an uncommitted one may be. A
+ * migration is one by `platform`'s rules, as the guard counts it.
+ */
+export function violationsOf(changes: Changes, platform: NodeJS.Platform): Violation[] {
   const committed = new Set(changes.committed)
   const excluded = new Set(changes.excluded)
   const approved = new Map(changes.approvedMigrations.map((entry) => [entry.path, entry.content]))
@@ -72,7 +75,7 @@ export function violationsOf(changes: Changes): Violation[] {
     const reason: Reason | null =
       !isAllowed(path, changes.allowed) && content === undefined
         ? 'not in the plan'
-        : isMigration(path, process.platform) && content === undefined
+        : isMigration(path, platform) && content === undefined
           ? 'a migration the owner has not approved'
           : content !== undefined &&
               (differs(content, changes.worktreeFiles?.[path]) ||

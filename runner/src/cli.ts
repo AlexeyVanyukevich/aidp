@@ -79,14 +79,17 @@ async function filesFeedback(
       },
       (path) => git.fileAtHead(worktree.path, path),
     )
-    const found = violationsOf({
-      committed: changed.committed,
-      uncommitted: changed.uncommitted,
-      excluded: readExcluded(runDir),
-      allowed,
-      approvedMigrations: approved,
-      ...copies,
-    })
+    const found = violationsOf(
+      {
+        committed: changed.committed,
+        uncommitted: changed.uncommitted,
+        excluded: readExcluded(runDir),
+        allowed,
+        approvedMigrations: approved,
+        ...copies,
+      },
+      process.platform,
+    )
     return found.length === 0 ? null : formatViolations(found, changed.mergeBase)
   } catch {
     return null
