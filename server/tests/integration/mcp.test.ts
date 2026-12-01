@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -1330,4 +1333,105 @@ describe('save_build_report', () => {
     expect(answer.isError).toBe(true)
     expect(await saved(runId)).toEqual([])
   })
+})
+
+/** A session whose run has a worktree holding the given directories. */
+async function sessionWithWorktree(directories: string[]) {
+  const made = await session()
+  const worktree = mkdtempSync(join(tmpdir(), 'aidp-wt-'))
+  for (const directory of directories) mkdirSync(join(worktree, directory), { recursive: true })
+  await getTestDb()
+    .updateTable('runs')
+    .set({ worktree_path: worktree })
+    .where('id', '=', made.runId)
+    .execute()
+  return made
+}
+
+describe('directories in a plan and an out-of-plan request', () => {
+  const COSTS = 'server/src/modules/costs'
+  const SHOTS = 'tests/ui/__screenshots__/webkit'
+  const planWith = (files: string[]) => ({
+    ...PLAN,
+    steps: [{ title: 'Costs', requirements: ['R1'], files }],
+  })
+
+  it.each([
+    { name: 'a directory without a slash', files: [COSTS], refused: true },
+    { name: 'the directory with a slash', files: [`${COSTS}/`], refused: false },
+    { name: 'a path that does not exist', files: [`${COSTS}/new.ts`], refused: false },
+    { name: 'the root /', files: ['/'], refused: true },
+    { name: 'the root ./', files: ['./'], refused: true },
+    { name: 'the root .', files: ['.'], refused: true },
+  ])('save_plan with $name', async ({ files, refused }) => {
+    const { client } = await sessionWithWorktree([COSTS])
+    const result = await client.callTool({ name: 'save_plan', arguments: planWith(files) })
+    expect(Boolean(result.isError)).toBe(refused)
+    if (refused) {
+      expect(text(result)).toContain('step 1')
+      expect(text(result)).toContain(files[0]!)
+    }
+    if (refused && files[0] === COSTS) {
+      expect(text(result)).toContain('end the path with /')
+      expect(text(result)).toContain('name the files')
+    }
+  })
+
+  it('refuses a directory without a slash in an out-of-plan request and opens nothing', async () => {
+    const { client, runId } = await sessionWithWorktree([SHOTS])
+    const result = await client.callTool({
+      name: 'request_approval',
+      arguments: {
+        kind: 'out_of_plan',
+        question: 'Baselines.',
+        files: ['tests/ui/weight.spec.ts', SHOTS],
+      },
+    })
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('files[1]')
+    expect(text(result)).toContain('end the path with /')
+    expect(text(result)).toContain('name the files')
+    const open = await getTestDb()
+      .selectFrom('approval_requests')
+      .select('id')
+      .where('run_id', '=', runId)
+      .execute()
+    expect(open).toEqual([])
+  })
+
+  it.each(['.', './', '/'])('refuses the root %s in an out-of-plan request', async (root) => {
+    const { client } = await sessionWithWorktree([])
+    const result = await client.callTool({
+      name: 'request_approval',
+      arguments: { kind: 'out_of_plan', question: 'All of it.', files: [root] },
+    })
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('files[0]')
+    expect(text(result)).toContain('worktree root')
+  })
+
+  it('opens a request for the directory with a slash and pauses', async () => {
+    const { client, runId } = await sessionWithWorktree([SHOTS])
+    const result = await client.callTool({
+      name: 'request_approval',
+      arguments: { kind: 'out_of_plan', question: 'Baselines.', files: [`${SHOTS}/`] },
+    })
+    expect(result.isError).toBeFalsy()
+    const open = await getTestDb()
+      .selectFrom('approval_requests')
+      .select('status')
+      .where('run_id', '=', runId)
+      .execute()
+    expect(open).toEqual([{ status: 'open' }])
+  })
+
+  it.each(['save_plan', 'request_approval'])(
+    'says in the %s description what / covers',
+    async (name) => {
+      const { client } = await session()
+      const description = (await client.listTools()).tools.find((t) => t.name === name)?.description
+      expect(description).toContain('ending `/` covers every file under it')
+      expect(description).toContain('worktree’s root')
+    },
+  )
 })

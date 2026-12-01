@@ -41,6 +41,8 @@ export interface OpenRequest {
   questions?: BatchQuestionInput[] | null
   /** A migration request's siblings, read before the transaction opened. */
   migrationSiblings?: MigrationSiblings
+  /** Entries of `files` that name an existing directory in the run's worktree. */
+  directories?: ReadonlySet<string>
 }
 
 export interface ApprovalView {

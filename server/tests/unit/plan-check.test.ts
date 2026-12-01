@@ -599,3 +599,56 @@ describe('renderReport on the owner’s notes', () => {
     )
   })
 })
+
+describe('checkPlan on directories and the worktree root', () => {
+  const plan = (files: string[]): PlanInput => ({
+    ...PLAN,
+    steps: [{ title: 'Costs', requirements: ['R1', 'R2'], files }],
+  })
+  interface Row {
+    name: string
+    files: string[]
+    dirs: string[]
+    expected: { code: string; step?: number; id: string }[]
+  }
+  const ROWS: Row[] = [
+    {
+      name: 'an existing directory without a slash',
+      files: ['server/src/modules/costs'],
+      dirs: ['server/src/modules/costs'],
+      expected: [{ code: 'directory_without_slash', step: 1, id: 'server/src/modules/costs' }],
+    },
+    {
+      name: 'the directory with a slash',
+      files: ['server/src/modules/costs/'],
+      dirs: ['server/src/modules/costs'],
+      expected: [],
+    },
+    {
+      name: 'a missing path',
+      files: ['server/src/modules/costs/new.ts'],
+      dirs: [],
+      expected: [],
+    },
+    ...['/', './', '.', ' . '].map((root) => ({
+      name: `the root ${JSON.stringify(root)}`,
+      files: [root],
+      dirs: [],
+      expected: [{ code: 'worktree_root', step: 1, id: root }],
+    })),
+  ]
+  it.each(ROWS)('$name', (row) => {
+    expect(checkPlan(plan(row.files), SPEC, [], new Set(row.dirs))).toEqual(row.expected)
+  })
+})
+
+describe('renderPlan on a directory entry', () => {
+  it('says what a / entry covers and leaves a file as it was', () => {
+    const text = renderPlan({
+      ...PLAN,
+      steps: [{ title: 'Shots', requirements: ['R1'], files: ['tests/ui/', 'server/src/a.ts'] }],
+    })
+    expect(text).toContain('`tests/ui/` (every file under it), `server/src/a.ts`')
+    expect(text).not.toContain('`server/src/a.ts` (every')
+  })
+})
