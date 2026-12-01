@@ -1,3 +1,4 @@
+import { isAllowed } from './allowed-files.js'
 import { isMigration } from './hooks/guard.js'
 import { sameMigrationContent } from './migration-content.js'
 
@@ -59,7 +60,6 @@ const differs = (approved: string, actual: string | null | undefined) =>
 export function violationsOf(changes: Changes): Violation[] {
   const committed = new Set(changes.committed)
   const excluded = new Set(changes.excluded)
-  const allowed = new Set(changes.allowed)
   const approved = new Map(changes.approvedMigrations.map((entry) => [entry.path, entry.content]))
   const paths = new Set([
     ...changes.committed,
@@ -70,7 +70,7 @@ export function violationsOf(changes: Changes): Violation[] {
     // The owner's approval of a migration covers its file, as it does at the PreToolUse guard.
     const content = approved.get(path)
     const reason: Reason | null =
-      !allowed.has(path) && content === undefined
+      !isAllowed(path, changes.allowed) && content === undefined
         ? 'not in the plan'
         : isMigration(path) && content === undefined
           ? 'a migration the owner has not approved'
