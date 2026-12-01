@@ -25,6 +25,8 @@ import {
 } from './HelpPanel'
 import { ownerSentence } from './lint'
 import { SendBack } from './SendBack'
+import { BuildReportTables } from './BuildReportTables'
+import { buildReportGroups } from './buildReports'
 import { latestDeliveryRun } from './timeline'
 import type { ReportData, TaskView } from '../types'
 
@@ -73,6 +75,7 @@ export function PrTab({
     enabled: run?.pr_number != null,
   })
   const filesId = useId()
+  const proofsId = useId()
   const offered = decisionsFor(task.state, task.block, 0, task.has_pull_request).includes(
     'pull_request',
   )
@@ -168,6 +171,7 @@ export function PrTab({
           )
         const report = latest.artifacts.filter((a) => a.kind === 'verify_report').at(-1)?.data as
           ReportData | undefined
+        const groups = buildReportGroups(latest.phases, latest.artifacts)
         const owned = ownerSentence(
           report?.criteria.filter((c) => c.status === 'owner').map((c) => c.id) ?? [],
           report?.notes?.filter((n) => n.status === 'owner').length ?? 0,
@@ -283,6 +287,17 @@ export function PrTab({
                 </tbody>
               </table>
             )}
+            <section aria-labelledby={proofsId}>
+              <h3 id={proofsId}>Build proofs</h3>
+              {groups.length === 0 ? (
+                <p>No Build of this run saved a build report.</p>
+              ) : (
+                groups.map((group) => <BuildReportTables key={group.attempt} group={group} />)
+              )}
+              {list.some((r) => r.kind === 'delivery' && r.id !== latest.id) && (
+                <p>Proofs saved by an earlier run are on that run’s Timeline.</p>
+              )}
+            </section>
           </div>
         )
       }}
