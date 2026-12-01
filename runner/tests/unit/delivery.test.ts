@@ -2997,6 +2997,7 @@ describe('the fourth attempt, and the reasons a run ends with', () => {
             tests: [
               { name: 'a > b', reason: 'refactor', why: 'only moved', changed_assertions: false },
             ],
+            base_runs: [],
           },
         })
       return end(record, ok, ...rest)
@@ -3037,6 +3038,25 @@ describe('the fourth attempt, and the reasons a run ends with', () => {
     expect(h.handoffs['verify-1']).toContain(
       '<build_reports>\n<build_report attempt="1">\n<base_run criterion="AC1" command="sh tally.sh" base_commit="abc1234" runs="3" passed="3" failed="0">\n<line>runs 3 passed 3 failed 0</line>\n</base_run>\n</build_report>\n</build_reports>',
     )
+  })
+
+  it('a Verify 1 handoff marks a report Build 1 saved before base runs existed legacy', async () => {
+    const h = harness({})
+    const end = h.deps.phases.end
+    h.deps.phases.end = async (record, ok, ...rest) => {
+      if (record.phase === 'build')
+        h.artifacts.push({
+          id: 'br-1',
+          kind: 'build_report',
+          phase_id: record.phaseId,
+          body_md: '-',
+          uri: null,
+          data: { tests: [{ name: 'n', reason: 'refactor', why: 'w' }] },
+        })
+      return end(record, ok, ...rest)
+    }
+    await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)
+    expect(h.handoffs['verify-1']).toContain('<build_report attempt="1" legacy="yes">\n<test ')
   })
 
   it('AC14: the reminder asks for the proof through the tool', () => {
@@ -3270,5 +3290,79 @@ describe('a continuing run (AIDP-59)', () => {
       )
       expect(h.handoffs[key]).not.toContain('planned</summary>')
     }
+  })
+
+  it('Build and Verify carry run 1’s tests but none of its base runs', async () => {
+    const { h } = continuing({ buildHeads: [NEW] })
+    const own = h.deps.api.getRun.bind(h.deps.api)
+    h.deps.api.getRun = async (id: string) =>
+      id === 'run-1'
+        ? ({
+            id,
+            status: 'succeeded',
+            phases: [{ id: 'p1', name: 'build', attempt: 3, status: 'succeeded', summary_md: 's' }],
+            artifacts: [
+              {
+                id: 'br',
+                kind: 'build_report',
+                phase_id: 'p1',
+                body_md: '',
+                uri: null,
+                data: {
+                  tests: [
+                    {
+                      name: 'tests/unit/t.test.ts > T',
+                      command: 'npx vitest run t',
+                      way: 'before_code',
+                      failing_line: 'AssertionError',
+                    },
+                  ],
+                  base_runs: [
+                    {
+                      criterion: 'AC1',
+                      command: 'sh tally.sh',
+                      base_commit: 'abc1234',
+                      runs: 3,
+                      passed: 3,
+                      failed: 0,
+                      quoted_lines: ['runs 3 passed 3 failed 0'],
+                    },
+                  ],
+                },
+              },
+            ],
+          } as never)
+        : own(id)
+    await carryOut(START_CONT, h.deps)
+    for (const key of ['build-1', 'verify-1']) {
+      expect(h.handoffs[key]).toContain('<build_report run="1" attempt="3">\n<test ')
+      expect(h.handoffs[key]).not.toContain('<base_run ')
+    }
+  })
+
+  it('a run 1 report saved before base runs existed is not marked legacy', async () => {
+    const { h } = continuing({ buildHeads: [NEW] })
+    const own = h.deps.api.getRun.bind(h.deps.api)
+    h.deps.api.getRun = async (id: string) =>
+      id === 'run-1'
+        ? ({
+            id,
+            status: 'succeeded',
+            phases: [{ id: 'p1', name: 'build', attempt: 2, status: 'succeeded', summary_md: 's' }],
+            artifacts: [
+              {
+                id: 'br',
+                kind: 'build_report',
+                phase_id: 'p1',
+                body_md: '',
+                uri: null,
+                data: { tests: [{ name: 'n', reason: 'refactor', why: 'w' }] },
+              },
+            ],
+          } as never)
+        : own(id)
+    await carryOut(START_CONT, h.deps)
+    expect(h.handoffs['verify-1']).toContain('<build_report run="1" attempt="2">\n')
+    expect(h.handoffs['verify-1']).not.toContain('legacy=')
   })
 })

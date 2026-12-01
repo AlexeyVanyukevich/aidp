@@ -180,16 +180,32 @@ export async function carryOut(
           const attempt = a.phase_id === null ? undefined : attempts.get(a.phase_id)
           const data = a.data as { tests?: BuildEntry[]; base_runs?: BaseRunEntry[] } | null
           const tests = data?.tests
+          // A report saved before base runs existed has no base_runs: the fold marks it legacy.
+          const runs = data?.base_runs
           return a.kind === 'build_report' && a.phase_id !== null && attempt !== undefined && tests
-            ? [{ phaseId: a.phase_id, attempt, tests, base_runs: data?.base_runs ?? [] }]
+            ? [
+                {
+                  phaseId: a.phase_id,
+                  attempt,
+                  tests,
+                  ...(runs === undefined ? {} : { base_runs: runs }),
+                },
+              ]
             : []
         }),
       )
     }
     const earlier: (ReturnType<typeof foldedOf>[number] & { run?: number })[] = []
+    // An earlier run's base runs may answer another spec version's criteria, on another base:
+    // only this run's count, so its own Builds make them again.
     for (const { id, number } of earlierRuns())
       earlier.push(
-        ...foldedOf(await deps.api.getRun(id)).map((group) => ({ ...group, run: number })),
+        ...foldedOf(await deps.api.getRun(id)).map(({ attempt, tests }) => ({
+          attempt,
+          tests,
+          base_runs: [],
+          run: number,
+        })),
       )
     return [...earlier, ...foldedOf(await getRun())]
   }
