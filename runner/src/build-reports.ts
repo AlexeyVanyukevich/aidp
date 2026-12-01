@@ -14,6 +14,8 @@ export interface BuildReportGroup {
   attempt: number
   tests: BuildEntry[]
   base_runs: BaseRunEntry[]
+  /** Set when a save of this attempt came before base runs existed, so its Build may have reported them in prose. */
+  legacy?: true
 }
 
 /**
@@ -24,6 +26,7 @@ export function foldBuildReports(saves: readonly SavedBuildReport[]): BuildRepor
   interface Held {
     tests: Map<string, BuildEntry>
     runs: Map<string, BaseRunEntry>
+    legacy: boolean
   }
   const put = <T>(into: Map<string, T>, key: string, value: T) => {
     into.delete(key)
@@ -35,14 +38,21 @@ export function foldBuildReports(saves: readonly SavedBuildReport[]): BuildRepor
       attempt: save.attempt,
       tests: new Map(),
       runs: new Map(),
+      legacy: false,
     }
+    if (save.base_runs === undefined) phase.legacy = true
     byPhase.set(save.phaseId, phase)
     for (const entry of save.tests) put(phase.tests, entry.name, entry)
     for (const entry of save.base_runs ?? []) put(phase.runs, entry.criterion, entry)
   }
   const byAttempt = new Map<number, Held>()
   for (const phase of byPhase.values()) {
-    const group = byAttempt.get(phase.attempt) ?? { tests: new Map(), runs: new Map() }
+    const group = byAttempt.get(phase.attempt) ?? {
+      tests: new Map(),
+      runs: new Map(),
+      legacy: false,
+    }
+    if (phase.legacy) group.legacy = true
     byAttempt.set(phase.attempt, group)
     for (const entry of phase.tests.values()) put(group.tests, entry.name, entry)
     for (const entry of phase.runs.values()) put(group.runs, entry.criterion, entry)
@@ -53,5 +63,6 @@ export function foldBuildReports(saves: readonly SavedBuildReport[]): BuildRepor
       attempt,
       tests: [...held.tests.values()],
       base_runs: [...held.runs.values()],
+      ...(held.legacy ? { legacy: true as const } : {}),
     }))
 }

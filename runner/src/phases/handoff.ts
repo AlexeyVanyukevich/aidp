@@ -277,7 +277,7 @@ export function buildHandoff(input: HandoffInput): string {
       `<build_reports>\n${reports
         .map(
           (g) =>
-            `<build_report${g.run === undefined ? '' : ` run="${g.run}"`} attempt="${g.attempt}">\n${[...g.tests.map(testTag), ...g.base_runs.map(baseRunTag)].join('\n')}\n</build_report>`,
+            `<build_report${g.run === undefined ? '' : ` run="${g.run}"`} attempt="${g.attempt}"${g.legacy === true ? ' legacy="yes"' : ''}>\n${[...g.tests.map(testTag), ...g.base_runs.map(baseRunTag)].join('\n')}\n</build_report>`,
         )
         .join('\n')}\n</build_reports>`,
     )

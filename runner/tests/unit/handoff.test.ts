@@ -130,6 +130,19 @@ describe('the build reports element', () => {
     )
   })
 
+  it('marks a group saved before base runs existed legacy="yes", and no other', () => {
+    const text = buildHandoff({
+      ...BASE,
+      phase: 'verify',
+      buildReports: [
+        { ...REPORTS[0]!, base_runs: [], legacy: true },
+        { ...REPORTS[1]!, attempt: 2 },
+      ],
+    })
+    expect(text).toContain('<build_report attempt="1" legacy="yes">\n<test ')
+    expect(text).toContain('<build_report attempt="2">\n<test ')
+  })
+
   it('has the build return format, and no handoff names the old tag', () => {
     expect(buildHandoff(BASE)).toContain(
       '<return_format>Call save_build_report for every test the branch adds or changes, and every run on the base a criterion asks for, that no entry in &lt;build_reports&gt; proves, then reply with one paragraph.</return_format>',

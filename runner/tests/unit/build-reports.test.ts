@@ -26,7 +26,7 @@ const save = (phase: string, attempt: number, ...names: string[]): SavedBuildRep
 const ROWS: {
   name: string
   saves: SavedBuildReport[]
-  expected: { attempt: number; tests: unknown[]; base_runs: unknown[] }[]
+  expected: { attempt: number; tests: unknown[]; base_runs: unknown[]; legacy?: true }[]
 }[] = [
   {
     name: 'two saves in one phase, the later entry replacing the earlier',
@@ -80,15 +80,27 @@ const ROWS: {
     ],
   },
   {
-    name: 'an artifact whose data holds only tests, as saved before base runs',
+    name: 'an artifact whose data holds only tests, as saved before base runs, marked legacy',
     saves: [{ phaseId: 'p1', attempt: 1, tests: [fail('a')] }],
-    expected: [{ attempt: 1, tests: [fail('a')], base_runs: [] }],
+    expected: [{ attempt: 1, tests: [fail('a')], base_runs: [], legacy: true }],
+  },
+  {
+    name: 'an attempt with one save from before base runs and one after, marked legacy',
+    saves: [
+      { phaseId: 'p1', attempt: 1, tests: [fail('a')] },
+      { phaseId: 'p1', attempt: 1, tests: [], base_runs: [run('AC1')] },
+      save('p2', 2, 'b'),
+    ],
+    expected: [
+      { attempt: 1, tests: [fail('a')], base_runs: [run('AC1')], legacy: true },
+      { attempt: 2, tests: [fail('b')], base_runs: [] },
+    ],
   },
   { name: 'no saves', saves: [], expected: [] },
 ]
 
 describe('foldBuildReports', () => {
   it.each(ROWS)('$name', ({ saves, expected }) => {
-    expect(foldBuildReports(saves)).toEqual(expected)
+    expect(foldBuildReports(saves)).toStrictEqual(expected)
   })
 })
