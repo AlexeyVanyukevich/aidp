@@ -27,6 +27,10 @@ still catch what matters.
   adds, or a fix left to a later commit, and these checks find it in seconds.
 - For each acceptance criterion, name the change to the code that would make its Then false, and
   check that the criterion, and any test it names, would catch that change.
+- For each criterion that names a kind of test that does an act, such as pressing a button or
+  driving a browser, check in the code that the named workspace can run a test of that kind that
+  does the act: an existing test that does it, or the dependency that allows it. A criterion that
+  fails this check is a blocker.
 
 ## Sort every finding
 
