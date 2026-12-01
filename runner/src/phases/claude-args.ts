@@ -1,36 +1,38 @@
 import { readLinked } from '../linked.js'
 
 export interface ClaudeArgsInput {
-  prompt: string
   sessionId: string
   role: string
   model: string
   effort: string
   permissionMode: string
   tools: string[]
-  agentsJson: string
+  /** The run directory's `agents.json`: the definitions, named by their file, never inlined. */
+  agentsPath: string
   settingsPath: string
   mcpPath: string
   budgetUsd: number | null
   /** Linked checkouts the process may read outside its worktree: one `--add-dir` each. */
   addDirs?: string[]
-  /** Continue `sessionId` with `prompt` as its next message, rather than start it. */
+  /** Continue `sessionId`, rather than start it. */
   resume?: boolean
 }
 
 /**
  * The spec's §6 call. `--setting-sources project` keeps the owner's plugins and hooks out. A
  * resume repeats every flag: the role, its tools and its model survive it only so (slice 2
- * spec, §3, fact 4).
+ * spec, §3, fact 4). The prompt is written to stdin as stream-json, and the agents are read from
+ * their file, so the line stays under Windows' 32,767 characters (AIDP-265).
  */
 export function buildClaudeArgs(input: ClaudeArgsInput): string[] {
   return [
     '-p',
-    input.prompt,
+    '--input-format',
+    'stream-json',
     input.resume === true ? '--resume' : '--session-id',
     input.sessionId,
     '--agents',
-    input.agentsJson,
+    input.agentsPath,
     '--agent',
     input.role,
     '--model',

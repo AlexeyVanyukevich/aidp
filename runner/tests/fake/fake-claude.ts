@@ -12,6 +12,7 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { createInterface } from 'node:readline'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
@@ -36,7 +37,33 @@ const flag = (name: string) => (args.includes(name) ? (args[args.indexOf(name) +
 const agent = flag('--agent')
 const resumed = args.includes('--resume')
 const sessionId = resumed ? flag('--resume') : flag('--session-id')
-const prompt = flag('-p')
+
+// As Claude Code reads them under `--agents <file>`: a wrong argument fails loudly.
+if (!existsSync(flag('--agents'))) {
+  process.stderr.write(`fake-claude: --agents names no file: ${flag('--agents')}\n`)
+  process.exit(2)
+}
+
+// Stdin, as `--input-format stream-json` gives it: the prompt as the first user message, then
+// whatever the runner sends, until it ends stdin.
+const lines: string[] = []
+let stdinEnded = false
+let wake: (() => void) | null = null
+createInterface({ input: process.stdin })
+  .on('line', (line) => {
+    lines.push(line)
+    wake?.()
+  })
+  .on('close', () => {
+    stdinEnded = true
+    wake?.()
+  })
+async function nextLine(): Promise<string | null> {
+  while (lines.length === 0 && !stdinEnded) await new Promise<void>((done) => (wake = done))
+  return lines.shift() ?? null
+}
+const first = JSON.parse((await nextLine()) ?? '{}') as { message?: { content?: string } }
+const prompt = first.message?.content ?? ''
 const settings = JSON.parse(readFileSync(flag('--settings'), 'utf8')) as {
   hooks: Record<string, { hooks: { command: string; args?: string[] }[] }[]>
 }
@@ -189,3 +216,6 @@ replay(
         ? 'spec-plain'
         : 'plain',
 )
+// As Claude Code does after its result: it waits for more input until stdin ends.
+while ((await nextLine()) !== null);
+process.exit(0)

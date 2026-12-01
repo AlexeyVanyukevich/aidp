@@ -2,7 +2,7 @@ import { execFileSync, spawn, type ChildProcessByStdio } from 'node:child_proces
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { createInterface } from 'node:readline'
-import type { Readable } from 'node:stream'
+import type { Readable, Writable } from 'node:stream'
 import type { PhaseName, SessionTotals } from '../contract.js'
 import { newEvent, type EventSink } from '../sink.js'
 import { StreamNormalizer } from '../stream/normalize.js'
@@ -189,8 +189,8 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
   })
   const markerPath = join(input.runDir, CODE_MOVED_MARKER)
   const restarted = input.resume && existsSync(markerPath)
+  const prompt = restarted ? `${CODE_RESTARTED}\n\n${input.prompt}` : input.prompt
   const args = buildClaudeArgs({
-    prompt: restarted ? `${CODE_RESTARTED}\n\n${input.prompt}` : input.prompt,
     sessionId: input.sessionId,
     resume: input.resume,
     role: config.agent,
@@ -198,14 +198,14 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
     effort,
     permissionMode: config.permissionMode,
     tools: config.tools,
-    agentsJson: readFileSync(join(input.runDir, 'agents.json'), 'utf8'),
+    agentsPath: join(input.runDir, 'agents.json'),
     settingsPath: join(input.runDir, 'settings.json'),
     mcpPath: join(input.runDir, 'mcp.json'),
     budgetUsd: input.budgetUsd,
     addDirs: addDirsOf(input.runDir),
   })
   let exited = false
-  let child: ChildProcessByStdio<null, Readable, Readable>
+  let child: ChildProcessByStdio<Writable, Readable, Readable>
   try {
     child = spawn(deps.claudeBin, args, {
       cwd: input.worktree,
@@ -224,7 +224,8 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
         // only, so it is turned off here and refused by the guard as well.
         CLAUDE_CODE_USE_POWERSHELL_TOOL: '0',
       },
-      stdio: ['ignore', 'pipe', 'pipe'],
+      // Stdin carries the prompt and, to stop the turn, an interrupt (AIDP-265).
+      stdio: ['pipe', 'pipe', 'pipe'],
       // Its own process group: Ctrl-C at the daemon's terminal reaches the daemon, which stops
       // the process itself and blocks the run, rather than the process dying under it. On
       // Windows `detached` gives no group, only a console of its own, whose children would each
@@ -236,6 +237,18 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
     throw new StartFailure(deps.claudeBin, syncOutput(error))
   }
   rmSync(markerPath, { force: true })
+  // Attached before the first write: a process that has exited, or never started, makes a write
+  // fail with EPIPE, and an 'error' with no listener would end the daemon. It is recorded only.
+  child.stdin.on('error', (error) => {
+    appendFileSync(join(input.runDir, `${label}.stderr.log`), `stdin: ${error.message}\n`)
+  })
+  /** Ends stdin once: Claude Code then exits when its turn is over. */
+  const endInput = () => {
+    if (!child.stdin.writableEnded) child.stdin.end()
+  }
+  child.stdin.write(
+    `${JSON.stringify({ type: 'user', message: { role: 'user', content: prompt } })}\n`,
+  )
   // Attached before anything yields: a spawn failure is emitted on the next tick, and an
   // 'error' with no listener is an uncaught exception that would end the daemon. The first of
   // 'error' (before a pid) and 'close' settles the wait; the 'close' that follows a start
@@ -342,6 +355,8 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
       lastSeen = message
       checks = checks.then(() => checkCeiling(message))
     }
+    // The turn is over: Claude Code waits for more input until stdin ends.
+    if ((parsed as { type?: unknown } | null)?.type === 'result') endInput()
   })
 
   const settled = await ended

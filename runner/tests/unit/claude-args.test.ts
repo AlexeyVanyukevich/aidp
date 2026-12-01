@@ -2,31 +2,33 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { AGENTS, PHASES } from '../../src/phases/agents.js'
 import { addDirsOf, buildClaudeArgs } from '../../src/phases/claude-args.js'
 
 const BASE = {
-  prompt: '<task/>',
   sessionId: '11111111-1111-4111-8111-111111111111',
   role: 'builder',
   model: 'sonnet',
   effort: 'medium',
   permissionMode: 'acceptEdits',
   tools: ['Read', 'Edit'],
-  agentsJson: '{"builder":{}}',
+  agentsPath: '/run/agents.json',
   settingsPath: '/run/settings.json',
   mcpPath: '/run/mcp.json',
   budgetUsd: null,
 }
 
 describe('buildClaudeArgs', () => {
+  // AIDP-265 R1: the prompt goes to stdin and the agents to a file, so the line stays short.
   it('builds the spec’s one-phase call, flag for flag', () => {
     expect(buildClaudeArgs(BASE)).toEqual([
       '-p',
-      '<task/>',
+      '--input-format',
+      'stream-json',
       '--session-id',
       '11111111-1111-4111-8111-111111111111',
       '--agents',
-      '{"builder":{}}',
+      '/run/agents.json',
       '--agent',
       'builder',
       '--model',
@@ -59,18 +61,52 @@ describe('buildClaudeArgs', () => {
   })
 
   // Slice 2 spec §3, fact 4: a resume repeats the call's flags, and the role survives it.
-  it('resumes a session with the answer as its prompt, every other flag repeated', () => {
+  it('resumes a session, every other flag repeated', () => {
     const start = buildClaudeArgs(BASE)
-    const resume = buildClaudeArgs({ ...BASE, prompt: 'The owner answered', resume: true })
-    expect(resume.slice(0, 4)).toEqual([
+    const resume = buildClaudeArgs({ ...BASE, resume: true })
+    expect(resume.slice(0, 5)).toEqual([
       '-p',
-      'The owner answered',
+      '--input-format',
+      'stream-json',
       '--resume',
       '11111111-1111-4111-8111-111111111111',
     ])
     expect(resume).not.toContain('--session-id')
-    expect(resume.slice(4)).toEqual(start.slice(4))
+    expect(resume.slice(5)).toEqual(start.slice(5))
   })
+})
+
+// AC2: Windows caps a whole command line at 32,767 characters. Quoting at most doubles an
+// argument and adds its quotes and a space, so Σ(2·len + 3) bounds the line from above. The
+// prompt is no argument at all (it goes to stdin), so its length cannot matter.
+describe('the command line on Windows', () => {
+  const CLAUDE = 'C:\\Users\\someone-with-a-long-name\\AppData\\Local\\Programs\\claude\\claude.exe'
+  const RUN =
+    'C:\\Users\\someone-with-a-long-name\\.aidp\\runs\\00000000-0000-4000-8000-000000000001'
+  const bound = (args: string[]) =>
+    [CLAUDE, ...args].reduce((sum, arg) => sum + 2 * arg.length + 3, 0)
+  it.each(Object.keys(PHASES) as (keyof typeof PHASES)[])(
+    'AC2: %s stays under 32,767 characters, whatever the agents',
+    (name) => {
+      const phase = PHASES[name]
+      const args = buildClaudeArgs({
+        sessionId: '00000000-0000-4000-8000-000000000003',
+        resume: true,
+        role: phase.agent,
+        model: phase.model,
+        effort: phase.effort,
+        permissionMode: phase.permissionMode,
+        tools: phase.tools,
+        agentsPath: `${RUN}\\agents.json`,
+        settingsPath: `${RUN}\\settings.json`,
+        mcpPath: `${RUN}\\mcp.json`,
+        budgetUsd: 12.5,
+        addDirs: [`${RUN}-linked\\ZLC`, `${RUN}-linked\\ZLR`],
+      })
+      expect(args.join(' ')).not.toContain(JSON.stringify(AGENTS).slice(0, 200))
+      expect(bound(args)).toBeLessThan(32_767)
+    },
+  )
 })
 
 describe('the linked checkouts', () => {
@@ -111,8 +147,7 @@ describe('the linked checkouts', () => {
 })
 
 describe('buildClaudeArgs for a helper', () => {
-  it('names the helper, Opus, high effort and exactly the helper’s tools', async () => {
-    const { PHASES } = await import('../../src/phases/agents.js')
+  it('names the helper, Opus, high effort and exactly the helper’s tools', () => {
     const args = buildClaudeArgs({
       ...BASE,
       role: PHASES.help.agent,

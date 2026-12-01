@@ -47,14 +47,13 @@ describe('the rephraser agent', () => {
 
   it('is started with the model, effort, tools and budget the phase names', () => {
     const args = buildClaudeArgs({
-      prompt: 'p',
       sessionId: 's',
       role: PHASES.rephrase.agent,
       model: PHASES.rephrase.model,
       effort: PHASES.rephrase.effort,
       permissionMode: PHASES.rephrase.permissionMode,
       tools: PHASES.rephrase.tools,
-      agentsJson: '{}',
+      agentsPath: '/a',
       settingsPath: '/s',
       mcpPath: '/m',
       budgetUsd: 2.5,

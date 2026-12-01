@@ -163,10 +163,13 @@ describe('runProcess', () => {
       },
     ]
     it.each(rows)('$name', async ({ resume, marker, prompt, expected }) => {
-      const { runDir, input, deps } = setUp('printf %s "$2" > "$BOARD_RUN_DIR/prompt.txt"')
+      const { runDir, input, deps } = setUp('head -n 1 > "$BOARD_RUN_DIR/prompt.txt"')
       if (marker) writeFileSync(join(runDir, CODE_MOVED_MARKER), '')
       await runProcess({ ...input, resume, prompt }, deps)
-      expect(readFileSync(join(runDir, 'prompt.txt'), 'utf8')).toBe(expected)
+      const line = JSON.parse(readFileSync(join(runDir, 'prompt.txt'), 'utf8')) as {
+        message: { content: string }
+      }
+      expect(line.message.content).toBe(expected)
       expect(existsSync(join(runDir, CODE_MOVED_MARKER))).toBe(false)
     })
   })
@@ -250,10 +253,102 @@ describe('runProcess', () => {
   })
 })
 
+/** A node program standing in for `claude`: `source` is its ES module, run with the args given. */
+function nodeStandIn(source: string): string {
+  const file = join(mkdtempSync(join(tmpdir(), 'claude-node-')), 'claude.mjs')
+  writeFileSync(file, source)
+  return standIn(`exec "${process.execPath}" "${file}" "$@"`)
+}
+
+const RESULT = JSON.stringify({
+  type: 'result',
+  subtype: 'success',
+  is_error: false,
+  num_turns: 1,
+  result: 'done',
+  session_id: '00000000-0000-4000-8000-000000000003',
+  usage: { input_tokens: 10, output_tokens: 5 },
+  total_cost_usd: 0.001,
+})
+
+/** Records its argv and every stdin line, answers the first with a result, exits when stdin ends. */
+const RECORDS = `import { appendFileSync, writeFileSync } from 'node:fs'
+import { createInterface } from 'node:readline'
+const dir = process.env.BOARD_RUN_DIR
+writeFileSync(dir + '/argv.json', JSON.stringify(process.argv.slice(2)))
+let first = true
+createInterface({ input: process.stdin })
+  .on('line', (line) => {
+    appendFileSync(dir + '/stdin.ndjson', line + '\\n')
+    if (first) process.stdout.write(${JSON.stringify(RESULT)} + '\\n')
+    first = false
+  })
+  .on('close', () => {
+    appendFileSync(dir + '/stdin.ndjson', 'END\\n')
+    process.exit(0)
+  })
+`
+
+// AIDP-265 R1: the prompt on stdin, the agents in a file, and stdin ended after the result.
+describe('runProcess and Claude Code’s stdin', () => {
+  it.each([
+    { name: 'a phase started', resume: false, flag: '--session-id' },
+    { name: 'a phase resumed', resume: true, flag: '--resume' },
+  ])('AC1: $name', async ({ resume, flag }) => {
+    const { runDir, input, deps } = setUp('')
+    const result = await runProcess(
+      { ...input, resume, prompt: '<task>the prompt</task>' },
+      { ...deps, claudeBin: nodeStandIn(RECORDS) },
+    )
+    const argv = JSON.parse(readFileSync(join(runDir, 'argv.json'), 'utf8')) as string[]
+    const after = (name: string) => argv[argv.indexOf(name) + 1]
+    expect(after('--input-format')).toBe('stream-json')
+    expect(after(flag)).toBe(input.sessionId)
+    expect(after('--agents')).toBe(join(runDir, 'agents.json'))
+    expect(argv.join(' ')).not.toContain('the prompt')
+    expect(argv.join(' ')).not.toContain(readFileSync(join(runDir, 'agents.json'), 'utf8'))
+    const lines = readFileSync(join(runDir, 'stdin.ndjson'), 'utf8').trim().split('\n')
+    expect(JSON.parse(lines[0] ?? '')).toEqual({
+      type: 'user',
+      message: { role: 'user', content: '<task>the prompt</task>' },
+    })
+    // Ended after the result: nothing more was written, and the stand-in saw its stdin close.
+    expect(lines.slice(1)).toEqual(['END'])
+    expect(result).toMatchObject({ exitCode: 0, stopped: 'no', interrupted: false })
+  })
+
+  // The approval note's first point: a write to a stdin that is gone is recorded, never thrown.
+  it.each([
+    { name: 'a process that exits without reading stdin', body: 'exit 0' },
+    {
+      name: 'a process that writes its result and exits before stdin is ended',
+      body: `printf '%s\\n' '${RESULT}'\nexit 0`,
+    },
+  ])('$name ends as usual', async ({ body }) => {
+    const { input, deps } = setUp(body)
+    const uncaught: unknown[] = []
+    const record = (error: unknown) => uncaught.push(error)
+    process.on('uncaughtException', record)
+    try {
+      const result = await runProcess(input, deps)
+      expect(result).toMatchObject({ exitCode: 0, stopped: 'no', interrupted: false })
+      await new Promise((done) => setTimeout(done, 50))
+      expect(uncaught).toEqual([])
+    } finally {
+      process.off('uncaughtException', record)
+    }
+  })
+})
+
 /** A child that never started: no pid, an 'error' then a 'close' with the negative errno. */
 function failingChild(code: string, errno: number): ChildProcess {
   const child = new EventEmitter() as ChildProcess
-  Object.assign(child, { pid: undefined, stdout: new PassThrough(), stderr: new PassThrough() })
+  Object.assign(child, {
+    pid: undefined,
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+  })
   child.kill = () => true
   setImmediate(() => {
     child.emit('error', Object.assign(new Error(`spawn x ${code}`), { code }))
@@ -266,7 +361,6 @@ interface StartRow {
   name: string
   claudeBin: () => string
   worktree: (fallback: string) => string
-  prompt?: string
   spawnOverride?: () => ChildProcess
   code: string
   has: string[]
@@ -329,10 +423,11 @@ const START_ROWS: StartRow[] = [
     endsWith: 'Resume starts the process again',
   },
   {
+    // The prompt goes to stdin (AIDP-265): a NUL fails the spawn only in an argument or the
+    // working directory.
     name: 'NUL byte',
     claudeBin: () => standIn('exit 0'),
-    worktree: (w) => w,
-    prompt: 'a\0b',
+    worktree: (w) => `${w}\0b`,
     code: 'ERR_INVALID_ARG_VALUE',
     has: ['ERR_INVALID_ARG_VALUE', 'Resume will retry the same arguments'],
     hasNot: ['CLAUDE_BIN', 'PATH', 'worktree'],
@@ -350,7 +445,7 @@ describe('runProcess start failures', () => {
     process.on('uncaughtException', record)
     try {
       const error = await runProcess(
-        { ...input, worktree: row.worktree(input.worktree), prompt: row.prompt ?? input.prompt },
+        { ...input, worktree: row.worktree(input.worktree) },
         { ...deps, claudeBin },
       ).catch((e: unknown) => e)
       expect(error).toBeInstanceOf(StartFailure)
