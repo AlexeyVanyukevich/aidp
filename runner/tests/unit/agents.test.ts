@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AGENTS, PHASES } from '../../src/phases/agents.js'
+import { AGENTS, PHASES, TEST_KIND_CHECK } from '../../src/phases/agents.js'
 import { GENERATED_SUFFIXES, LOCKFILES } from '../../src/pr-diff.js'
 
 // The fake claude calls the board's MCP server directly, past Claude Code's tool lists, so the
@@ -1214,5 +1214,151 @@ describe('the helper’s duty to save', () => {
     ],
   ])('tells the helper %s', (_name, words) => {
     expect(prompt).toContain(words)
+  })
+})
+
+describe('the test-kind check', () => {
+  const reviewMode = (): string =>
+    AGENTS.helper!.prompt.split('\n\n').find((part) => part.startsWith('review:')) ?? ''
+
+  it.each(['spec-writer', 'planner', 'helper'])('AC1: the %s prompt holds the check', (agent) => {
+    expect(TEST_KIND_CHECK).not.toContain('\n')
+    expect(AGENTS[agent]!.prompt).toContain(TEST_KIND_CHECK)
+  })
+  it('AC1: the helper holds the check inside the review: mode', () => {
+    expect(reviewMode()).toContain(TEST_KIND_CHECK)
+  })
+  it.each(['web/', 'tests/ui', 'jsdom', 'happy-dom', 'Testing Library', 'renderToStaticMarkup'])(
+    'AC2: the check never holds %s',
+    (word) => {
+      expect(TEST_KIND_CHECK).not.toContain(word)
+    },
+  )
+  it.each([
+    ['the act', 'pressing a button'],
+    ['the act, in the named workspace', 'in the workspace the criterion names'],
+    ['evidence: an existing test', 'already does the act'],
+    ['evidence: a dependency', 'package manifest or test configuration'],
+    ['a pure helper proves nothing', 'A test of another kind does not prove the act'],
+    ['a pure helper example', 'pure helper'],
+  ])('AC9: the check says %s', (_name, clause) => {
+    expect(TEST_KIND_CHECK).toContain(clause)
+  })
+
+  const CLAUSES: { agent: string; rule: string; clause: string }[] = [
+    {
+      agent: 'spec-writer',
+      rule: 'moves the criterion to a test the repository can run',
+      clause: 'puts the criterion on a test the repository can run',
+    },
+    {
+      agent: 'spec-writer',
+      rule: 'names where the moved test goes',
+      clause: 'names where that test goes',
+    },
+    {
+      agent: 'spec-writer',
+      rule: 'asks the owner when no test can prove it',
+      clause: 'asks the owner in its batch of questions',
+    },
+    {
+      agent: 'spec-writer',
+      rule: 'offers tooling or an owner check',
+      clause:
+        'add the test tooling as a requirement of this spec or make the criterion an owner check',
+    },
+    { agent: 'spec-writer', rule: 'never chooses alone', clause: 'never chooses alone' },
+    {
+      agent: 'spec-writer',
+      rule: 'names the evidence in Context',
+      clause: '`## Context` names the existing test or the dependency',
+    },
+    {
+      agent: 'spec-writer',
+      rule: 'keeps the prefer-a-checkable-criterion clause',
+      clause: 'Prefer a criterion a run can check',
+    },
+    {
+      agent: 'planner',
+      rule: 'checks each criterion that is not withdrawn, before save_plan',
+      clause: 'Before save_plan, apply the test-kind check to each criterion that is not withdrawn',
+    },
+    {
+      agent: 'planner',
+      rule: 'settles no failing criterion alone',
+      clause: 'Never settle a failing criterion alone',
+    },
+    {
+      agent: 'planner',
+      rule: 'names the criterion and the evidence in the summary',
+      clause:
+        'the plan summary names the criterion and the evidence that the workspace cannot do the act',
+    },
+    {
+      agent: 'planner',
+      rule: 'offers three options',
+      clause:
+        'move the criterion to a named test the repository can run, make it an owner check, or add the test tooling to the plan',
+    },
+    {
+      agent: 'planner',
+      rule: 'asks for a worded answer at the plan gate',
+      clause: 'answer in words at the plan gate, not with Approve plan',
+    },
+    { agent: 'planner', rule: 'never gives confidence high', clause: 'never has confidence high' },
+    {
+      agent: 'planner',
+      rule: 'makes the check row wait',
+      clause: 'cannot be checked as written and waits on the owner’s choice',
+    },
+    {
+      agent: 'planner',
+      rule: 'never names a test of another kind',
+      clause: 'never names a test of another kind',
+    },
+    {
+      agent: 'planner',
+      rule: 'withdraws by quoting the answer',
+      clause: 'puts it in `withdrawn`, quoting that answer',
+    },
+    {
+      agent: 'planner',
+      rule: 'names the moved test in a step',
+      clause: 'new test is in a named step',
+    },
+    {
+      agent: 'planner',
+      rule: 'says a hand check falls to the owner',
+      clause: 'the owner checks it by hand at the pull request',
+    },
+    {
+      agent: 'planner',
+      rule: 'puts added tooling in steps',
+      clause: 'Added test tooling is in named steps with their files',
+    },
+  ]
+  it.each(CLAUSES)('AC3/AC4: the $agent prompt $rule', ({ agent, clause }) => {
+    expect(AGENTS[agent]!.prompt).toContain(clause)
+  })
+  it('AC4: the planner has no request_approval clause for the check', () => {
+    const own = AGENTS.planner!.prompt.split('\n\n').filter(
+      (p) => p.includes(TEST_KIND_CHECK) || p.includes('test-kind check'),
+    )
+    for (const part of own)
+      expect(part.replace('does not ask about it through request_approval', '')).not.toContain(
+        'request_approval',
+      )
+    expect(AGENTS.planner!.prompt).toContain('does not ask about it through request_approval')
+  })
+  it.each([
+    ['an uncheckable finding', 'is an `uncheckable` finding'],
+    ['destination blocker', 'with destination blocker'],
+    ['path:line evidence', 'as path:line'],
+    [
+      'the three choices',
+      'move the criterion to a named test the repository can run, add the test tooling as a requirement, or make it an owner check',
+    ],
+  ])('AC5: the review: mode has %s', (_name, clause) => {
+    expect(reviewMode()).toContain(clause)
   })
 })
