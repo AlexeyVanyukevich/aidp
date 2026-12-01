@@ -159,7 +159,8 @@ async function step(
     baseline: normalizer.totals() ?? record.baseline,
     reported,
     interrupted: record.interrupted || result.interrupted,
-    summary: normalizer.result?.text ?? record.summary,
+    // An interrupted turn's result carries no text: the earlier summary stands, as in help.ts.
+    summary: normalizer.result?.text || record.summary,
   }
   const ok = result.exitCode === 0 && normalizer.result !== null && !normalizer.result.isError
   const codeMoved = result.stopped === 'no' && moved()
@@ -174,7 +175,9 @@ async function step(
     record: next,
     ok,
     stopped: result.stopped,
-    sessionGone: normalizer.sessionGone,
+    // A turn the runner stopped before its first reply looks like a missing session
+    // (`error_during_execution`, 0 turns); only a process the runner did not stop is one.
+    sessionGone: !result.interrupted && normalizer.sessionGone,
     ...(codeMoved ? { codeMoved } : {}),
     ...(refusal === null ? {} : { refusal }),
     ...(result.stopped === 'ceiling' && result.ceiling !== null ? { ceiling: result.ceiling } : {}),

@@ -8,8 +8,11 @@
 //
 // A call that asks the board for an answer and is told to stop does: it replays the recorded
 // paused process and exits. A `{ stubborn: true }` step after the question keeps calling tools
-// instead, which the guard refuses, until the runner ends the process.
-import { execFileSync, spawnSync } from 'node:child_process'
+// instead, which the guard refuses, until the runner interrupts it.
+//
+// It reads stdin as Claude Code does under `--input-format stream-json`, and exits once the
+// runner ends it.
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -25,6 +28,7 @@ type Step =
   | { sleep: number }
   | { exit: number }
   | { stubborn: true }
+  | { deaf: true }
 type Script = Record<string, Step[][]> & { byTitle?: Record<string, Record<string, Step[][]>> }
 
 const args = process.argv.slice(2)
@@ -46,16 +50,47 @@ if (!existsSync(flag('--agents'))) {
 
 // Stdin, as `--input-format stream-json` gives it: the prompt as the first user message, then
 // whatever the runner sends, until it ends stdin.
+// An interrupt is answered at once, as Claude Code answers one (AIDP-265's research): a control
+// response, then a result of `error_during_execution` with its totals; the process exits 1 when
+// stdin ends. A `{ deaf: true }` step ignores it, so the runner must end the tree.
 const lines: string[] = []
 let stdinEnded = false
 let wake: (() => void) | null = null
+let interrupted = false
+let deaf = false
+const STREAMS = join(import.meta.dirname, '../fixtures/stream')
 createInterface({ input: process.stdin })
   .on('line', (line) => {
+    let control: { type?: string; request_id?: string; request?: { subtype?: string } } = {}
+    try {
+      control = JSON.parse(line) as typeof control
+    } catch {
+      // Not JSON: kept as a line, as any other.
+    }
+    if (control.type === 'control_request' && control.request?.subtype === 'interrupt') {
+      // Under its own key: a line with `agent` is counted as a call.
+      if (process.env.FAKE_CLAUDE_LOG)
+        appendFileSync(process.env.FAKE_CLAUDE_LOG, `${JSON.stringify({ interrupted: agent })}\n`)
+      if (deaf || interrupted) return
+      interrupted = true
+      const answer = { subtype: 'success', request_id: control.request_id, response: {} }
+      process.stdout.write(`${JSON.stringify({ type: 'control_response', response: answer })}\n`)
+      for (const recorded of readFileSync(join(STREAMS, 'interrupted.ndjson'), 'utf8').split(
+        '\n',
+      )) {
+        if (recorded === '') continue
+        const parsed = JSON.parse(recorded) as Record<string, unknown>
+        parsed.session_id = sessionId
+        process.stdout.write(`${JSON.stringify(parsed)}\n`)
+      }
+      return
+    }
     lines.push(line)
     wake?.()
   })
   .on('close', () => {
     stdinEnded = true
+    if (interrupted) process.exit(1)
     wake?.()
   })
 async function nextLine(): Promise<string | null> {
@@ -147,12 +182,23 @@ function replay(fixture: string): void {
 
 let paused = false
 for (const step of steps) {
+  if (interrupted) break
   if ('stubborn' in step) {
-    // Told to end its turn, it goes on calling tools until the runner ends it.
-    for (;;) {
+    // Told to end its turn, it goes on calling tools until the runner interrupts it.
+    while (!interrupted) {
       await boardTool('log_step', { summary: 'still going' })
       await new Promise((done) => setTimeout(done, 100))
     }
+    break
+  }
+  if ('deaf' in step) {
+    // Ignores the interrupt, with a child of its own: only ending the tree ends both.
+    deaf = true
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+      stdio: 'ignore',
+    })
+    writeFileSync(join(process.env.BOARD_RUN_DIR ?? '.', 'deaf-child.pid'), String(child.pid))
+    await new Promise(() => undefined)
   }
   if (paused) break
   if ('tool' in step) {
@@ -201,21 +247,23 @@ for (const step of steps) {
 
 // The recorded stream that matches what the call did: a pause, a resumed process, or neither —
 // the spec-writer's own for the spec-writer, the others' for every other agent. The helper, which
-// once got the spec-writer's by also being Opus, replays the others' too.
+// once got the spec-writer's by also being Opus, replays the others' too. An interrupted call has
+// written its result already.
 const specWriter = agent === 'spec-writer'
-replay(
-  paused
-    ? specWriter
-      ? 'spec-1'
-      : 'pause-1'
-    : resumed
+if (!interrupted)
+  replay(
+    paused
       ? specWriter
-        ? 'spec-2'
-        : 'pause-2'
-      : specWriter
-        ? 'spec-plain'
-        : 'plain',
-)
+        ? 'spec-1'
+        : 'pause-1'
+      : resumed
+        ? specWriter
+          ? 'spec-2'
+          : 'pause-2'
+        : specWriter
+          ? 'spec-plain'
+          : 'plain',
+  )
 // As Claude Code does after its result: it waits for more input until stdin ends.
 while ((await nextLine()) !== null);
-process.exit(0)
+process.exit(interrupted ? 1 : 0)

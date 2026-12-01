@@ -4,6 +4,7 @@ import { basename, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { Readable, Writable } from 'node:stream'
 import type { PhaseName, SessionTotals } from '../contract.js'
+import { endTree, nodeHost } from '@board/platform'
 import { newEvent, type EventSink } from '../sink.js'
 import { StreamNormalizer } from '../stream/normalize.js'
 import { childEnv } from '../child-env.js'
@@ -35,7 +36,7 @@ export interface ProcessInput {
 export interface ProcessTiming {
   /** How long a paused process has to end its turn before it is ended. */
   pauseGraceMs: number
-  /** How long a process has after SIGTERM before SIGKILL. */
+  /** How long a process has after the interrupt before its tree is ended. */
   stopGraceMs: number
   markerPollMs: number
 }
@@ -85,6 +86,8 @@ export interface ProcessResult {
 }
 
 const STDERR_LINES = 50
+/** Once a process outlived its stop grace: how long its group has between SIGTERM and SIGKILL. */
+const TREE_GRACE_MS = 1_000
 const pidFile = (input: ProcessInput) => join(input.runDir, `${input.phase}-${input.attempt}.pid`)
 
 function alive(pid: number): boolean {
@@ -227,9 +230,10 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
       // Stdin carries the prompt and, to stop the turn, an interrupt (AIDP-265).
       stdio: ['pipe', 'pipe', 'pipe'],
       // Its own process group: Ctrl-C at the daemon's terminal reaches the daemon, which stops
-      // the process itself and blocks the run, rather than the process dying under it. On
-      // Windows `detached` gives no group, only a console of its own, whose children would each
-      // open a window; how Windows stops the process is AIDP-265's.
+      // the process itself and blocks the run, rather than the process dying under it; the group
+      // is what `endTree` ends. On Windows `detached` gives no group, only a console whose
+      // children would each open a window. There `windowsHide` gives it a hidden console of its
+      // own, which no terminal's Ctrl-C reaches, and the interrupt on stdin stops it.
       detached: process.platform !== 'win32',
       windowsHide: true,
     })
@@ -270,19 +274,44 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
 
   let stopped: Stopped = 'no'
   let interrupted = false
+  let stopping = false
+  let resultSeen = false
   const timers: NodeJS.Timeout[] = []
-  /** SIGTERM lets Claude Code finish the message it has and write its result; SIGKILL if not. */
+  /**
+   * An interrupt on stdin, on every OS: Claude Code stops its turn and its tools' processes, and
+   * writes its result with its totals (AIDP-265). Sent once, and only while the turn runs; a stop
+   * that finds the result already in sends nothing and leaves `interrupted` false. Either way,
+   * a process still there `stopGraceMs` later is ended with everything it started.
+   */
   const stop = (why: Exclude<Stopped, 'no'>) => {
     if (exited) return
     // A pause, a cancel or a shutdown wins over a ceiling stop already in progress.
-    if (interrupted) {
+    if (stopping) {
       if (stopped === 'ceiling' && why !== 'ceiling') stopped = why
       return
     }
+    stopping = true
     stopped = why
-    interrupted = true
-    child.kill('SIGTERM')
-    timers.push(setTimeout(() => exited || child.kill('SIGKILL'), deps.stopGraceMs))
+    if (!resultSeen && !child.stdin.writableEnded) {
+      // Kept for every stop the runner made: an interrupt can cut a message in flight, which
+      // the result's totals may not count, so the Cost tab's comparison still exempts it.
+      interrupted = true
+      child.stdin.write(
+        `${JSON.stringify({ type: 'control_request', request_id: `stop-${label}`, request: { subtype: 'interrupt' } })}\n`,
+      )
+    }
+    timers.push(
+      setTimeout(() => {
+        if (exited || child.pid === undefined) return
+        // Ended before its result, its totals miss part of the turn; after it, they are whole.
+        if (!resultSeen) interrupted = true
+        void endTree(child.pid, {
+          platform: process.platform,
+          host: nodeHost,
+          graceMs: TREE_GRACE_MS,
+        })
+      }, deps.stopGraceMs),
+    )
   }
   const onCancel = () => stop('cancelled')
   const onShutdown = () => stop('shutdown')
@@ -316,12 +345,12 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
   let lastSeen: unknown = null
   let checks = Promise.resolve()
   const checkCeiling = async (message: { context: number; stopReason: string | null }) => {
-    if (ceiling === undefined || interrupted || exited) return
+    if (ceiling === undefined || stopping || exited) return
     try {
       const read = needsRead(ceilingState, ceiling, message.context)
         ? await readGit(input.worktree, deps.ceilingExec ?? realExec)
         : null
-      if (interrupted || exited) return
+      if (stopping || exited) return
       const out = decide(ceilingState, ceiling, message, read, readExcluded(input.runDir))
       ceilingState = out.state
       if (out.end && ceilingState.reference !== null && out.head !== null) {
@@ -356,7 +385,10 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
       checks = checks.then(() => checkCeiling(message))
     }
     // The turn is over: Claude Code waits for more input until stdin ends.
-    if ((parsed as { type?: unknown } | null)?.type === 'result') endInput()
+    if ((parsed as { type?: unknown } | null)?.type === 'result') {
+      resultSeen = true
+      endInput()
+    }
   })
 
   const settled = await ended

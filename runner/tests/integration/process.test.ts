@@ -206,24 +206,82 @@ describe('runProcess', () => {
     expect(result).toMatchObject({ stopped: 'paused', interrupted: true })
   })
 
-  // Node, not a shell trap: it signals readiness once its handler is in place, so the test
-  // never sends SIGTERM to a process that cannot yet ignore it.
-  const IGNORES_TERM = `exec node -e "process.on('SIGTERM', () => {}); require('fs').writeFileSync(process.env.BOARD_RUN_DIR + '/ready', ''); setTimeout(() => {}, 30000)"`
-
   it.each([
-    ['a cancel', 'cancelled', 'signal'],
-    ['the daemon stopping', 'shutdown', 'shutdown'],
-  ] as const)('stops for %s with SIGTERM, then SIGKILL if ignored', async (_name, stopped, key) => {
-    const { input, deps, runDir } = setUp(IGNORES_TERM)
+    { name: 'a pause', stopped: 'paused', how: 'marker' },
+    { name: 'a cancel', stopped: 'cancelled', how: 'signal' },
+    { name: 'the daemon stopping', stopped: 'shutdown', how: 'shutdown' },
+  ] as const)(
+    'AC3: stops for $name with one interrupt and no signal, keeping the result’s totals',
+    async ({ stopped, how }) => {
+      const { input, deps, runDir } = setUp('')
+      const controller = new AbortController()
+      const running = runProcess(input, {
+        ...deps,
+        claudeBin: nodeStandIn(ANSWERS_INTERRUPT),
+        ...(how === 'marker' ? {} : { [how]: controller.signal }),
+      })
+      while (!existsSync(join(runDir, 'ready'))) await new Promise((done) => setTimeout(done, 20))
+      if (how === 'marker') writeFileSync(join(runDir, 'paused'), '')
+      else controller.abort()
+      const result = await running
+      expect(result).toMatchObject({ stopped, interrupted: true })
+      const lines = readFileSync(join(runDir, 'stdin.ndjson'), 'utf8').trim().split('\n')
+      expect(lines.filter((line) => line.includes('"interrupt"'))).toHaveLength(1)
+      expect(existsSync(join(runDir, 'signalled'))).toBe(false)
+      expect(result.normalizer.result).toMatchObject({ isError: true, turns: 2 })
+      expect(result.normalizer.totals()).not.toBeNull()
+    },
+  )
+
+  it('AC4: ends a process that ignores the interrupt, and its child, once the grace is over', async () => {
+    const { input, deps, runDir } = setUp('')
     const controller = new AbortController()
-    const running = runProcess(input, { ...deps, [key]: controller.signal })
-    while (!existsSync(join(runDir, 'ready'))) await new Promise((done) => setTimeout(done, 20))
-    const signalled = Date.now()
+    const running = runProcess(input, {
+      ...deps,
+      claudeBin: nodeStandIn(IGNORES_INTERRUPT),
+      signal: controller.signal,
+    })
+    while (!existsSync(join(runDir, 'child.pid'))) await new Promise((done) => setTimeout(done, 20))
+    const grandchild = Number(readFileSync(join(runDir, 'child.pid'), 'utf8'))
+    const stoppedAt = Date.now()
     controller.abort()
     const result = await running
-    expect(result).toMatchObject({ stopped, interrupted: true })
-    // It ignored SIGTERM, so it ended only at SIGKILL, after the stop grace.
-    expect(Date.now() - signalled).toBeGreaterThanOrEqual(TIMING.stopGraceMs)
+    expect(Date.now() - stoppedAt).toBeGreaterThanOrEqual(TIMING.stopGraceMs)
+    expect(result).toMatchObject({ stopped: 'cancelled', interrupted: true })
+    for (let i = 0; i < 100 && alive(grandchild); i++)
+      await new Promise((done) => setTimeout(done, 50))
+    expect(alive(grandchild)).toBe(false)
+  })
+
+  // The plan review's second blocker: a stop between the result and the exit writes nothing.
+  it.each([
+    { name: 'a pause', how: 'marker' },
+    { name: 'a cancel', how: 'signal' },
+    { name: 'the daemon stopping', how: 'shutdown' },
+  ] as const)('sends no interrupt for $name after the result', async ({ how }) => {
+    const { input, deps, runDir } = setUp('')
+    const controller = new AbortController()
+    const uncaught: unknown[] = []
+    const record = (error: unknown) => uncaught.push(error)
+    process.on('uncaughtException', record)
+    try {
+      const running = runProcess(input, {
+        ...deps,
+        claudeBin: nodeStandIn(LINGERS_AFTER_RESULT),
+        ...(how === 'marker' ? {} : { [how]: controller.signal }),
+      })
+      while (!existsSync(join(runDir, 'answered')))
+        await new Promise((done) => setTimeout(done, 20))
+      if (how === 'marker') writeFileSync(join(runDir, 'paused'), '')
+      else controller.abort()
+      const result = await running
+      expect(result.interrupted).toBe(false)
+      const lines = readFileSync(join(runDir, 'stdin.ndjson'), 'utf8')
+      expect(lines).not.toContain('"interrupt"')
+      expect(uncaught).toEqual([])
+    } finally {
+      process.off('uncaughtException', record)
+    }
   })
 
   it('removes a marker left from before, so a resumed process is not paused at once', async () => {
@@ -287,6 +345,61 @@ createInterface({ input: process.stdin })
     appendFileSync(dir + '/stdin.ndjson', 'END\\n')
     process.exit(0)
   })
+`
+
+/** Waits for the prompt, then answers an interrupt as Claude Code does; records any signal. */
+const ANSWERS_INTERRUPT = `import { appendFileSync, writeFileSync } from 'node:fs'
+import { createInterface } from 'node:readline'
+const dir = process.env.BOARD_RUN_DIR
+for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => writeFileSync(dir + '/signalled', signal))
+let interrupted = false
+createInterface({ input: process.stdin })
+  .on('line', (line) => {
+    appendFileSync(dir + '/stdin.ndjson', line + '\\n')
+    const message = JSON.parse(line)
+    if (message.type === 'user') writeFileSync(dir + '/ready', '')
+    if (message.type === 'control_request' && message.request.subtype === 'interrupt') {
+      interrupted = true
+      process.stdout.write(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response: {} } }) + '\\n')
+      process.stdout.write(${JSON.stringify(
+        JSON.stringify({
+          type: 'result',
+          subtype: 'error_during_execution',
+          is_error: true,
+          num_turns: 2,
+          session_id: '00000000-0000-4000-8000-000000000003',
+          usage: { input_tokens: 10, output_tokens: 5 },
+          modelUsage: { 'claude-sonnet-5-5': { inputTokens: 10, outputTokens: 5, costUSD: 0.002 } },
+          total_cost_usd: 0.002,
+        }),
+      )} + '\\n')
+    }
+  })
+  .on('close', () => process.exit(interrupted ? 1 : 0))
+`
+
+/** Ignores the interrupt, with a child of its own whose pid it writes. */
+const IGNORES_INTERRUPT = `import { spawn } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
+const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+writeFileSync(process.env.BOARD_RUN_DIR + '/child.pid', String(child.pid))
+process.stdin.resume()
+setInterval(() => {}, 1000)
+`
+
+/** Writes its result at once, then stays 500 ms after stdin ends, recording stdin. */
+const LINGERS_AFTER_RESULT = `import { appendFileSync, writeFileSync } from 'node:fs'
+import { createInterface } from 'node:readline'
+const dir = process.env.BOARD_RUN_DIR
+createInterface({ input: process.stdin })
+  .on('line', (line) => {
+    appendFileSync(dir + '/stdin.ndjson', line + '\\n')
+    if (JSON.parse(line).type === 'user') {
+      process.stdout.write(${JSON.stringify(RESULT)} + '\\n')
+      writeFileSync(dir + '/answered', '')
+    }
+  })
+  .on('close', () => setTimeout(() => process.exit(0), 500))
 `
 
 // AIDP-265 R1: the prompt on stdin, the agents in a file, and stdin ended after the result.

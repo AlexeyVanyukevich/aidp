@@ -19,7 +19,7 @@ export interface RunnerConfig {
   heartbeatMs: number
   /** How long a paused process has to end its turn before the runner ends it. */
   pauseGraceMs: number
-  /** How long a process has after SIGTERM before SIGKILL. */
+  /** How long a process has after the interrupt before its tree is ended. */
   stopGraceMs: number
   /** How often a running process's directory is checked for the paused marker. */
   markerPollMs: number

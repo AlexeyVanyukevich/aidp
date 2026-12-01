@@ -346,6 +346,62 @@ describe('the worktree path of a spec phase_start', () => {
   })
 })
 
+// The plan review's first blocker: an interrupt before the first reply gives a result that looks
+// like a missing session (`error_during_execution`, 0 turns). A stopped phase is never one.
+describe('a resumed phase stopped before its first reply', () => {
+  const STOPPED_EARLY = `import { createInterface } from 'node:readline'
+createInterface({ input: process.stdin })
+  .on('line', (line) => {
+    const message = JSON.parse(line)
+    if (message.type === 'control_request')
+      process.stdout.write(JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, num_turns: 0, session_id: '00000000-0000-4000-8000-0000000000bb', usage: { input_tokens: 0, output_tokens: 0 }, total_cost_usd: 0 }) + '\\n')
+  })
+  .on('close', () => process.exit(1))
+`
+  it.each([
+    { name: 'a daemon stop', key: 'shutdown', stopped: 'shutdown' },
+    { name: 'a cancel', key: 'signal', stopped: 'cancelled' },
+  ] as const)('$name is not a missing session, and keeps the summary', async ({ key, stopped }) => {
+    const runDir = mkdtempSync(join(tmpdir(), 'rundir-'))
+    prepareRunDir(runDir)
+    const { api } = recordingApi()
+    const file = join(mkdtempSync(join(tmpdir(), 'claude-node-')), 'claude.mjs')
+    writeFileSync(file, STOPPED_EARLY)
+    const claude = join(mkdtempSync(join(tmpdir(), 'claude-')), 'claude')
+    writeFileSync(claude, `#!/bin/sh\nexec "${process.execPath}" "${file}" "$@"\n`)
+    chmodSync(claude, 0o755)
+    const controller = new AbortController()
+    controller.abort()
+    const record: PhaseRecord = {
+      runId: '00000000-0000-4000-8000-000000000001',
+      phaseId: '00000000-0000-4000-8000-0000000000aa',
+      phase: 'plan',
+      attempt: 1,
+      sessionId: '00000000-0000-4000-8000-0000000000bb',
+      baseline: {},
+      reported: {},
+      interrupted: false,
+      summary: 'the earlier summary',
+    }
+    const result = await continuePhase(
+      record,
+      'go on',
+      { worktree: tmpdir(), runDir, budgetUsd: null },
+      {
+        api,
+        sink: new EventSink(api, join(runDir, 'events.ndjson'), () => 't'),
+        claudeBin: claude,
+        boardUrl: 'http://127.0.0.1:1',
+        runnerCode: runnerCode(),
+        [key]: controller.signal,
+        timing: { pauseGraceMs: 200, stopGraceMs: 2_000, markerPollMs: 20 },
+      },
+    )
+    expect(result).toMatchObject({ stopped, sessionGone: false })
+    expect(result.record).toMatchObject({ interrupted: true, summary: 'the earlier summary' })
+  })
+})
+
 describe('startPhase with a binary that does not exist', () => {
   it('AC10: rejects with the start failure and retires the token it issued', async () => {
     const runDir = mkdtempSync(join(tmpdir(), 'rundir-'))
