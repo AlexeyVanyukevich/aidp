@@ -30,6 +30,33 @@ interface Row {
 }
 
 const ROWS: Row[] = [
+  {
+    name: 'a / entry covers the files under it',
+    input: {
+      committed: [
+        'tests/ui/__screenshots__/webkit/a-kit-1.png',
+        'tests/ui/weight.spec.ts',
+        'tests/ui/other.spec.ts',
+      ],
+      allowed: ['tests/ui/__screenshots__/webkit/', 'tests/ui/weight.spec.ts'],
+    },
+    expected: [{ path: 'tests/ui/other.spec.ts', reason: NOT_IN_PLAN, committed: true }],
+  },
+  {
+    name: 'an entry without / still matches exactly',
+    input: { committed: ['src/a.tsx'], allowed: ['src/a.ts'] },
+    expected: [{ path: 'src/a.tsx', reason: NOT_IN_PLAN, committed: true }],
+  },
+  {
+    name: 'a migration under a covered directory',
+    input: { committed: [MIGRATION], allowed: ['server/src/db/'] },
+    expected: [{ path: MIGRATION, reason: UNAPPROVED, committed: true }],
+  },
+  {
+    name: 'a secrets file under a covered directory',
+    input: { uncommitted: ['config/' + '.env.local'], allowed: ['config/'] },
+    expected: [{ path: 'config/' + '.env.local', reason: NOT_IN_PLAN, committed: false }],
+  },
   { name: 'an allowed path', input: { committed: ['src/retry.ts'] }, expected: [] },
   {
     name: 'an allowed non-ASCII path',

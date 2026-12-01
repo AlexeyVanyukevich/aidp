@@ -541,6 +541,62 @@ describe('the guard and the worktree', () => {
   })
 })
 
+describe('the guard and a / entry in the allowed list', () => {
+  const SHOTS = 'tests/ui/__screenshots__/webkit/'
+  interface Row {
+    name: string
+    allowedFiles: string[]
+    path: string
+    refusal: string | null
+  }
+  const ROWS: Row[] = [
+    {
+      name: 'a file under the directory',
+      allowedFiles: [SHOTS],
+      path: `${SHOTS}a-kit-1.png`,
+      refusal: null,
+    },
+    { name: 'a nested file', allowedFiles: [SHOTS], path: `${SHOTS}nested/b.png`, refusal: null },
+    {
+      name: 'a sibling with the same start',
+      allowedFiles: [SHOTS],
+      path: 'tests/ui/__screenshots__/webkit-old/c.png',
+      refusal: 'is not in the plan',
+    },
+    {
+      name: 'a path under an exact entry',
+      allowedFiles: ['src/a.ts'],
+      path: 'src/a.ts/x',
+      refusal: 'is not in the plan',
+    },
+    {
+      name: 'a migration under a covered directory',
+      allowedFiles: ['server/src/db/'],
+      path: 'server/src/db/migrations/0042_x.ts',
+      refusal: "needs the owner's approval",
+    },
+    {
+      name: 'a secrets file in a covered directory',
+      allowedFiles: ['config/'],
+      path: 'config/' + '.env',
+      refusal: 'files hold secrets',
+    },
+  ]
+  it.each(ROWS)('$name', (row) => {
+    const verdict = decide(edit(`/w/${row.path}`, 'Write'), {
+      phase: 'build',
+      allowedFiles: row.allowedFiles,
+      paused: false,
+      worktree: '/w',
+      cwd: '/w',
+      canonical: identity,
+      exists: () => false,
+    })
+    if (row.refusal === null) expect(verdict).toEqual({ allow: true })
+    else expect(verdict.allow ? '' : verdict.reason).toContain(row.refusal)
+  })
+})
+
 describe('the guard for a helper', () => {
   const help = () => ({ ...ctx('help', null) })
   it.each([

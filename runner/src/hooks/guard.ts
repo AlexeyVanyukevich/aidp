@@ -1,4 +1,5 @@
 import { isAbsolute, relative, resolve, sep, basename, dirname, posix } from 'node:path'
+import { ENV_FILE, isAllowed } from '../allowed-files.js'
 import { fenceMigration, sameMigrationContent } from '../migration-content.js'
 import { PHASES } from '../phases/agents.js'
 import { migrationOrder } from './migration-order.js'
@@ -141,8 +142,6 @@ function linkedVerdict(
   }
   return null
 }
-
-const ENV_FILE = /^\.env(\..*)?$/
 
 const FILE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 
@@ -335,7 +334,7 @@ export function decide(
     ctx.phase === 'build' &&
     ctx.allowedFiles !== null &&
     !approved &&
-    !ctx.allowedFiles.includes(relativePath)
+    !isAllowed(relativePath, ctx.allowedFiles)
   ) {
     return deny(
       `\`${relativePath}\` is not in the plan. If the work needs it, call request_approval with kind out_of_plan, the files, and why. Then end your turn.`,
