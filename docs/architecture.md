@@ -1551,6 +1551,16 @@ worktree through a symlink gets the verdict of its real form; a `.env` name is r
 form. A path with no canonical form is refused. When `BOARD_WORKTREE` is unset, empty or does not
 resolve, the guard refuses every tool call, naming the variable.
 
+An entry of the allowed list matches a path when it equals it, or when it ends with `/` and the
+path starts with it, so `tests/ui/__screenshots__/webkit/` covers every file under it. One runner
+function (`isAllowed`) does this for the guard, the post-`Bash` check and the files gate. A `/`
+entry never covers a migration, which still needs the owner's approval, or a `.env` file, whose
+name the guard refuses and the shared matcher never takes as covered. `save_plan` refuses a step
+file that names an existing directory in the run's worktree without the trailing `/`, and the
+worktree's root (`/`, `./`, `.`); `request_approval` kind `out_of_plan` refuses the same two on
+`files[i]` and opens nothing. A path that does not exist is taken as a file to be created. The
+plan's rendered text and the message after Allow write a `/` entry as "(every file under it)".
+
 _The files gate._ The guard checks only the file tools, so a change written through `Bash` (a
 script, `sed -i`) is checked afterwards, on what the worktree holds. In the `tests` stage, after
 the stage's fetch and setup (see "The tests stage on the current base") and before the rebase, the
@@ -1559,7 +1569,7 @@ changes: _committed_ is the net difference from the merge-base with `origin/<bas
 fetched (`git diff -z --name-only --no-renames`, so deletions and both sides of a rename count and
 a path restored to its fork-point content does not), _uncommitted_ is staged, unstaged and
 untracked paths, never ignored ones. Every listing runs with `-z`, so a path with non-ASCII
-characters or quotes comes back as stored. A path that is not in the run's allowed files, or is a
+characters or quotes comes back as stored. A path that no allowed entry matches (exactly, or as a `/` prefix), or is a
 migration the owner has not approved (even if the plan lists it), is a violation. With any, the
 runner writes `files-gate-report.md` in the run directory, does not run the test command, and sends Build round again with
 the failing report `files_gate` in the checkpoint; `handoffFor('build')` reads the report from
