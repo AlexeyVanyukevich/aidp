@@ -1,5 +1,8 @@
 import { realpathSync, statSync } from 'node:fs'
-import { posix, win32 } from 'node:path'
+import { samePath, trimPath } from '@board/platform'
+
+/** Two stored forms name one folder by the shared rules: case is ignored on Windows and macOS. */
+export { samePath }
 
 /** What a repository path is judged by: the OS's rules and its disk, injected for tests. */
 export interface PathRules {
@@ -22,18 +25,9 @@ export const realPathRules: PathRules = {
   },
 }
 
-const pathOf = (platform: NodeJS.Platform) => (platform === 'win32' ? win32 : posix)
-
 /** Absolute by the rules of the OS: a drive or UNC path on Windows, a path from `/` elsewhere. */
 function absolute(raw: string, platform: NodeJS.Platform): boolean {
   return platform === 'win32' ? /^([a-z]:[\\/]|[\\/]{2}[^\\/])/i.test(raw) : raw.startsWith('/')
-}
-
-/** A path with no trailing separator, unless it is a root. */
-function trimmed(path: string, platform: NodeJS.Platform): string {
-  const p = pathOf(platform)
-  const normal = p.normalize(path)
-  return normal.length > p.parse(normal).root.length ? normal.replace(/[\\/]+$/, '') : normal
 }
 
 /**
@@ -46,22 +40,13 @@ export function normalizeRepoPath(
   rules: PathRules,
 ): { reason: 'not_absolute' } | { path: string; directory: boolean } {
   if (!absolute(raw, rules.platform)) return { reason: 'not_absolute' }
-  const normal = trimmed(raw, rules.platform)
+  const normal = trimPath(raw, rules.platform)
   if (rules.stat(normal) !== 'directory') return { path: normal, directory: false }
   try {
-    return { path: trimmed(rules.realpath(normal), rules.platform), directory: true }
+    return { path: trimPath(rules.realpath(normal), rules.platform), directory: true }
   } catch {
     return { path: normal, directory: false }
   }
-}
-
-/** Whether two stored forms name one folder: case is ignored on Windows and macOS. */
-export function samePath(a: string, b: string, platform: NodeJS.Platform): boolean {
-  const fold = (p: string) => {
-    const t = trimmed(p, platform)
-    return platform === 'win32' || platform === 'darwin' ? t.toLowerCase() : t
-  }
-  return fold(a) === fold(b)
 }
 
 /**
