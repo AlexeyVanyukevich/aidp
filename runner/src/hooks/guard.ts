@@ -1,5 +1,13 @@
-import { isAbsolute, relative, resolve, sep, basename, dirname, posix } from 'node:path'
-import { ENV_FILE, isAllowed } from '../allowed-files.js'
+import { posix } from 'node:path'
+import {
+  absolutePath,
+  foldsCase,
+  isInside,
+  pathOf,
+  relativeInside,
+  samePath,
+} from '@board/platform'
+import { isAllowed } from '../allowed-files.js'
 import { fenceMigration, sameMigrationContent } from '../migration-content.js'
 import { PHASES } from '../phases/agents.js'
 import { migrationOrder } from './migration-order.js'
@@ -101,7 +109,12 @@ export const PR_DIFF = 'pr.diff'
 /** The file beside it that holds the pull request run's test output. */
 export const PR_TEST_OUTPUT = 'pr-test-output.txt'
 
-const within = (base: string, path: string) => path === base || path.startsWith(base + sep)
+/**
+ * How the guard reads a path a call names: Git Bash's spelling read on Windows, made absolute
+ * against the call's directory, then canonical (`ctx.canonical`). Null when it has no canonical
+ * form, which every check refuses: the guard fails closed.
+ */
+type Resolve = (raw: string) => string | null
 
 /** Whether `command` names `base` as a whole path, not as the start of a longer name. */
 function mentions(command: string, base: string): boolean {
@@ -115,7 +128,8 @@ function mentions(command: string, base: string): boolean {
 function linkedVerdict(
   input: { tool_name: string; tool_input: Record<string, unknown> },
   linked: LinkedPath[],
-  cwd: string,
+  read: Resolve,
+  platform: NodeJS.Platform,
 ): Verdict | null {
   const pointer = (l: LinkedPath) =>
     `${l.key}'s working copy is not for runs to use; read its checkout at ${l.path}`
@@ -130,13 +144,18 @@ function linkedVerdict(
     ? [input.tool_input.file_path, input.tool_input.path, input.tool_input.pattern]
     : [input.tool_input.file_path, input.tool_input.notebook_path]
   for (const raw of candidates) {
-    if (typeof raw !== 'string' || (isRead && !isAbsolute(raw) && raw === input.tool_input.pattern))
+    if (
+      typeof raw !== 'string' ||
+      (isRead && raw === input.tool_input.pattern && !absoluteSpelling(raw, platform))
+    )
       continue
-    const absolute = isAbsolute(raw) ? resolve(raw) : resolve(cwd, raw)
+    const path = read(raw)
+    if (path === null) return unresolved(raw)
+    const named = (base: string) => isInside(read(base) ?? base, path, platform)
     for (const l of linked) {
       if (isRead) {
-        if (within(l.repo_path, absolute)) return deny(pointer(l))
-      } else if (within(l.path, absolute) || within(l.repo_path, absolute)) {
+        if (named(l.repo_path)) return deny(pointer(l))
+      } else if (named(l.path) || named(l.repo_path)) {
         return deny(
           `${l.key} is a linked project: its repository is read-only, and a run never changes it`,
         )
@@ -145,6 +164,26 @@ function linkedVerdict(
   }
   return null
 }
+
+/** Whether `raw` is an absolute path on the platform, Git Bash's `/d/…` included. */
+function absoluteSpelling(raw: string, platform: NodeJS.Platform): boolean {
+  return pathOf(platform).isAbsolute(raw) || /^\/[a-zA-Z](?:\/|$)/.test(raw)
+}
+
+/** The refusal of a path that has no canonical form: the guard cannot tell where it leads. */
+const unresolved = (raw: string): Verdict =>
+  deny(`the path \`${raw}\` cannot be resolved to a real location`)
+
+/**
+ * `.env` and `.env.<anything>` but the `.env.example` template, as `ENV_FILE` has it, ignoring case
+ * on Windows and macOS. The template is still written only when the plan lists it by name.
+ */
+const envFile = (platform: NodeJS.Platform) =>
+  foldsCase(platform) ? /^\.env(?!\.example$)(\..*)?$/i : /^\.env(?!\.example$)(\..*)?$/
+
+/** A file name as Windows writes it: trailing dots and spaces are dropped there. */
+const writtenName = (name: string, platform: NodeJS.Platform) =>
+  platform === 'win32' ? name.replace(/[. ]+$/, '') : name
 
 const FILE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 
@@ -157,9 +196,13 @@ function deny(reason: string): Verdict {
   return { allow: false, reason }
 }
 
-/** A path with a `migrations` segment whose file name does not start with `index.` (a registry). */
-export function isMigration(relativePath: string): boolean {
-  const segments = relativePath.split('/')
+/**
+ * A path with a `migrations` segment whose file name does not start with `index.` (a registry).
+ * On Windows and macOS the segment and the name are compared ignoring case, as their disks do.
+ */
+export function isMigration(relativePath: string, platform: NodeJS.Platform): boolean {
+  const fold = (text: string) => (foldsCase(platform) ? text.toLowerCase() : text)
+  const segments = relativePath.split('/').map(fold)
   return segments.includes('migrations') && !(segments.at(-1) ?? '').startsWith('index.')
 }
 
@@ -169,6 +212,10 @@ function migrationReason(path: string, exists: boolean): string {
 
 function contentReason(path: string, content: string): string {
   return `the content differs from the version the owner approved for the migration \`${path}\`. Write that version exactly, with a single Write, or ask again with kind migration and the whole new file. The approved version:\n\n${fenceMigration(content)}`
+}
+
+function spellingReason(approved: string): string {
+  return `the approved migration is \`${approved}\`; write it at exactly that path, in that case, with a single Write of the approved content.`
 }
 
 function editReason(path: string): string {
@@ -192,32 +239,59 @@ const READ_PATH_KEYS = ['file_path', 'path', 'notebook_path'] as const
  */
 function savedResultsVerdict(
   input: { tool_name: string; tool_input: Record<string, unknown> },
-  ctx: { configDir?: string; transcriptPath?: string; cwd: string },
+  ctx: { configDir?: string; transcriptPath?: string; platform: NodeJS.Platform },
+  read: Resolve,
 ): Verdict | null {
   if (ctx.configDir === undefined || !READ_TOOLS.has(input.tool_name)) return null
-  const projects = resolve(ctx.configDir, 'projects')
-  const abs = (raw: string) => (isAbsolute(raw) ? resolve(raw) : resolve(ctx.cwd, raw))
+  const p = pathOf(ctx.platform)
+  // Both sides canonical: no other case, short name or symlink reaches another session's files.
+  const projects = read(p.join(ctx.configDir, 'projects'))
   const own =
     ctx.transcriptPath === undefined
       ? null
-      : resolve(dirname(ctx.transcriptPath), basename(ctx.transcriptPath, '.jsonl'), 'tool-results')
+      : read(
+          p.join(
+            p.dirname(ctx.transcriptPath),
+            p.basename(ctx.transcriptPath, '.jsonl'),
+            'tool-results',
+          ),
+        )
   const refusal = deny(
     'only your own session’s saved tool results can be read, and only with Read, not Grep or Glob',
   )
+  const under = (raw: string): boolean | null => {
+    const path = read(raw)
+    if (path === null || projects === null) return null
+    return isInside(projects, path, ctx.platform)
+  }
   const tool = input.tool_input
   if (input.tool_name === 'Read') {
     const raw = tool.file_path
-    if (typeof raw !== 'string' || !within(projects, abs(raw))) return null
-    return own !== null && within(own, abs(raw)) ? { allow: true } : refusal
+    if (typeof raw !== 'string') return null
+    const inProjects = under(raw)
+    if (inProjects === null) return unresolved(raw)
+    if (!inProjects) return null
+    const path = read(raw)
+    return own !== null && path !== null && isInside(own, path, ctx.platform)
+      ? { allow: true }
+      : refusal
   }
   const pattern = tool.pattern
   const paths = [
     tool.path,
-    input.tool_name === 'Glob' && typeof pattern === 'string' && isAbsolute(pattern)
+    input.tool_name === 'Glob' &&
+    typeof pattern === 'string' &&
+    absoluteSpelling(pattern, ctx.platform)
       ? pattern
       : undefined,
   ]
-  return paths.some((raw) => typeof raw === 'string' && within(projects, abs(raw))) ? refusal : null
+  for (const raw of paths) {
+    if (typeof raw !== 'string') continue
+    const inProjects = under(raw)
+    if (inProjects === null) return unresolved(raw)
+    if (inProjects) return refusal
+  }
+  return null
 }
 
 export function decide(
@@ -247,6 +321,8 @@ export function decide(
     configDir?: string
     /** The hook input's `transcript_path`: where the session's saved results are found. */
     transcriptPath?: string
+    /** Whose rules paths are judged by: the OS the runner is on (`process.platform`). */
+    platform: NodeJS.Platform
   },
 ): Verdict {
   // Turned off for every process (CLAUDE_CODE_USE_POWERSHELL_TOOL=0); were it there, its commands
@@ -254,17 +330,28 @@ export function decide(
   if (input.tool_name === 'PowerShell')
     return deny('Only Bash runs commands in a run; the PowerShell tool is not allowed.')
   if (ctx.paused) return deny('The run is paused; end your turn.')
-  const saved = savedResultsVerdict(input, ctx)
+  const platform = ctx.platform
+  const read: Resolve = (raw) => ctx.canonical(absolutePath(raw, ctx.cwd, platform))
+  const saved = savedResultsVerdict(input, ctx, read)
   if (saved !== null) return saved
-  const prDiff = ctx.runDir === undefined ? null : resolve(ctx.runDir, PR_DIFF)
-  const prFiles = ctx.runDir === undefined ? [] : [prDiff, resolve(ctx.runDir, PR_TEST_OUTPUT)]
-  const named = (key: (typeof READ_PATH_KEYS)[number]) => {
-    const raw = input.tool_input[key]
-    return typeof raw === 'string' ? (isAbsolute(raw) ? resolve(raw) : resolve(ctx.cwd, raw)) : null
-  }
-  if (ctx.phase !== 'help' && READ_TOOLS.has(input.tool_name)) {
-    if (READ_PATH_KEYS.some((key) => prFiles.includes(named(key))))
-      return deny('pr.diff is for a pull request review only; so is pr-test-output.txt')
+  // The run directory's pull request files, read only by a pull request review.
+  const prFiles =
+    ctx.runDir === undefined
+      ? []
+      : [PR_DIFF, PR_TEST_OUTPUT].map((name) => read(pathOf(platform).join(ctx.runDir!, name)))
+  const isPrFile = (path: string) =>
+    prFiles.some((file) => file !== null && samePath(path, file, platform))
+  if (ctx.phase !== 'help' && ctx.runDir !== undefined && READ_TOOLS.has(input.tool_name)) {
+    // Without the files' place, no read can be told apart from them: the guard fails closed.
+    if (prFiles.some((file) => file === null)) return unresolved(ctx.runDir)
+    for (const key of READ_PATH_KEYS) {
+      const raw = input.tool_input[key]
+      if (typeof raw !== 'string') continue
+      const path = read(raw)
+      if (path === null) return unresolved(raw)
+      if (isPrFile(path))
+        return deny('pr.diff is for a pull request review only; so is pr-test-output.txt')
+    }
   }
   if (ctx.phase === 'help') {
     if (!HELP_TOOLS.has(input.tool_name))
@@ -272,13 +359,13 @@ export function decide(
     for (const key of READ_PATH_KEYS) {
       const raw = input.tool_input[key]
       if (typeof raw !== 'string') continue
-      const absolute = isAbsolute(raw) ? resolve(raw) : resolve(ctx.cwd, raw)
+      const path = read(raw)
+      if (path === null) return unresolved(raw)
       // Exactly the diff and test output files of a pull request review, and nothing else of the run directory.
-      if (prFiles.includes(absolute) && (input.tool_name === 'Read' || input.tool_name === 'Grep'))
-        continue
+      if (isPrFile(path) && (input.tool_name === 'Read' || input.tool_name === 'Grep')) continue
       // The helper's working directory, and the linked checkouts its `linked.json` lists.
       const roots = [ctx.cwd, ...(ctx.linked ?? []).map((l) => l.path)]
-      if (!roots.some((root) => within(root, absolute)))
+      if (!roots.some((root) => isInside(read(root) ?? root, path, platform)))
         return deny('this path is outside the worktree')
     }
     return { allow: true }
@@ -286,7 +373,7 @@ export function decide(
   // The model asks for the background itself (slice 3 spec, §3, fact 3).
   if (BACKGROUND_TOOLS.has(input.tool_name) && input.tool_input.run_in_background === true)
     return deny(BACKGROUND)
-  const linkedRefusal = linkedVerdict(input, ctx.linked ?? [], ctx.cwd)
+  const linkedRefusal = linkedVerdict(input, ctx.linked ?? [], read, platform)
   if (linkedRefusal !== null) return linkedRefusal
   if (input.tool_name === 'Bash') {
     const command = typeof input.tool_input.command === 'string' ? input.tool_input.command : ''
@@ -298,16 +385,27 @@ export function decide(
   if (!FILE_TOOLS.has(input.tool_name)) return { allow: true }
   const raw = input.tool_input.file_path ?? input.tool_input.notebook_path
   if (typeof raw !== 'string') return { allow: true }
-  const absolute = isAbsolute(raw) ? resolve(raw) : resolve(ctx.cwd, raw)
+  const absolute = absolutePath(raw, ctx.cwd, platform)
+  // A `:` after the drive names a stream (`.env::$DATA`) or worse: never a plain file.
+  if (platform === 'win32' && absolute.slice(2).includes(':')) return unresolved(raw)
   const canonical = ctx.canonical(absolute)
-  if (canonical === null) return deny(`the path \`${raw}\` cannot be resolved to a real location`)
-  const inside = relative(ctx.worktree, canonical)
-  if (inside.startsWith('..') || isAbsolute(inside))
-    return deny('this path is outside the worktree')
-  if (ENV_FILE.test(basename(absolute)) || ENV_FILE.test(basename(canonical)))
+  if (canonical === null) return unresolved(raw)
+  const relativePath = relativeInside(ctx.worktree, canonical, platform)
+  if (relativePath === null) return deny('this path is outside the worktree')
+  const p = pathOf(platform)
+  const env = envFile(platform)
+  if (
+    [p.basename(absolute), p.basename(canonical)].some((name) =>
+      env.test(writtenName(name, platform)),
+    )
+  )
     return deny('.env files hold secrets and are off limits')
-  const relativePath = inside.split(sep).join('/')
-  const approvedEntry = (ctx.approvedMigrations ?? []).find((entry) => entry.path === relativePath)
+  // Recognised in any case where the platform ignores case; written only in the approved one.
+  const approvedEntry = (ctx.approvedMigrations ?? []).find((entry) =>
+    samePath(entry.path, relativePath, platform),
+  )
+  if (approvedEntry !== undefined && approvedEntry.path !== relativePath)
+    return deny(spellingReason(approvedEntry.path))
   const approved = approvedEntry !== undefined
   if (approvedEntry !== undefined && ctx.phase === 'build') {
     if (input.tool_name !== 'Write') return deny(editReason(relativePath))
@@ -316,7 +414,7 @@ export function decide(
       return deny(contentReason(relativePath, approvedEntry.content))
     return { allow: true }
   }
-  if (isMigration(relativePath) && !approved) {
+  if (isMigration(relativePath, platform) && !approved) {
     const exists = ctx.exists(canonical)
     if (ctx.phase === 'build') {
       if (!exists && ctx.migrationSiblings !== undefined) {

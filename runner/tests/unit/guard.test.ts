@@ -1,3 +1,4 @@
+import { canonicalPath, foldsCase } from '@board/platform'
 import { describe, expect, it } from 'vitest'
 import { HELP_TOOLS, decide, denyOutput } from '../../src/hooks/guard.js'
 import { PHASES } from '../../src/phases/agents.js'
@@ -16,11 +17,12 @@ const ctx = (
   worktree: CWD,
   canonical: identity,
   exists: (path: string) => path !== '/work/run-1/db/migrations/002_new.ts',
+  platform: 'linux' as const,
 })
 const bash = (command: string) => ({ tool_name: 'Bash', tool_input: { command } })
 const edit = (file_path: string, tool_name = 'Edit') => ({ tool_name, tool_input: { file_path } })
 
-describe('the guard', () => {
+describe('the guard, on Linux', () => {
   // AC14: the PowerShell tool is turned off for every process; were it there, its commands would
   // pass every rule written for Bash.
   it.each(['spec', 'plan', 'build', 'verify', 'help', 'title', 'rephrase'])(
@@ -132,6 +134,7 @@ describe('the guard', () => {
       worktree: CWD,
       canonical: identity,
       exists: (path: string) => !path.endsWith('004_x.ts'),
+      platform: 'linux' as const,
     })
     const reason = (verdict: ReturnType<typeof decide>) => (verdict.allow ? '' : verdict.reason)
 
@@ -212,6 +215,7 @@ describe('the guard', () => {
         worktree: CWD,
         canonical: identity,
         exists: (path: string) => path.endsWith('005_plan_kept_from.ts'),
+        platform: 'linux' as const,
         migrationSiblings: (dir: string) =>
           dir === DIR
             ? ['004_setup_command.ts', '005_plan_kept_from.ts', '006_project_links.ts']
@@ -331,7 +335,7 @@ describe('the guard', () => {
 })
 
 // A linked project's checkout is read-only, and its working copy is not the run's to touch.
-describe('the guard and linked projects', () => {
+describe('the guard and linked projects, on Linux', () => {
   const ZLC = { key: 'ZLC', repo_path: '/repos/zellige', path: '/home/worktrees/run-1-linked/ZLC' }
   const linkedCtx = (phase = 'build') => ({ ...ctx(phase), linked: [ZLC] })
   const read = (tool_name: string, file_path: string) => ({
@@ -400,7 +404,7 @@ describe('the guard and linked projects', () => {
 })
 
 // AC7–AC13: the worktree, the tool's directory and the canonical form are three separate things.
-describe('the guard and the worktree', () => {
+describe('the guard and the worktree, on Linux', () => {
   const reasonOf = (verdict: ReturnType<typeof decide>) => (verdict.allow ? '' : verdict.reason)
   const under = (from: string, to: string) => (p: string) =>
     p === from || p.startsWith(`${from}/`) ? to + p.slice(from.length) : p
@@ -418,6 +422,7 @@ describe('the guard and the worktree', () => {
     cwd: over.cwd ?? '/w/runner',
     canonical: over.canonical ?? identity,
     exists: () => false,
+    platform: 'linux' as const,
     ...(over.linked === undefined ? {} : { linked: over.linked }),
     ...(over.migrationSiblings === undefined ? {} : { migrationSiblings: over.migrationSiblings }),
   })
@@ -614,6 +619,7 @@ describe('the guard and a / entry in the allowed list', () => {
       cwd: '/w',
       canonical: identity,
       exists: () => false,
+      platform: 'linux',
     })
     if (row.refusal === null) expect(verdict).toEqual({ allow: true })
     else expect(verdict.allow ? '' : verdict.reason).toContain(row.refusal)
@@ -636,6 +642,7 @@ describe('the guard and the .env.example template', () => {
       cwd: '/w',
       canonical,
       exists: () => false,
+      platform: 'linux',
     })
   const notebook = (path: string): Input => ({
     tool_name: 'NotebookEdit',
@@ -682,7 +689,7 @@ describe('the guard and the .env.example template', () => {
   })
 })
 
-describe('the guard for a helper', () => {
+describe('the guard for a helper, on Linux', () => {
   const help = () => ({ ...ctx('help', null) })
   it.each([
     ['Write', { file_path: 'src/a.ts' }],
@@ -754,7 +761,7 @@ describe('the guard for a helper', () => {
   })
 })
 
-describe('the guard for saved results', () => {
+describe('the guard for saved results, on Linux', () => {
   interface Row {
     name: string
     config?: string
@@ -841,7 +848,7 @@ describe('the guard for saved results', () => {
   })
 })
 
-describe('the guard and the Verify files', () => {
+describe('the guard and the Verify files, on Linux', () => {
   const RUN_DIR = '/home/runs/run-1'
   const T = '/cfg/projects/p/S.jsonl'
   const rows: {
@@ -909,7 +916,7 @@ describe('the guard and the Verify files', () => {
   })
 })
 
-describe('the guard and pr.diff', () => {
+describe('the guard and pr.diff, on Linux', () => {
   const RUN_DIR = '/home/runs/help-1'
   const rows: {
     name: string
@@ -1050,5 +1057,311 @@ describe('the guard and pr.diff', () => {
       decide({ tool_name: tool, tool_input: input }, { ...ctx(phase, null), runDir: RUN_DIR })
         .allow,
     ).toBe(allow)
+  })
+})
+
+/**
+ * The canonical form of a path on a disk: the folders that exist, as the disk holds them, found in
+ * any case where the platform ignores it, with aliases (a short name, a symlink) mapped to the
+ * folder they reach.
+ */
+function diskOf(
+  platform: NodeJS.Platform,
+  folders: readonly string[],
+  aliases: Record<string, string> = {},
+) {
+  const fold = (p: string) => (foldsCase(platform) ? p.toLowerCase() : p)
+  const held = new Map(folders.map((f) => [fold(f), f]))
+  const realpath = (path: string): string => {
+    let long = path
+    for (const [alias, real] of Object.entries(aliases))
+      if (fold(long).startsWith(fold(alias))) long = real + long.slice(alias.length)
+    const found = held.get(fold(long))
+    if (found === undefined) throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' })
+    return found
+  }
+  return (path: string) => canonicalPath(path, { platform, realpath })
+}
+
+type Os = 'win32' | 'darwin' | 'linux'
+const WIN_WT = 'D:\\wt\\run-1'
+const DISKS: Record<
+  Os,
+  { worktree: string; folders: string[]; migrations: string; aliases: Record<string, string> }
+> = {
+  win32: {
+    worktree: WIN_WT,
+    folders: ['D:\\', 'D:\\wt', WIN_WT, `${WIN_WT}\\src`, `${WIN_WT}\\db`, 'D:\\elsewhere'],
+    migrations: `${WIN_WT}\\db\\migrations`,
+    aliases: { 'D:\\wt\\RUN-1~1': WIN_WT },
+  },
+  darwin: {
+    worktree: '/Users/u/wt',
+    folders: ['/', '/Users', '/Users/u', '/Users/u/wt', '/Users/u/wt/src', '/Users/u/wt/db'],
+    migrations: '/Users/u/wt/db/migrations',
+    aliases: {},
+  },
+  linux: {
+    worktree: '/home/u/wt',
+    folders: ['/', '/home', '/home/u', '/home/u/wt', '/home/u/wt/src', '/home/u/wt/db'],
+    migrations: '/home/u/wt/db/migrations',
+    aliases: {},
+  },
+}
+
+/** A Build on `platform`'s disk, its worktree there, and `db/migrations` there when asked. */
+const onOs = (
+  platform: Os,
+  over: {
+    allowedFiles?: string[]
+    approvedMigrations?: { path: string; content: string }[]
+    migrationsExist?: boolean
+    folders?: string[]
+    aliases?: Record<string, string>
+  } = {},
+) => {
+  const disk = DISKS[platform]
+  const folders = [
+    ...disk.folders,
+    ...(over.migrationsExist === true ? [disk.migrations] : []),
+    ...(over.folders ?? []),
+  ]
+  return {
+    phase: 'build',
+    allowedFiles: over.allowedFiles ?? ['src/a.ts'],
+    approvedMigrations: over.approvedMigrations ?? [],
+    paused: false,
+    cwd: disk.worktree,
+    worktree: disk.worktree,
+    canonical: diskOf(platform, folders, { ...disk.aliases, ...over.aliases }),
+    exists: () => false,
+    platform,
+  }
+}
+const writeOf = (file_path: string, content = 'x\n') => ({
+  tool_name: 'Write',
+  tool_input: { file_path, content },
+})
+const reasonOf = (verdict: ReturnType<typeof decide>) => (verdict.allow ? '' : verdict.reason)
+const SECRETS = '.env files hold secrets'
+
+// AC3: a secrets file in any spelling the OS writes as one.
+describe('the guard and secrets files, by OS', () => {
+  it.each<{ platform: Os; path: string; refusal: string | null }>([
+    { platform: 'win32', path: '.ENV', refusal: SECRETS },
+    { platform: 'win32', path: '.Env.local', refusal: SECRETS },
+    { platform: 'win32', path: 'src\\.ENV.production', refusal: SECRETS },
+    { platform: 'win32', path: '.env ', refusal: SECRETS },
+    { platform: 'win32', path: '.env.', refusal: SECRETS },
+    { platform: 'win32', path: '.env::$DATA', refusal: 'cannot be resolved' },
+    { platform: 'win32', path: '.envrc', refusal: null },
+    { platform: 'darwin', path: '.ENV', refusal: SECRETS },
+    { platform: 'darwin', path: '.Env.local', refusal: SECRETS },
+    { platform: 'darwin', path: '.envrc', refusal: null },
+    { platform: 'linux', path: '.ENV', refusal: null },
+    { platform: 'linux', path: '.env', refusal: SECRETS },
+  ])('$platform: a Write of `$path`, refused: $refusal', ({ platform, path, refusal }) => {
+    const verdict = decide(writeOf(path), onOs(platform, { allowedFiles: [path.trim()] }))
+    if (refusal === null) expect(verdict).toEqual({ allow: true })
+    else expect(reasonOf(verdict)).toContain(refusal)
+  })
+})
+
+// AC4: a migration is one in any case the OS ignores, and is written in the approved case.
+describe('the guard and migrations, by OS', () => {
+  const APPROVED = 'export const up = 1\n'
+  const approval = [{ path: 'db/migrations/003_new.ts', content: APPROVED }]
+  it.each<Os>(['win32', 'darwin'])(
+    '%s: a new migration in another case asks for approval by its disk path',
+    (platform) => {
+      const verdict = decide(
+        writeOf('db/Migrations/003_new.ts'),
+        onOs(platform, { allowedFiles: [], migrationsExist: true }),
+      )
+      expect(reasonOf(verdict)).toContain('creating the migration `db/migrations/003_new.ts`')
+      expect(reasonOf(verdict)).toContain('kind migration')
+    },
+  )
+  it.each<Os>(['win32', 'darwin'])(
+    '%s: the approved migration, named in another case of an existing folder, is written',
+    (platform) => {
+      const verdict = decide(
+        writeOf('db/MIGRATIONS/003_new.ts', APPROVED),
+        onOs(platform, { allowedFiles: [], approvedMigrations: approval, migrationsExist: true }),
+      )
+      expect(verdict).toEqual({ allow: true })
+    },
+  )
+  it.each<{ platform: Os; path: string }>([
+    { platform: 'win32', path: 'db/MIGRATIONS/003_new.ts' },
+    { platform: 'win32', path: 'db/migrations/003_NEW.ts' },
+    { platform: 'darwin', path: 'db/MIGRATIONS/003_new.ts' },
+    { platform: 'darwin', path: 'db/migrations/003_NEW.ts' },
+  ])(
+    '$platform: `$path`, with no folder yet to give it the approved case, is refused',
+    ({ platform, path }) => {
+      const verdict = decide(
+        writeOf(path, APPROVED),
+        onOs(platform, { allowedFiles: [], approvedMigrations: approval }),
+      )
+      expect(reasonOf(verdict)).toContain('`db/migrations/003_new.ts`')
+      expect(reasonOf(verdict)).toContain('in that case')
+    },
+  )
+})
+
+// AC5: every spelling Windows and Git Bash give one file is that file.
+describe('the guard and the worktree, on Windows', () => {
+  it.each<{ path: string; refusal: string | null }>([
+    { path: 'src/a.ts', refusal: null },
+    { path: '/d/wt/run-1/src/a.ts', refusal: null },
+    { path: 'd:/WT/run-1/src/a.ts', refusal: null },
+    { path: 'D:\\wt\\RUN-1~1\\src\\a.ts', refusal: null },
+    { path: '/d/wt/run-1/src/b.ts', refusal: '`src/b.ts` is not in the plan' },
+    { path: '/d/elsewhere/a.ts', refusal: 'outside the worktree' },
+    { path: 'D:\\wt\\run-10\\src\\a.ts', refusal: 'outside the worktree' },
+  ])('an Edit of `$path`, refused: $refusal', ({ path, refusal }) => {
+    const verdict = decide(edit(path), onOs('win32'))
+    if (refusal === null) expect(verdict).toEqual({ allow: true })
+    else expect(reasonOf(verdict)).toContain(refusal)
+  })
+})
+
+// AC6 (AIDP-126): saved results are judged at their canonical place, so another case, a short
+// name or a symlink reaches no other session's files.
+describe('the guard for saved results, by OS', () => {
+  const CONFIGS: Record<Os, { config: string; link: string; root: string[] }> = {
+    win32: {
+      config: 'C:\\Users\\u\\.claude',
+      link: 'C:\\link',
+      root: ['C:\\', 'C:\\Users', 'C:\\Users\\u'],
+    },
+    darwin: { config: '/Users/u/.claude', link: '/tmp/link', root: [] },
+    linux: { config: '/home/u/.claude', link: '/tmp/link', root: [] },
+  }
+  const savedCtx = (platform: Os) => {
+    const { config, link, root } = CONFIGS[platform]
+    const p = platform === 'win32' ? '\\' : '/'
+    const projects = `${config}${p}projects${p}p`
+    const folders = [
+      ...root,
+      config,
+      `${config}${p}projects`,
+      projects,
+      `${projects}${p}S`,
+      `${projects}${p}S${p}tool-results`,
+      `${projects}${p}OTHER`,
+      `${projects}${p}OTHER${p}tool-results`,
+    ]
+    return {
+      ...onOs(platform, { folders, aliases: { [link]: `${projects}${p}OTHER` } }),
+      allowedFiles: null,
+      configDir: config,
+      transcriptPath: `${projects}${p}S.jsonl`,
+    }
+  }
+  it.each<{ name: string; platform: Os; path: string; allow: boolean }>([
+    {
+      name: "another session's file, the config folder in another case",
+      platform: 'win32',
+      path: 'c:\\users\\U\\.CLAUDE\\projects\\p\\OTHER\\tool-results\\x.txt',
+      allow: false,
+    },
+    {
+      name: 'its own file in another case',
+      platform: 'win32',
+      path: 'c:\\users\\u\\.Claude\\Projects\\P\\s\\Tool-Results\\x.txt',
+      allow: true,
+    },
+    {
+      name: 'its own file in Git Bash spelling',
+      platform: 'win32',
+      path: '/c/Users/u/.claude/projects/p/S/tool-results/x.txt',
+      allow: true,
+    },
+    {
+      name: "another session's file through a link",
+      platform: 'win32',
+      path: 'C:\\link\\tool-results\\x.txt',
+      allow: false,
+    },
+    {
+      name: "another session's file, the config folder in another case",
+      platform: 'darwin',
+      path: '/users/U/.CLAUDE/projects/p/OTHER/tool-results/x.txt',
+      allow: false,
+    },
+    {
+      name: 'its own file in another case',
+      platform: 'darwin',
+      path: '/users/u/.Claude/Projects/P/s/Tool-Results/x.txt',
+      allow: true,
+    },
+    {
+      name: "another session's file through a symlink",
+      platform: 'darwin',
+      path: '/tmp/link/tool-results/x.txt',
+      allow: false,
+    },
+    {
+      name: "another session's file through a symlink",
+      platform: 'linux',
+      path: '/tmp/link/tool-results/x.txt',
+      allow: false,
+    },
+    {
+      name: 'its own file',
+      platform: 'linux',
+      path: '/home/u/.claude/projects/p/S/tool-results/x.txt',
+      allow: true,
+    },
+  ])('$platform: a Read of $name, allowed: $allow', ({ platform, path, allow }) => {
+    const verdict = decide(
+      { tool_name: 'Read', tool_input: { file_path: path } },
+      savedCtx(platform),
+    )
+    expect(verdict.allow).toBe(allow)
+  })
+})
+
+// The guard fails closed: a path it cannot place is refused by every rule that reads one.
+describe('the guard and a path with no canonical form, on Linux', () => {
+  const none = { ...ctx('build', null), canonical: () => null }
+  const linked = [{ key: 'ZLC', repo_path: '/repos/zlc', path: '/w/linked/ZLC' }]
+  it.each<{ name: string; tool: string; input: Record<string, unknown>; over: object }>([
+    {
+      name: 'a Read, with saved results',
+      tool: 'Read',
+      input: { file_path: '/x/a' },
+      over: { configDir: '/cfg', transcriptPath: '/cfg/projects/p/S.jsonl' },
+    },
+    {
+      name: 'a Grep, with saved results',
+      tool: 'Grep',
+      input: { path: '/x' },
+      over: { configDir: '/cfg', transcriptPath: '/cfg/projects/p/S.jsonl' },
+    },
+    {
+      name: 'a Read, with linked projects',
+      tool: 'Read',
+      input: { file_path: '/x/a' },
+      over: { linked },
+    },
+    {
+      name: 'a Read by a helper',
+      tool: 'Read',
+      input: { file_path: '/x/a' },
+      over: { phase: 'help' },
+    },
+    { name: 'an Edit', tool: 'Edit', input: { file_path: '/x/a' }, over: {} },
+    {
+      name: 'a Read in Verify, beside a run directory',
+      tool: 'Read',
+      input: { file_path: '/home/runs/run-1/pr.diff' },
+      over: { phase: 'verify', runDir: '/home/runs/run-1' },
+    },
+  ])('refuses $name', ({ tool, input, over }) => {
+    const verdict = decide({ tool_name: tool, tool_input: input }, { ...none, ...over })
+    expect(reasonOf(verdict)).toContain('cannot be resolved')
   })
 })

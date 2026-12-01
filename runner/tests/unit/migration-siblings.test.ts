@@ -52,6 +52,7 @@ describe('reading a migration directory’s siblings', () => {
         worktree: work,
         canonical: (path) => path,
         exists: () => false,
+        platform: process.platform,
         migrationSiblings: (dir) => readMigrationSiblings(work, 'main', dir),
       },
     )

@@ -203,8 +203,9 @@ async function check(): Promise<void> {
         ? { transcriptPath: input.transcript_path }
         : {}),
       worktree: worktree.path,
-      canonical: canonicalPath,
+      canonical: (path) => canonicalPath(path),
       exists: existsSync,
+      platform: process.platform,
       migrationSiblings: (directory) => readMigrationSiblings(worktree.path, base, directory),
     },
   )

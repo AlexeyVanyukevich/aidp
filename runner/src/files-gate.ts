@@ -72,7 +72,7 @@ export function violationsOf(changes: Changes): Violation[] {
     const reason: Reason | null =
       !isAllowed(path, changes.allowed) && content === undefined
         ? 'not in the plan'
-        : isMigration(path) && content === undefined
+        : isMigration(path, process.platform) && content === undefined
           ? 'a migration the owner has not approved'
           : content !== undefined &&
               (differs(content, changes.worktreeFiles?.[path]) ||
