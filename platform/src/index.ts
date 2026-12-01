@@ -1,9 +1,11 @@
 // What the server and the runner both need to know about the OS they run on: how a program and a
-// project's shell are found, and how paths are spelled, compared and made canonical.
+// project's shell are found, how paths are spelled, compared and made canonical, and how a
+// process is described and ended.
 //
 // One file with no relative imports, in syntax Node's type stripping can erase: every loader the
 // repository uses — tsx, vitest, tsc, and plain Node following the workspace link — takes it as
 // it is.
+import { spawnSync } from 'node:child_process'
 import { accessSync, constants, statSync } from 'node:fs'
 import { isAbsolute, join, posix, win32 } from 'node:path'
 
@@ -352,3 +354,129 @@ export function canonicalPath(path: string, disk: PathDisk): string | null {
     existing = parent
   }
 }
+
+/**
+ * How the process rules reach the OS: a program run with its arguments and no shell, and a
+ * signal sent. Injected, so their datasets run on any OS.
+ */
+export interface ProcessHost {
+  /** Runs `command` with `args`, no shell; never throws. A program that cannot start: status null. */
+  run(
+    command: string,
+    args: string[],
+    env?: NodeJS.ProcessEnv,
+  ): { status: number | null; stdout: string }
+  /** Sends `signal` (0 asks only); false when there is no such process. */
+  kill(pid: number, signal: NodeJS.Signals | 0): boolean
+}
+
+/** This machine. */
+export const nodeHost: ProcessHost = {
+  run: (command, args, env) => {
+    const result = spawnSync(command, args, {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 15_000,
+      ...(env === undefined ? {} : { env }),
+    })
+    return { status: result.status, stdout: result.stdout ?? '' }
+  },
+  kill: (pid, signal) => {
+    try {
+      process.kill(pid, signal)
+      return true
+    } catch (error) {
+      // EPERM: there is such a process, only not ours to signal.
+      return (error as NodeJS.ErrnoException).code === 'EPERM'
+    }
+  },
+}
+
+/** Whether a process with this pid exists. */
+export function isAlive(pid: number, host: ProcessHost): boolean {
+  return host.kill(pid, 0)
+}
+
+/**
+ * Ends a process and what it started. On macOS and Ubuntu: SIGTERM to its process group (to the
+ * process alone when it leads none), then SIGKILL once `graceMs` is over. On Windows, which has
+ * neither: `taskkill /T /F`, which reaches every process whose parent is still running, and not
+ * one whose parent has exited (AIDP-280). A process already gone is not an error.
+ */
+export async function endTree(
+  pid: number,
+  options: {
+    platform: NodeJS.Platform
+    host: ProcessHost
+    graceMs: number
+    env?: NodeJS.ProcessEnv
+  },
+): Promise<void> {
+  const { platform, host, graceMs } = options
+  if (platform === 'win32') {
+    const root = (options.env ?? process.env).SystemRoot || 'C:\\Windows'
+    host.run(win32.join(root, 'System32', 'taskkill.exe'), ['/T', '/F', '/PID', String(pid)])
+    return
+  }
+  let target = -pid
+  if (!host.kill(target, 'SIGTERM')) {
+    target = pid
+    if (!host.kill(target, 'SIGTERM')) return
+  }
+  const deadline = Date.now() + graceMs
+  while (Date.now() < deadline) {
+    if (!host.kill(target, 0)) return
+    await new Promise((done) => setTimeout(done, 50))
+  }
+  if (host.kill(target, 0)) host.kill(target, 'SIGKILL')
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/**
+ * What a process is, and when it started: its whole command line on macOS and Ubuntu (`ps`, in
+ * the C locale so its start time is never translated), its program name on Windows (PowerShell's
+ * `Win32_Process`; `tasklist` gives no start time). Null for no such process, or an answer that
+ * does not parse.
+ */
+export function describeProcess(
+  pid: number,
+  options: { platform: NodeJS.Platform; host: ProcessHost },
+): { command: string; startedAt: Date } | null {
+  const { platform, host } = options
+  if (platform === 'win32') {
+    const query = `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${pid}"; if ($p) { $p.CreationDate.ToUniversalTime().ToString('o'); $p.Name }`
+    const { stdout } = host.run('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      query,
+    ])
+    const [when, name] = stdout.split(/\r?\n/).map((line) => line.trim())
+    if (when === undefined || name === undefined || when === '' || name === '') return null
+    const startedAt = new Date(when)
+    return Number.isNaN(startedAt.getTime()) ? null : { command: name, startedAt }
+  }
+  const { status, stdout } = host.run('ps', ['-o', 'lstart=,command=', '-p', String(pid)], {
+    ...process.env,
+    LC_ALL: 'C',
+  })
+  if (status !== 0) return null
+  const found =
+    /^\s*\w{3}\s+(\w{3})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+(\d{4})\s+(.*?)\s*$/s.exec(stdout)
+  const month = MONTHS.indexOf(found?.[1] ?? '')
+  if (found === null || month === -1) return null
+  const [day, hours, minutes, seconds, year] = found.slice(2, 7).map(Number)
+  return {
+    command: found[7] ?? '',
+    startedAt: new Date(year ?? 0, month, day, hours, minutes, seconds),
+  }
+}
+
+/** The runner's home: `BOARD_HOME`, trimmed, when it is set and not empty; else `~/.aidp`. */
+export function boardHome(env: NodeJS.ProcessEnv, homedir: string): string {
+  return env.BOARD_HOME?.trim() || join(homedir, '.aidp')
+}
+
+/** The file in the runner's home that asks its daemon to stop (AIDP-265). */
+export const STOP_REQUEST = 'runner.stop'
