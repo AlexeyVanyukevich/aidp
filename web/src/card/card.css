@@ -221,3 +221,8 @@ td {
   gap: var(--zl-space-2);
   margin: 0;
 }
+
+/* A long command or failing line wraps inside its cell rather than pushing a column out. */
+.build-report code {
+  overflow-wrap: anywhere;
+}

@@ -199,7 +199,10 @@ describe("the Owner's notes table on the PR tab (AC9)", () => {
   it('renders a captioned table with four column headers and a row per entry', () => {
     const out = render({ summary: 's', criteria: CRITERIA, notes: NOTES })
     expect(out).toContain('<caption>Owner&#x27;s notes</caption>')
-    const table = out.slice(out.indexOf('<caption>Owner&#x27;s notes</caption>'))
+    const table = out.slice(
+      out.indexOf('<caption>Owner&#x27;s notes</caption>'),
+      out.indexOf('<section', out.indexOf('Owner&#x27;s notes')),
+    )
     for (const head of ['Note', 'Point', 'Verdict', 'Evidence'])
       expect(table).toContain(`<th scope="col">${head}</th>`)
     expect(table.match(/<tr>/g)).toHaveLength(NOTES.length + 1)
@@ -218,5 +221,172 @@ describe("the Owner's notes table on the PR tab (AC9)", () => {
     ['an empty notes array', { summary: 's', criteria: CRITERIA, notes: [] }],
   ])('renders no such table for %s', (_name, data) => {
     expect(render(data)).not.toContain('Owner&#x27;s notes')
+  })
+})
+
+describe('the Build proofs section on the PR tab (AC3, AC4)', () => {
+  const phase = (id: string, name: string, attempt: number) => ({
+    id,
+    name,
+    attempt,
+    agent: 'a',
+    model: 'm',
+    status: 'succeeded',
+    summary_md: null,
+    started_at: '2026-12-01T10:00:00Z',
+    ended_at: null,
+    interrupted: false,
+  })
+  const report = (id: string, phaseId: string, data: unknown) => ({
+    id,
+    kind: 'build_report',
+    phase_id: phaseId,
+    body_md: '',
+    uri: null,
+    data,
+    copied_from_run: null,
+  })
+  const run = (id: string, over: Record<string, unknown>) => ({
+    id,
+    number: 1,
+    kind: 'delivery',
+    status: 'succeeded',
+    branch: 'board/PAY-1-r1',
+    pr_number: 7,
+    pr_url: 'https://github.com/o/p/pull/7',
+    failure_reason: null,
+    phases: [],
+    artifacts: [],
+    ...over,
+  })
+  const render = (runs: unknown[]) => {
+    const client = new QueryClient()
+    client.setQueryData(['runs', 't1'], runs)
+    client.setQueryData(['helps', 't1'], [])
+    client.setQueryData(['pr-files', 'r2'], { files: [] })
+    const task = { id: 't1', key: 'PAY-1', state: 'review', has_pull_request: true, block: null }
+    return renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <PrTab
+          task={task as unknown as TaskView}
+          onProblem={() => undefined}
+          onAnnounce={() => undefined}
+          onMoved={() => undefined}
+        />
+      </QueryClientProvider>,
+    )
+  }
+  const verify = {
+    id: 'v',
+    kind: 'verify_report',
+    phase_id: 'pv',
+    body_md: '',
+    uri: null,
+    data: { summary: 's', criteria: [{ id: 'AC1', status: 'pass', evidence: 'ok' }] },
+  }
+  const phases = [phase('p1', 'build', 1), phase('p2', 'build', 2)]
+  const failing = {
+    name: 'a.test.ts adds',
+    command: 'npx vitest run a',
+    way: 'before_code',
+    failing_line: 'AssertionError: x',
+    stubs: [{ file: 'src/a.ts', name: 'add', kept: 'stubbed' }],
+    changed_assertions: true,
+  }
+  const cannot = { name: 'b.test.ts', reason: 'cannot_run', why: 'no browser' }
+  const baseRun = {
+    criterion: 'AC2',
+    command: 'npx vitest run',
+    base_commit: 'abc1234',
+    runs: 3,
+    passed: 0,
+    failed: 3,
+    quoted_lines: ['Tests 3 failed', 'Test Files 1 failed'],
+  }
+
+  it('renders the tables of two attempts after the Verify report', () => {
+    const out = render([
+      run('r2', {
+        phases,
+        artifacts: [
+          verify,
+          report('b1', 'p1', { tests: [failing], base_runs: [] }),
+          report('b2', 'p2', { tests: [cannot], base_runs: [baseRun] }),
+        ],
+      }),
+    ])
+    const at = (s: string) => out.indexOf(s)
+    expect(out).toMatch(/<h3[^>]*>Build proofs<\/h3>/)
+    expect(at('<caption>Verify report</caption>')).toBeLessThan(at('Build proofs'))
+    expect(at('Build proofs')).toBeLessThan(at('<caption>Build 1</caption>'))
+    expect(at('<caption>Build 1</caption>')).toBeLessThan(at('<caption>Build 2</caption>'))
+    expect(at('<caption>Build 2</caption>')).toBeLessThan(
+      at('<caption>Build 2 base runs</caption>'),
+    )
+    const proofs = out.slice(at('Build proofs'))
+    for (const head of ['Test', 'Proof', 'Evidence'])
+      expect(proofs).toContain(`<th scope="col">${head}</th>`)
+    for (const head of ['Criterion', 'Counts'])
+      expect(proofs).toContain(`<th scope="col">${head}</th>`)
+    expect(proofs).toContain('<th scope="row">a.test.ts adds</th>')
+    expect(proofs).toContain('<span>before code</span>')
+    expect(proofs).toContain('<span>cannot run</span>')
+    expect(proofs).toContain('<code>npx vitest run a</code>')
+    expect(proofs).toContain('<code>AssertionError: x</code>')
+    expect(proofs).toMatch(/<li>stubbed: src\/a\.ts add<\/li>/)
+    expect(proofs).toContain('Assertions changed')
+    expect(proofs).toContain('3 runs, 0 passed, 3 failed')
+    expect(proofs).toContain('<code>Tests 3 failed</code>')
+    expect(proofs).not.toMatch(/<(button|input)[ >]/)
+  })
+
+  interface Case {
+    name: string
+    runs: unknown[]
+    has: string[]
+    hasNot: string[]
+  }
+  const EARLIER = 'Proofs saved by an earlier run are on that run’s Timeline.'
+  const EMPTY = 'No Build of this run saved a build report.'
+  const CASES: Case[] = [
+    {
+      name: 'a run with no build_report artifact',
+      runs: [run('r2', { phases, artifacts: [verify] })],
+      has: ['Build proofs', EMPTY],
+      hasNot: [EARLIER],
+    },
+    {
+      name: 'an attempt with only base runs',
+      runs: [
+        run('r2', {
+          phases,
+          artifacts: [verify, report('b1', 'p1', { tests: [], base_runs: [baseRun] })],
+        }),
+      ],
+      has: ['<caption>Build 1 base runs</caption>'],
+      hasNot: ['<caption>Build 1</caption>', EMPTY],
+    },
+    {
+      name: 'an earlier delivery run',
+      runs: [run('r2', { phases, artifacts: [verify] }), run('r1', { number: 0 })],
+      has: [EARLIER],
+      hasNot: [],
+    },
+    {
+      name: 'build reports and no Verify report',
+      runs: [
+        run('r2', {
+          phases,
+          artifacts: [report('b1', 'p1', { tests: [failing], base_runs: [] })],
+        }),
+      ],
+      has: ['Build proofs', '<caption>Build 1</caption>'],
+      hasNot: ['<caption>Verify report</caption>', EARLIER],
+    },
+  ]
+  it.each(CASES)('$name', ({ runs, has, hasNot }) => {
+    const out = render(runs)
+    for (const s of has) expect(out).toContain(s)
+    for (const s of hasNot) expect(out).not.toContain(s)
   })
 })

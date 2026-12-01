@@ -225,7 +225,21 @@ report saved: <n> tests and <m> base runs.`. Storage is append-only; the runner 
   still buffered by the runner can cause a `no Bash call` refusal that a retry after another tool
   call clears. A failing command's run counts as proof once its `tool_call` event is on the board,
   whether the call succeeded or exited non-zero (the runner records both; see the events passage
-  in "What the runner reports"). Nothing on the card shows the report.
+  in "What the runner reports"). The card shows the saved reports in two places: the PR tab, in a
+  `Build proofs` section after the Verify report and the Owner's notes, and each Build band of the
+  Timeline, after its summary. The web folds the saves with `buildReportGroups`
+  (`web/src/card/buildReports.ts`), which mirrors the runner's fold: a later entry with the same
+  test name or criterion replaces the earlier within a Build phase, phases of one attempt are
+  folded together in the order of their first save, groups run by attempt, and a malformed entry
+  is skipped. Each attempt is a table captioned `Build <n>` (columns Test, Proof, Evidence; the
+  proof a badge reading `before code`, `against base`, `guards base`, `refactor` or `cannot run`,
+  and the evidence the command, the failing line, the stubs, or the reason, then `Assertions
+  changed` when set) and, when it has base runs, a second table captioned `Build <n> base runs`
+  (Criterion, Counts, Evidence). The PR tab shows the latest delivery run's groups only: with none
+  it says `No Build of this run saved a build report.`, and when an earlier delivery run exists it
+  adds that the earlier run's proofs are on that run's Timeline. On a continuing run the verifier
+  also judged the earlier runs' tests; the PR tab does not show those, and each earlier run's
+  Timeline does. A Build band shows only its own phase's entries, or `No build report saved.`.
 
 The tools fold case: `project` and `key` are upper-cased before they are checked, so `zlr` finds
 ZLR, and every key in a reply is upper case. The HTTP routes do not fold case: `GET
@@ -2079,6 +2093,11 @@ down, Mark done. Each page and the open card keep a status region mounted and wr
 it; the card announces its own changes of state, the board nothing the runner does. The Projects page
 writes link changes into its status region. Route changes
 focus the new page's `h1`; closing a card returns focus to its link.
+
+The Build proofs on the PR tab and in the Timeline's Build bands are tables with a caption, column
+headers and a row header for each test or criterion. Each proof badge carries its meaning in its
+text, not in its colour. They add no control, so the tab's focus order is unchanged; the PR tab's
+section is headed by an `h3`, and the Timeline's tables sit under their band's `h3`.
 
 The Approvals tab, which a card waiting on a question or in Spec review opens on, holds the question and one form: its
 options as the kit's `RadioGroup` named by the question — the recommended one's name ends

@@ -3,7 +3,9 @@ import { useQuery } from '@tanstack/react-query'
 import { Empty, Field, Select } from '@zellige/react'
 import { api } from '../api'
 import { Loaded } from '../Loaded'
-import type { EventView, RunView, TaskView } from '../types'
+import type { ArtifactView, EventView, RunView, TaskView } from '../types'
+import { BuildReportTables } from './BuildReportTables'
+import { buildReportGroups } from './buildReports'
 import { formatDuration, formatTokens } from './format'
 import {
   defaultRun,
@@ -43,8 +45,10 @@ function Step({ event }: { event: EventView }) {
   )
 }
 
-function BandView({ band }: { band: Band }) {
+function BandView({ band, artifacts }: { band: Band; artifacts: ArtifactView[] }) {
   const id = useId()
+  const group =
+    band.phase.name === 'build' ? buildReportGroups([band.phase], artifacts)[0] : undefined
   return (
     <section aria-labelledby={id} className="band">
       <h3 id={id}>
@@ -52,6 +56,8 @@ function BandView({ band }: { band: Band }) {
         {band.phase.status} · {formatTokens(band.tokens)} tokens
       </h3>
       {band.phase.summary_md && <p className="summary">{band.phase.summary_md}</p>}
+      {band.phase.name === 'build' &&
+        (group === undefined ? <p>No build report saved.</p> : <BuildReportTables group={group} />)}
       <ol>
         {band.entries.map((e) =>
           'kind' in e ? (
@@ -97,7 +103,7 @@ function RunTimeline({ runs }: { runs: RunView[] }) {
           return (
             <>
               {model.bands.map((band) => (
-                <BandView key={band.phase.id} band={band} />
+                <BandView key={band.phase.id} band={band} artifacts={run.artifacts} />
               ))}
               {(model.loose.length > 0 || kept !== null) && (
                 <section aria-labelledby={looseId} className="band">
