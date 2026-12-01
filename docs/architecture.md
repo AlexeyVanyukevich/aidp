@@ -272,8 +272,10 @@ Code 2.1.287 saves a result in one of two forms. `toolu_….json` holds the MCP 
 JSON, with the result's text as one escaped string on a single line. `mcp-board-<tool>-….txt`
 holds the result's text itself, over several lines. Only Read reaches saved results: a Grep or
 Glob whose path (or a Glob's absolute pattern) lies under `<config dir>/projects/` is refused.
-AIDP-187 is where that refusal is weighed again. Paths are resolved before they are compared. A
-subagent's saved results are not covered.
+AIDP-187 is where that refusal is weighed again. The call's path, the `projects` directory and
+the session's own directory are compared in canonical form (see "Paths by the OS's rules"), so
+another case, a short name or a symlink reaches no other session's results, and a path with no
+canonical form is refused. A subagent's saved results are not covered.
 
 The spec writer's and planner's instructions tell each to search the board with `list_tasks`
 over the task's own project, every project in `<linked_projects>` and every project key the
@@ -541,6 +543,8 @@ carries a run, a title lane that saw moved code claims nothing until the restart
 share one `Git`, which runs the steps that change a repository's remote refs or worktree list
 (fetch, worktree add, prune and remove, branch delete) one at a time per repository, since two
 fetches of one base collide on its ref lock; steps in different repositories still run at once.
+A repository's queue is keyed by its canonical path (see "Paths by the OS's rules"), ignoring
+case on Windows and macOS, so `D:\repos\pay`, `d:/repos/pay/` and `/d/repos/pay` wait in one.
 
 ### Run slots and one run per project
 
@@ -1862,12 +1866,26 @@ from the current `origin/<base>`, and Build and Verify meet any drift as in any 
 the builder to ask with `request_approval` kind `out_of_plan`. Allowing the change adds the files
 to the allowed list for the rest of the run. The guard checks a path against the run's worktree,
 taken from `BOARD_WORKTREE` (set by the runner in every phase process) and resolved with
-`realpathSync`, whatever directory the last `Bash` call ended in; the hook input's `cwd` only
-resolves a relative tool path. It compares the path in its canonical form (`canonicalPath`: the
-real path of the deepest existing ancestor, then the remaining segments), so a path reaching the
-worktree through a symlink gets the verdict of its real form; a `.env*` name other than
-`.env.example` is refused in either form. A path with no canonical form is refused. When `BOARD_WORKTREE` is unset, empty or does not
-resolve, the guard refuses every tool call, naming the variable.
+`realpathSync.native`, whatever directory the last `Bash` call ended in; the hook input's `cwd`
+only resolves a relative tool path. It compares the path in its canonical form, so a path
+reaching the worktree through a symlink or a short name gets the verdict of its real form; a
+`.env*` name other than `.env.example` is refused in either form. A path with no canonical form is refused. When
+`BOARD_WORKTREE` is unset, empty or does not resolve, the guard refuses every tool call, naming
+the variable.
+
+**Paths by the OS's rules.** Every path the runner compares (the guard's, the removal guard's,
+the git queue's) is judged by the rules of the OS the runner is on, through `@board/platform`
+(`absolutePath`, `canonicalPath`, `samePath`, `isInside`, `relativeInside`), whose rules the
+server's repository paths use too. A path is first read as Git Bash writes it on Windows
+(`/d/wt/x` is `D:\wt\x`), then made absolute against the call's directory, then canonical: the
+OS's own real path (`realpathSync.native`: a long name for an 8.3 short one, the disk's case) of
+its deepest existing ancestor, then the remaining segments as given. A relative path, a `.` or
+`..` segment, or any error but "does not exist" gives none. Two canonical paths are the same, or
+one is inside the other, segment by segment, ignoring case on Windows and macOS and not on Linux;
+a path's place in the worktree is its canonical segments past the worktree's, joined with `/`.
+A `.env*` name is matched ignoring case on Windows and macOS, and on Windows with its trailing dots
+and spaces removed, as Windows writes the name. On Windows a file-tool path with a `:` after its
+drive (an alternate data stream, such as `.env::$DATA`) is refused as one with no canonical form.
 
 An entry of the allowed list matches a path when it equals it, or when it ends with `/` and the
 path starts with it, so `tests/ui/__screenshots__/webkit/` covers every file under it. One runner
@@ -2166,7 +2184,11 @@ _A git failure._ A `GitError` in the gate blocks the run at the `tests` stage wi
 the test command does not run, and Resume runs the gate again.
 
 **Migration approval.** A migration is a file under a `migrations/` directory whose name does not
-start with `index.`; the registry (`index.*`) is an ordinary file, held to the plan alone. In
+start with `index.`, the directory and the name matched in any case on Windows and macOS, by the
+guard and the files gate alike; the registry (`index.*`) is an ordinary file, held to the plan
+alone. An approved migration is recognised in any case the OS ignores but written only at its
+approved spelling: a Write naming it in another, which the disk does not turn into the approved
+one (its folder does not exist yet in that case), is refused, naming the approved path. In
 Build the guard refuses to create one, or to change one already in the worktree, even when the
 plan or an `out_of_plan` answer lists it, and tells the builder to ask with `request_approval`
 kind `migration`: the path in `files`, a summary in `question` (what it changes, and whether its
@@ -2374,12 +2396,14 @@ also sends a runner `tool_call` named `remove_worktree` (target the path, status
 present), after `run_end` for the run's end; `absent` sends none.
 
 **The path guard.** Before anything is removed or deleted, the path goes through one guard. The
-canonical path of a path is the `realpathSync` of its deepest existing ancestor followed by the
-remaining segments, so a worktree already gone keeps the canonical path of where it was; a
-relative path, a `.` or `..` segment, or any error other than "does not exist" (a symlink loop,
-a denied directory) gives none and is refused. `<BOARD_HOME>` is resolved the same way. The
-canonical path must be `<home>/worktrees/<run id>`, `<home>/worktrees/<run id>-linked` or a
-direct child of the latter; it is then the path git is given. A path that fails is not given to
+canonical path of a path (see "Paths by the OS's rules") is the OS's real path of its deepest
+existing ancestor followed by the remaining segments, so a worktree already gone keeps the
+canonical path of where it was; a relative path, a `.` or `..` segment, or any error other than
+"does not exist" (a symlink loop, a denied directory) gives none and is refused. `<BOARD_HOME>` is
+resolved the same way, so a home given by a short name meets its worktrees found by the long one.
+The canonical path must be `<home>/worktrees/<run id>`, `<home>/worktrees/<run id>-linked` or a
+direct child of the latter, compared by the OS's rules, and a run id holding `/` or `\` is
+refused; the canonical path is then the path git is given. A path that fails is not given to
 git and nothing is deleted. A path that does not exist is logged `absent` and git is not called.
 Every `git worktree add` runs `git worktree prune` on the repository first, so a worktree whose
 directory is gone does not block a new one at the same path.
@@ -2478,6 +2502,19 @@ which a `-p` process loses when its turn ends), any call of the `PowerShell` too
 commit`, with a reason saying the commit-msg hook must not be skipped; text inside a `-m` value
 never matches.
 
+A word runs git when it is `git` or `git.exe`, alone or at the end of a path
+(`/mingw64/bin/git`, `"C:\Program Files\Git\cmd\git.exe"`), in any case on Windows and macOS.
+`git push` and `git reset --hard` are refused when the text holds `git` followed by them (inside
+quotes or a subshell too), or when a command's word that runs git is followed by `push`, or by
+`reset` with `--hard` later in that command. Either way the subcommand must come right after git,
+so a global option before it (`git -C dir push`) is not seen (AIDP-275); the commit-hook rule
+reads only a command's own words, so a `git commit -n` inside quotes or a subshell is not seen
+(AIDP-276). `rm -rf` covers the recursive removals cmd and PowerShell spell it as: `rmdir`, `rd`,
+`del` or `erase` with `/s` (its switches glued or doubled, as Git Bash passes them: `rd/s/q`,
+`rd //s`), and, anywhere after a `powershell` or `pwsh` word, `Remove-Item`, `rm`, `ri`, `del`,
+`erase`, `rmdir` or `rd` with `-r` or any longer prefix of `-Recurse`. A `.env` name in a command
+is one after the start, a space, a quote, `/`, `=` or `\`, in any case on Windows and macOS.
+
 The guard sees what a tool is asked to do, not what a `Bash` command writes, so Build's file list
 is also checked on the worktree: by the files gate before the test command, and by the PostToolUse
 hook after each `Bash` call (see "Out-of-plan edits"). Both read the changed paths through `git`
@@ -2492,7 +2529,12 @@ The guard reads `linked.json`. Edit, Write, MultiEdit and NotebookEdit on a path
 checkout or a linked project's `repo_path` are refused, naming the project's key and saying linked
 repositories are read-only. Read, Grep and Glob are allowed inside a checkout; on a linked
 `repo_path` they are refused with a reason pointing to the checkout, as is a `Bash` command that
-contains a linked `repo_path`. A `Bash` command naming only the checkout is allowed: a write
+contains a linked `repo_path`: as stored and, on Windows, with `/` or `\` separators, with `\`
+doubled, or as Git Bash's `/d/…`, in any case on Windows and macOS, ending there or at a
+separator (`/d/repos/zlc-other` is another path). A spelling built otherwise (a variable, a `..`
+segment, a short name, a path relative to the directory) is not caught. File-tool paths are
+compared with the checkout and the `repo_path` in canonical form. A `Bash` command naming only
+the checkout is allowed: a write
 through `Bash` into a checkout is not caught, and the checkout is thrown away when the run ends.
 Other paths outside the worktree are refused by the file tools as before.
 
