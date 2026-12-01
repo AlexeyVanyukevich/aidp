@@ -34,7 +34,7 @@ function worktreeOf(): { path: string } | { reason: string } {
   if (value === undefined || value === '')
     return { reason: 'BOARD_WORKTREE is not set, so the worktree is unknown' }
   try {
-    return { path: realpathSync(value) }
+    return { path: realpathSync.native(value) }
   } catch (error) {
     return { reason: `BOARD_WORKTREE is ${value}, which does not resolve: ${String(error)}` }
   }

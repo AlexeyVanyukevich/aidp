@@ -390,3 +390,55 @@ describe('guardRunDir', () => {
     else expect(verdict).toEqual({ ok: true, resolved: expected })
   })
 })
+
+// AC10: on Windows a home given by its 8.3 short name and a worktree found by its long name are
+// one path, compared by the shared rules on an injected disk, so these rows run on any OS.
+describe('guardPath on Windows, with short names', () => {
+  const folders = new Map(
+    [
+      'C:\\',
+      'C:\\Users',
+      'C:\\Users\\longname',
+      'C:\\Users\\longname\\home',
+      'C:\\Users\\longname\\home\\worktrees',
+      `C:\\Users\\longname\\home\\worktrees\\${RUN}`,
+    ].map((folder) => [folder.toLowerCase(), folder]),
+  )
+  const disk = {
+    platform: 'win32' as const,
+    realpath: (path: string) => {
+      const long = path.replace(/^C:\\Users\\LONGNA~1/i, 'C:\\Users\\longname')
+      const found = folders.get(long.toLowerCase())
+      if (found === undefined) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+      return found
+    },
+  }
+
+  it.each([
+    {
+      name: 'AC10: a home by its short name, the worktree by its long name',
+      home: 'C:\\Users\\LONGNA~1\\home',
+      path: `C:\\Users\\longname\\home\\worktrees\\${RUN}`,
+      ok: true,
+    },
+    {
+      name: 'AC10: the home by its long name, the worktree in another case',
+      home: 'C:\\Users\\longname\\home',
+      path: `c:\\USERS\\LONGNA~1\\HOME\\worktrees\\${RUN}`,
+      ok: true,
+    },
+    {
+      name: 'another run’s worktree',
+      home: 'C:\\Users\\LONGNA~1\\home',
+      path: 'C:\\Users\\longname\\home\\worktrees\\other',
+      ok: false,
+    },
+  ])('$name', ({ home, path, ok }) => {
+    expect(guardPath(home, RUN, path, disk).ok).toBe(ok)
+  })
+
+  it('AC10: refuses a run id that holds a backslash', () => {
+    const verdict = guardPath('C:\\Users\\longname\\home', 'a\\b', 'C:\\x', disk)
+    expect(verdict).toMatchObject({ ok: false, reason: 'not a run id: a\\b' })
+  })
+})

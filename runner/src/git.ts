@@ -1,5 +1,6 @@
-import { readFileSync, rmSync } from 'node:fs'
+import { readFileSync, realpathSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { absolutePath, canonicalPath, foldsCase, type PathDisk } from '@board/platform'
 import type { Exec } from './exec.js'
 
 export class GitError extends Error {
@@ -30,11 +31,26 @@ export class Git {
   constructor(
     private readonly exec: Exec,
     private readonly ghBin: string,
+    /** The disk repository paths are judged on; this machine's unless a test injects one. */
+    private readonly disk: PathDisk = {
+      platform: process.platform,
+      realpath: (path) => realpathSync.native(path),
+    },
   ) {}
+
+  /**
+   * One key for every spelling of a repository: Git Bash's read first, made absolute, then its
+   * canonical path (its text when it has none), in one case where the platform ignores case.
+   */
+  private queueKey(repo: string): string {
+    const absolute = absolutePath(repo, process.cwd(), this.disk.platform)
+    const canonical = canonicalPath(absolute, this.disk) ?? absolute
+    return foldsCase(this.disk.platform) ? canonical.toLowerCase() : canonical
+  }
 
   /** Runs `step` once every step queued before it on `repo` has settled, whatever its outcome. */
   private exclusive<T>(repo: string, step: () => Promise<T>): Promise<T> {
-    const key = resolve(repo)
+    const key = this.queueKey(repo)
     const result = (this.queues.get(key) ?? Promise.resolve()).then(step)
     const settled = result.catch(() => undefined)
     this.queues.set(key, settled)

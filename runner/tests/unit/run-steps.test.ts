@@ -84,7 +84,7 @@ describe('carry and the linked checkouts', () => {
       setToken: () => undefined,
       config: { home },
     } as unknown as RunDeps
-    const realPath = realpathSync(path)
+    const realPath = realpathSync.native(path)
     const steps = runSteps({ kind: 'start', run: RUN }, deps, { worktree, runDir, budgetUsd: null })
     const outcome = await steps.carry({ repo: '/repo', branch: null }, how as never)
     return { outcome, removed, worktree, path, realPath, linked }

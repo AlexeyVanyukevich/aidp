@@ -1,5 +1,11 @@
 import { appendFileSync, existsSync, mkdirSync, realpathSync, rmSync } from 'node:fs'
-import { basename, dirname, isAbsolute, join } from 'node:path'
+import { dirname, join } from 'node:path'
+import {
+  canonicalPath as sharedCanonicalPath,
+  pathOf,
+  samePath,
+  type PathDisk,
+} from '@board/platform'
 import { GitError, type Git } from './git.js'
 
 export const LOG_FILE = 'worktree-removals.log'
@@ -42,44 +48,45 @@ export interface LogContext {
 
 export const tail = (text: string): string => text.slice(-OUTPUT_LIMIT)
 
+/** This machine's disk: its platform, and the OS's own real path (long names, the disk's case). */
+export const MACHINE: PathDisk = {
+  platform: process.platform,
+  realpath: (path) => realpathSync.native(path),
+}
+
 /**
  * The canonical path: the real path of the deepest ancestor that exists, then the remaining
- * segments as given. Null for a relative path, a `.` or `..` segment, or any error other than
- * "does not exist". Never throws.
+ * segments as given (`@board/platform`'s `canonicalPath`, on this machine's disk). Null for a
+ * relative path, a `.` or `..` segment, or any error other than "does not exist". Never throws.
  */
-export function canonicalPath(path: string): string | null {
-  if (!isAbsolute(path)) return null
-  if (path.split('/').some((segment) => segment === '.' || segment === '..')) return null
-  let existing = path
-  const rest: string[] = []
-  for (;;) {
-    try {
-      return join(realpathSync(existing), ...rest.reverse())
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return null
-    }
-    const parent = dirname(existing)
-    if (parent === existing) return null
-    rest.push(basename(existing))
-    existing = parent
-  }
+export function canonicalPath(path: string, disk: PathDisk = MACHINE): string | null {
+  return sharedCanonicalPath(path, disk)
 }
+
+/** A run id names one directory: never empty, `.`, `..`, or anything with a separator. */
+const badRunId = (runId: string) =>
+  runId === '' || runId === '.' || runId === '..' || /[\\/]/.test(runId)
 
 export type Guard =
   { ok: true; resolved: string } | { ok: false; reason: string; resolved?: string }
 
-/** Passes the run's worktree, its `-linked` directory and a direct child of that, and no more. */
-export function guardPath(home: string, runId: string, path: string): Guard {
+/**
+ * Passes the run's worktree, its `-linked` directory and a direct child of that, and no more.
+ * Paths are compared by the disk's platform rules: one spelling or another of the same place,
+ * a short name or a long one, another case where the platform ignores it, is the same path.
+ */
+export function guardPath(home: string, runId: string, path: string, disk = MACHINE): Guard {
   try {
-    if (runId === '' || runId === '.' || runId === '..' || runId.includes('/'))
-      return { ok: false, reason: `not a run id: ${runId}` }
-    const resolved = canonicalPath(path)
+    if (badRunId(runId)) return { ok: false, reason: `not a run id: ${runId}` }
+    const resolved = canonicalPath(path, disk)
     if (resolved === null) return { ok: false, reason: `no canonical path for ${path}` }
-    const root = canonicalPath(home)
+    const root = canonicalPath(home, disk)
     if (root === null) return { ok: false, reason: `no canonical path for home ${home}` }
-    const worktree = join(root, 'worktrees', runId)
+    const p = pathOf(disk.platform)
+    const worktree = p.join(root, 'worktrees', runId)
     const linked = `${worktree}-linked`
-    if (resolved === worktree || resolved === linked || dirname(resolved) === linked)
+    const same = (a: string, b: string) => samePath(a, b, disk.platform)
+    if (same(resolved, worktree) || same(resolved, linked) || same(p.dirname(resolved), linked))
       return { ok: true, resolved }
     return { ok: false, reason: `${resolved} is not a path of run ${runId}`, resolved }
   } catch (error) {
@@ -91,15 +98,15 @@ export function guardPath(home: string, runId: string, path: string): Guard {
  * Passes exactly `<home>/runs/<run id>`, the run directory of the run id it is given, and no
  * other path: not another run's, not a path inside it, not `runs` itself, not a worktree.
  */
-export function guardRunDir(home: string, runId: string, path: string): Guard {
+export function guardRunDir(home: string, runId: string, path: string, disk = MACHINE): Guard {
   try {
-    if (runId === '' || runId === '.' || runId === '..' || runId.includes('/'))
-      return { ok: false, reason: `not a run id: ${runId}` }
-    const resolved = canonicalPath(path)
+    if (badRunId(runId)) return { ok: false, reason: `not a run id: ${runId}` }
+    const resolved = canonicalPath(path, disk)
     if (resolved === null) return { ok: false, reason: `no canonical path for ${path}` }
-    const root = canonicalPath(home)
+    const root = canonicalPath(home, disk)
     if (root === null) return { ok: false, reason: `no canonical path for home ${home}` }
-    if (resolved === join(root, 'runs', runId)) return { ok: true, resolved }
+    if (samePath(resolved, pathOf(disk.platform).join(root, 'runs', runId), disk.platform))
+      return { ok: true, resolved }
     return { ok: false, reason: `${resolved} is not the run directory of run ${runId}`, resolved }
   } catch (error) {
     return { ok: false, reason: error instanceof Error ? error.message : String(error) }

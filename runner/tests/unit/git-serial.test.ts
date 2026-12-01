@@ -88,3 +88,28 @@ describe("repository-level git commands, from the daemon's two lanes", () => {
     await expect(next).resolves.toBeUndefined()
   })
 })
+
+// AC11: on Windows every spelling of one repository waits in one queue.
+describe('the git queue on Windows', () => {
+  it('AC11: runs three spellings of one repository one at a time', async () => {
+    const { exec, most } = slowExec()
+    const folders = new Map(
+      ['D:\\', 'D:\\repos', 'D:\\repos\\pay'].map((folder) => [folder.toLowerCase(), folder]),
+    )
+    const disk = {
+      platform: 'win32' as const,
+      realpath: (path: string) => {
+        const found = folders.get(path.toLowerCase())
+        if (found === undefined) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+        return found
+      },
+    }
+    const git = new Git(exec, 'gh', disk)
+    await Promise.all([
+      git.prepareDetachedWorktree('D:\\repos\\pay', 'main', 'D:\\wt\\a'),
+      git.prepareDetachedWorktree('d:/repos/pay/', 'main', 'D:\\wt\\b'),
+      git.prepareDetachedWorktree('/d/repos/pay', 'main', 'D:\\wt\\c'),
+    ])
+    expect(most()).toBe(1)
+  })
+})
