@@ -14,21 +14,51 @@ import { migrationOrder } from './migration-order.js'
 
 export type Verdict = { allow: true } | { allow: false; reason: string }
 
-const COMMAND_RULES: [RegExp, string][] = [
+const RM_RF = 'rm -rf is not allowed in a run'
+const PUSH = 'agents never push; the runner pushes when Verify passes'
+const RESET_HARD = 'git reset --hard is not allowed in a run'
+const ENV_REASON = '.env files hold secrets and are off limits'
+
+/** The rules read off a command's text; `.env` ignores case where the platform's disk does. */
+const commandRules = (platform: NodeJS.Platform): [RegExp, string][] => [
   [
     /\brm\s+(?:-[a-zA-Z]*r[a-zA-Z]*f|-[a-zA-Z]*f[a-zA-Z]*r|(?:-r|--recursive)\s+(?:-f|--force)|(?:-f|--force)\s+(?:-r|--recursive))\b/,
-    'rm -rf is not allowed in a run',
+    RM_RF,
   ],
-  [/\bgit\s+push\b/, 'agents never push; the runner pushes when Verify passes'],
-  [/\bgit\s+reset\s+--hard\b/, 'git reset --hard is not allowed in a run'],
+  // cmd's `rmdir /s` and `del /s`, its switches glued or doubled as Git Bash passes them.
+  [/\b(?:rmdir|rd)\b[^|;&]*?\/{1,2}s(?![\w.-])/i, RM_RF],
+  [/\b(?:del|erase)\b[^|;&]*?\/{1,2}s(?![\w.-])/i, RM_RF],
+  [/\bgit\s+push\b/, PUSH],
+  [/\bgit\s+reset\s+--hard\b/, RESET_HARD],
   [
-    /(?:^|[\s'"/=])\.env(?!\.example(?=$|[\s'";|&)]))(?:\.[\w.-]+)?(?=$|[\s'";|&)])/,
-    '.env files hold secrets and are off limits',
+    new RegExp(
+      /(?:^|[\s'"/=\\])\.env(?!\.example(?=$|[\s'";|&)]))(?:\.[\w.-]+)?(?=$|[\s'";|&)])/.source,
+      foldsCase(platform) ? 'i' : '',
+    ),
+    ENV_REASON,
   ],
 ]
 
+/** PowerShell started from Bash, and a recursive removal in the command it is given. */
+const POWERSHELL = /\b(?:powershell|pwsh)(?:\.exe)?\b/i
+const POWERSHELL_TREE_DELETION =
+  /\b(?:Remove-Item|rm|ri|del|erase|rmdir|rd)\b[^|;&]*?\s-r(?:e(?:c(?:u(?:r(?:s(?:e)?)?)?)?)?)?\b(?::\S*)?/i
+
+/** Whether the command hands PowerShell a recursive removal: read from the PowerShell word on. */
+function powershellDeletesTree(command: string): boolean {
+  const at = command.search(POWERSHELL)
+  return at !== -1 && POWERSHELL_TREE_DELETION.test(command.slice(at))
+}
+
 const HOOK_REASON =
   'git hooks are not to be skipped: the commit-msg hook must not be skipped. Fix the message and commit again.'
+
+/** A word that runs git: `git`, `git.exe`, or either by a path; in any case where the OS ignores it. */
+export function isGit(word: string, platform: NodeJS.Platform): boolean {
+  return (
+    foldsCase(platform) ? /^(?:.*[\\/])?git(?:\.exe)?$/i : /^(?:.*[\\/])?git(?:\.exe)?$/
+  ).test(word)
+}
 
 /** Splits a shell command into words, quotes removed, so text inside a message is one word. */
 function words(command: string): string[] {
@@ -49,16 +79,35 @@ function words(command: string): string[] {
   return out
 }
 
-/** `git commit` that skips the hooks: with --no-verify or -n, or under -c core.hooksPath. */
-export function skipsCommitHook(command: string): boolean {
-  // Each simple command on its own: a `;`, `&&` or `|` outside quotes ends one.
+/** Each simple command on its own, as words: a `;`, `&&` or `|` outside quotes ends one. */
+function segmentsOf(command: string): string[][] {
   const segments: string[][] = [[]]
   for (const word of words(command.replace(/(&&|\|\||;|\|)/g, ' $1 '))) {
     if (/^(?:&&|\|\||;|\|)$/.test(word)) segments.push([])
     else segments.at(-1)?.push(word)
   }
-  return segments.some((segment) => {
-    const git = segment.findIndex((w) => w === 'git' || w.endsWith('/git'))
+  return segments
+}
+
+/**
+ * `git push`, or `git reset` with `--hard`, by whatever word runs git: the subcommand is the
+ * word right after it, as the text rules have it, so global options before it pass as there.
+ */
+function gitRuleBroken(command: string, platform: NodeJS.Platform): string | null {
+  for (const segment of segmentsOf(command)) {
+    const git = segment.findIndex((w) => isGit(w, platform))
+    if (git === -1) continue
+    const sub = segment[git + 1]
+    if (sub === 'push') return PUSH
+    if (sub === 'reset' && segment.slice(git + 2).includes('--hard')) return RESET_HARD
+  }
+  return null
+}
+
+/** `git commit` that skips the hooks: with --no-verify or -n, or under -c core.hooksPath. */
+export function skipsCommitHook(command: string, platform: NodeJS.Platform): boolean {
+  return segmentsOf(command).some((segment) => {
+    const git = segment.findIndex((w) => isGit(w, platform))
     if (git === -1) return false
     const rest = segment.slice(git + 1)
     const commit = rest.indexOf('commit')
@@ -116,12 +165,39 @@ export const PR_TEST_OUTPUT = 'pr-test-output.txt'
  */
 type Resolve = (raw: string) => string | null
 
-/** Whether `command` names `base` as a whole path, not as the start of a longer name. */
-function mentions(command: string, base: string): boolean {
-  for (let at = command.indexOf(base); at !== -1; at = command.indexOf(base, at + 1)) {
-    if (!/[\w.-]/.test(command.charAt(at + base.length))) return true
-  }
-  return false
+/**
+ * The spellings a command may give `path` in: as stored, and on Windows with either separator,
+ * with `\` doubled as inside double quotes, and as Git Bash's `/x/…`.
+ */
+function spellings(path: string, platform: NodeJS.Platform): string[] {
+  if (platform !== 'win32') return [path]
+  const slashed = path.replaceAll('\\', '/')
+  const backslashed = path.replaceAll('/', '\\')
+  const drive = /^([a-zA-Z]):\//.exec(slashed)
+  return [
+    path,
+    slashed,
+    backslashed,
+    backslashed.replaceAll('\\', '\\\\'),
+    ...(drive === null ? [] : [`/${(drive[1] ?? '').toLowerCase()}/${slashed.slice(3)}`]),
+  ]
+}
+
+/**
+ * Whether `command` names `path` as a whole path, not as the start of a longer name, in any of
+ * its spellings, in any case where the platform ignores it.
+ */
+function mentions(command: string, path: string, platform: NodeJS.Platform): boolean {
+  const fold = (text: string) => (foldsCase(platform) ? text.toLowerCase() : text)
+  const text = fold(command)
+  return spellings(path, platform).some((spelling) => {
+    const base = fold(spelling).replace(/[\\/]+$/, '')
+    if (base === '') return false
+    for (let at = text.indexOf(base); at !== -1; at = text.indexOf(base, at + 1)) {
+      if (!/[\w.-]/.test(text.charAt(at + base.length))) return true
+    }
+    return false
+  })
 }
 
 /** The linked rules for one tool call, or null when none applies. */
@@ -135,7 +211,7 @@ function linkedVerdict(
     `${l.key}'s working copy is not for runs to use; read its checkout at ${l.path}`
   if (input.tool_name === 'Bash') {
     const command = typeof input.tool_input.command === 'string' ? input.tool_input.command : ''
-    const hit = linked.find((l) => mentions(command, l.repo_path))
+    const hit = linked.find((l) => mentions(command, l.repo_path, platform))
     return hit === undefined ? null : deny(pointer(hit))
   }
   const isRead = READ_TOOLS.has(input.tool_name)
@@ -377,8 +453,12 @@ export function decide(
   if (linkedRefusal !== null) return linkedRefusal
   if (input.tool_name === 'Bash') {
     const command = typeof input.tool_input.command === 'string' ? input.tool_input.command : ''
-    for (const [pattern, reason] of COMMAND_RULES) if (pattern.test(command)) return deny(reason)
-    if (skipsCommitHook(command)) return deny(HOOK_REASON)
+    for (const [pattern, reason] of commandRules(platform))
+      if (pattern.test(command)) return deny(reason)
+    if (powershellDeletesTree(command)) return deny(RM_RF)
+    const gitRule = gitRuleBroken(command, platform)
+    if (gitRule !== null) return deny(gitRule)
+    if (skipsCommitHook(command, platform)) return deny(HOOK_REASON)
     return { allow: true }
   }
 

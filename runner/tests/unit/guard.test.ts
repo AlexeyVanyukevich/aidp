@@ -1365,3 +1365,103 @@ describe('the guard and a path with no canonical form, on Linux', () => {
     expect(reasonOf(verdict)).toContain('cannot be resolved')
   })
 })
+
+const HOOK = 'commit-msg hook'
+const PUSHING = 'agents never push'
+const RESETTING = 'git reset --hard is not allowed'
+const RM_RF = 'rm -rf is not allowed'
+
+// AC3, AC8: a command's secrets file and git, in the spellings each OS runs.
+describe('the guard and commands, by OS', () => {
+  it.each<{ platform: Os; command: string; refusal: string | null }>([
+    { platform: 'win32', command: 'cat .ENV', refusal: SECRETS },
+    { platform: 'win32', command: "cat 'D:\\wt\\.env'", refusal: SECRETS },
+    { platform: 'darwin', command: 'cat .ENV', refusal: SECRETS },
+    { platform: 'darwin', command: "cat 'D:\\wt\\.env'", refusal: SECRETS },
+    { platform: 'linux', command: 'cat .ENV', refusal: null },
+    { platform: 'win32', command: 'git.exe commit --no-verify -m x', refusal: HOOK },
+    {
+      platform: 'win32',
+      command: '"C:\\Program Files\\Git\\cmd\\git.exe" commit -n -m x',
+      refusal: HOOK,
+    },
+    { platform: 'win32', command: '/mingw64/bin/git commit --no-verify -m x', refusal: HOOK },
+    { platform: 'win32', command: 'GIT commit -n -m x', refusal: HOOK },
+    { platform: 'win32', command: 'git.exe push', refusal: PUSHING },
+    {
+      platform: 'win32',
+      command: '"C:\\Program Files\\Git\\cmd\\git.exe" push origin HEAD',
+      refusal: PUSHING,
+    },
+    { platform: 'win32', command: 'GIT reset --hard', refusal: RESETTING },
+    { platform: 'win32', command: 'git.exe reset --soft HEAD~1', refusal: null },
+    { platform: 'win32', command: 'git.exe commit -m "add -n flag"', refusal: null },
+    { platform: 'darwin', command: 'GIT commit -n -m x', refusal: HOOK },
+    { platform: 'darwin', command: 'GIT push', refusal: PUSHING },
+    { platform: 'linux', command: 'bash -c "git push"', refusal: PUSHING },
+    { platform: 'linux', command: 'echo $(git push)', refusal: PUSHING },
+    { platform: 'linux', command: '(git reset --hard)', refusal: RESETTING },
+    { platform: 'linux', command: 'GIT push', refusal: null },
+  ])('$platform: `$command`, refused: $refusal', ({ platform, command, refusal }) => {
+    const verdict = decide(bash(command), onOs(platform))
+    if (refusal === null) expect(verdict).toEqual({ allow: true })
+    else expect(reasonOf(verdict)).toContain(refusal)
+  })
+})
+
+// AC7: a linked project's working copy, in every spelling Windows and Git Bash give it.
+describe('the guard and linked projects, on Windows', () => {
+  const ZLC = { key: 'ZLC', repo_path: 'D:\\repos\\zlc', path: 'D:\\wt\\run-1-linked\\ZLC' }
+  it.each<{ command: string; refused: boolean }>([
+    { command: 'cat /d/repos/zlc/package.json', refused: true },
+    { command: 'git -C D:/repos/zlc log', refused: true },
+    { command: 'cat d:\\REPOS\\zlc\\a.ts', refused: true },
+    { command: 'ls "/d/repos/zlc/src"', refused: true },
+    { command: 'ls "D:\\\\repos\\\\zlc"', refused: true },
+    { command: 'D:\\repos\\zlc', refused: true },
+    { command: 'cat /d/repos/zlc-other/x', refused: false },
+    { command: 'cat D:/repos/zlcx', refused: false },
+  ])('`$command`, refused: $refused', ({ command, refused }) => {
+    const verdict = decide(bash(command), { ...onOs('win32'), linked: [ZLC] })
+    if (refused) expect(reasonOf(verdict)).toContain(ZLC.path)
+    else expect(verdict).toEqual({ allow: true })
+  })
+})
+
+// AC9: cmd and PowerShell remove a tree as `rm -rf` does, and are refused as it is.
+describe('the guard and tree deletions, on Linux', () => {
+  const PHASES_WITH_BASH = ['spec', 'plan', 'build', 'verify', 'title', 'rephrase']
+  const refused = [
+    'cmd /c rmdir /s /q build',
+    'cmd //c rd //s //q build',
+    'rd /S /Q dist',
+    'cmd.exe /c del /s /q *.log',
+    'powershell -c "Remove-Item -Recurse -Force out"',
+    'pwsh -Command rm -r out',
+    'powershell -c "erase out -rec"',
+    'pwsh -c "ri out -Recurse:$true"',
+    'rmdir /q/s build',
+    'rd //q//s build',
+    'rd/s/q build',
+    'del /q/s build',
+    'pwsh -c "cd out; Remove-Item -Recurse x"',
+    'powershell -c "gci out | Remove-Item -r"',
+  ]
+  const allowed = [
+    'rmdir build',
+    'del notes.txt',
+    'Remove-Item a.txt',
+    'rd /q build',
+    'pwsh -c "Remove-Item a.txt"',
+    'rm -r build',
+  ]
+  it.each(PHASES_WITH_BASH.flatMap((phase) => refused.map((command) => ({ phase, command }))))(
+    '$phase: refuses `$command`',
+    ({ phase, command }) => {
+      expect(reasonOf(decide(bash(command), ctx(phase, null)))).toContain(RM_RF)
+    },
+  )
+  it.each(allowed)('allows `%s`', (command) => {
+    expect(decide(bash(command), ctx('build', null))).toEqual({ allow: true })
+  })
+})
