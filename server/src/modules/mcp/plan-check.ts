@@ -45,6 +45,8 @@ export interface PlanFinding {
     | 'withdrawal_without_gate'
     | 'withdrawn_criterion_with_check'
     | 'withdrawn_answer_not_found'
+    | 'directory_without_slash'
+    | 'worktree_root'
   step?: number
   id: string
 }
@@ -66,6 +68,12 @@ export interface ReportFinding {
   id: string
 }
 
+/** The worktree's root, which no entry may name: `/`, `./` or `.`, after trimming. */
+export const isWorktreeRoot = (path: string) => ['/', './', '.'].includes(path.trim())
+
+/** What an allowed-list entry ending `/` is shown to cover. */
+export const EVERY_FILE = ' (every file under it)'
+
 export const NOT_CHECKABLE = 'not checkable in a run:'
 
 const collapse = (text: string) => text.replace(/\s+/g, ' ').trim()
@@ -78,10 +86,17 @@ export function checkPlan(
   plan: PlanInput,
   spec: { requirements: string[]; criteria: SpecCriterion[] },
   answers: string[] = [],
+  /** Step-file paths, as written, that name an existing directory in the run's worktree. */
+  directories: ReadonlySet<string> = new Set(),
 ): PlanFinding[] {
   const findings: PlanFinding[] = []
   const requirements = new Set(spec.requirements)
   plan.steps.forEach((step, index) => {
+    for (const file of step.files) {
+      if (isWorktreeRoot(file)) findings.push({ code: 'worktree_root', step: index + 1, id: file })
+      else if (!file.endsWith('/') && directories.has(file))
+        findings.push({ code: 'directory_without_slash', step: index + 1, id: file })
+    }
     for (const id of step.requirements) {
       if (!requirements.has(id)) findings.push({ code: 'unknown_requirement', step: index + 1, id })
     }
@@ -192,7 +207,7 @@ const withdrawnLines = (withdrawn: Withdrawal[]) =>
 
 export function renderPlan(plan: PlanInput): string {
   const steps = plan.steps.map((step, index) => {
-    const files = step.files.map((f) => `\`${f}\``).join(', ')
+    const files = step.files.map((f) => `\`${f}\`${f.endsWith('/') ? EVERY_FILE : ''}`).join(', ')
     const estimate =
       step.estimate_usd === undefined ? '' : ` — est. $${step.estimate_usd.toFixed(2)}`
     return `${index + 1}. **${step.title}** (${step.requirements.join(', ')}) — ${files}${estimate}`

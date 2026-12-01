@@ -25,6 +25,8 @@ export interface RequestInput {
   context_md?: string | null
   files?: string[] | null
   questions?: BatchQuestionInput[] | null
+  /** Entries of `files`, as written, that name an existing directory in the run's worktree. */
+  directories?: ReadonlySet<string>
 }
 
 /** One question of a batch, as the agent asks it. */
@@ -67,6 +69,8 @@ export interface Finding {
     | 'out_of_order'
     | 'fenced'
     | 'not_allowed'
+    | 'is_directory'
+    | 'worktree_root'
   /** For `out_of_order`: the greatest sibling name, which a new name must sort after. */
   after?: string
 }
@@ -208,7 +212,12 @@ export function checkRequest(input: RequestInput, order?: MigrationSiblings): Fi
     else if (files.length > LIMITS.files) findings.push({ field: 'files', code: 'too_many' })
     else
       files.forEach((file, index) => {
-        if (!insideWorktree(file)) findings.push({ field: `files[${index}]`, code: 'not_relative' })
+        if (['/', './', '.'].includes(file.trim()))
+          findings.push({ field: `files[${index}]`, code: 'worktree_root' })
+        else if (!insideWorktree(file))
+          findings.push({ field: `files[${index}]`, code: 'not_relative' })
+        else if (!file.endsWith('/') && input.directories?.has(file))
+          findings.push({ field: `files[${index}]`, code: 'is_directory' })
       })
   }
   return findings
@@ -306,6 +315,8 @@ function batchMessage(questions: BatchQuestion[], answer: BatchAnswer): string {
 }
 
 const code = (files: string[]) => files.map((file) => `\`${file}\``).join(', ')
+const allowedCode = (files: string[]) =>
+  files.map((file) => `\`${file}\`${file.endsWith('/') ? ' (every file under it)' : ''}`).join(', ')
 const withText = (lead: string, text: string | undefined) =>
   blank(text) ? lead : `${lead}\n\n${text?.trim()}`
 
@@ -333,7 +344,7 @@ export function resumeMessage(
       return `The owner asked for changes to the plan:\n\n${answer.text?.trim() ?? ''}\n\nSave the revised plan with save_plan.`
     case 'out_of_plan':
       if (chosen?.id === 'allow')
-        return withText(`The owner allowed changes to: ${code(files)}.`, answer.text)
+        return withText(`The owner allowed changes to: ${allowedCode(files)}.`, answer.text)
       if (chosen?.id === 'refuse')
         return withText(`The owner kept to the plan. Do not change: ${code(files)}.`, answer.text)
       return withText(`The owner answered your request to change ${code(files)}:`, answer.text)

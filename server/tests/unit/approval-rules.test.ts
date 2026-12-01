@@ -658,3 +658,59 @@ describe('checkRequest for a fenced migration', () => {
     expect(checkRequest(request(context_md))).toEqual(findings)
   })
 })
+
+describe('checkRequest on directories and the worktree root', () => {
+  const request = (files: string[], directories: string[]): RequestInput => ({
+    kind: 'out_of_plan',
+    question: 'Need these.',
+    options: [],
+    files,
+    directories: new Set(directories),
+  })
+  interface Row {
+    name: string
+    files: string[]
+    directories: string[]
+    expected: { field: string; code: string }[]
+  }
+  const SHOTS = 'tests/ui/__screenshots__/webkit'
+  const ROWS: Row[] = [
+    {
+      name: 'an existing directory without a slash',
+      files: ['tests/ui/weight.spec.ts', SHOTS],
+      directories: [SHOTS],
+      expected: [{ field: 'files[1]', code: 'is_directory' }],
+    },
+    {
+      name: 'the directory with a slash',
+      files: [`${SHOTS}/`],
+      directories: [SHOTS],
+      expected: [],
+    },
+    ...['.', './', '/'].map((root) => ({
+      name: `the root ${root}`,
+      files: [root],
+      directories: [] as string[],
+      expected: [{ field: 'files[0]', code: 'worktree_root' }],
+    })),
+  ]
+  it.each(ROWS)('$name', (row) => {
+    expect(checkRequest(request(row.files, row.directories))).toEqual(row.expected)
+  })
+})
+
+describe('resumeMessage on a directory entry', () => {
+  it('says what a / entry covers and leaves a file as it was', () => {
+    const message = resumeMessage(
+      {
+        kind: 'out_of_plan',
+        options: optionsFor('out_of_plan', []),
+        files: ['tests/ui/__screenshots__/webkit/', 'tests/ui/weight.spec.ts'],
+      },
+      { option_id: 'allow' },
+    )
+    expect(message).toContain('`tests/ui/__screenshots__/webkit/` (every file under it)')
+    expect(message).toContain('`tests/ui/weight.spec.ts`')
+    expect(message).not.toContain('`tests/ui/weight.spec.ts` (every')
+  })
+})

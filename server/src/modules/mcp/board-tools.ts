@@ -21,6 +21,7 @@ import {
 } from '../approvals/decision-rules.js'
 import { HelpService, readSubjectFacts } from '../approvals/help.service.js'
 import type { Bus } from '../../shared/bus.js'
+import { directoriesAmong } from './worktree-paths.js'
 import { readMigrationSiblings } from '../projects/migration-siblings.js'
 import { openApproval } from '../approvals/approval.service.js'
 import { lintReply, lintText } from '../specs/spec-lint-text.js'
@@ -197,10 +198,19 @@ async function bashCalls(ctx: ToolContext, phaseId: string): Promise<BashCall[]>
   })
 }
 
+const FIX_DIRECTORY = 'end the path with / to cover every file under it, or name the files'
+
 const findingsText = (title: string, findings: { code: string; id: string; step?: number }[]) =>
   [
     title,
-    ...findings.map((f) => `- ${f.code} ${f.id}${f.step === undefined ? '' : ` (step ${f.step})`}`),
+    ...findings.map((f) => {
+      const where = f.step === undefined ? '' : ` (step ${f.step})`
+      if (f.code === 'directory_without_slash')
+        return `- \`${f.id}\`${where} is a directory: ${FIX_DIRECTORY}`
+      if (f.code === 'worktree_root')
+        return `- \`${f.id}\`${where} is the worktree root, which is too wide: name a directory ending with /, or the files`
+      return `- ${f.code} ${f.id}${where}`
+    }),
   ].join('\n')
 
 /** What the agent reads once its question is on the board (spec §5). */
@@ -221,11 +231,21 @@ function refusal(error: unknown) {
       'The question was not asked:',
       ...findings.map(
         (f) =>
-          `- ${f.field}: ${f.code.replaceAll('_', ' ')}${f.after === undefined ? '' : `; migrations apply in name order, so a new name must sort after ${f.after}`}${f.code === 'fenced' ? '; send the raw file in context_md, without a Markdown code fence' : ''}`,
+          `- ${f.field}: ${f.code === 'is_directory' ? `is a directory: ${FIX_DIRECTORY}` : f.code === 'worktree_root' ? 'is the worktree root, which is too wide: name a directory ending with /, or the files' : f.code.replaceAll('_', ' ')}${f.after === undefined ? '' : `; migrations apply in name order, so a new name must sort after ${f.after}`}${f.code === 'fenced' ? '; send the raw file in context_md, without a Markdown code fence' : ''}`,
       ),
     ].join('\n'),
     true,
   )
+}
+
+/** The run's worktree, or null when it has none. Read before any transaction. */
+async function worktreeOf(ctx: ToolContext): Promise<string | null> {
+  const row = await ctx.db
+    .selectFrom('runs')
+    .select('worktree_path')
+    .where('id', '=', ctx.runId)
+    .executeTakeFirst()
+  return row?.worktree_path ?? null
 }
 
 /** The siblings of the migration a request names; undefined for any other request. */
@@ -1029,7 +1049,7 @@ function registerRunTools(server: McpServer, ctx: ToolContext): void {
     'request_approval',
     {
       description:
-        'Ask the owner what you cannot settle yourself — an ambiguity, two approaches with real trade-offs, low confidence. One question: `question` with up to five options, the one you recommend, and the context the owner needs. Several: kind questions, with each in `questions` (up to eight), asked together and answered together. With kind out_of_plan, ask permission to change files the plan does not list. With kind migration, ask to create or change one migration: its path in `files`, a summary in `question`, the whole file in `context_md`, as the raw file exactly as it will be written, without a Markdown code fence. Before asking, format the file as the project’s formatter would, for example with `npx prettier --stdin-filepath <path>` where the project uses prettier, and send that output. Once the migration is allowed, write that text with a single Write; any other content, or an Edit, is refused. The run pauses: end your turn when this answers, and the owner’s answer arrives as your next message.',
+        'Ask the owner what you cannot settle yourself — an ambiguity, two approaches with real trade-offs, low confidence. One question: `question` with up to five options, the one you recommend, and the context the owner needs. Several: kind questions, with each in `questions` (up to eight), asked together and answered together. With kind out_of_plan, ask permission to change files the plan does not list. A path ending `/` covers every file under it, apart from migrations and `.env` files; a directory named without `/`, or the worktree’s root (`/`, `./`, `.`), is refused. With kind migration, ask to create or change one migration: its path in `files`, a summary in `question`, the whole file in `context_md`, as the raw file exactly as it will be written, without a Markdown code fence. Before asking, format the file as the project’s formatter would, for example with `npx prettier --stdin-filepath <path>` where the project uses prettier, and send that output. Once the migration is allowed, write that text with a single Write; any other content, or an Edit, is refused. The run pauses: end your turn when this answers, and the owner’s answer arrives as your next message.',
       inputSchema: {
         kind: z.enum(['question', 'out_of_plan', 'migration', 'questions']).optional(),
         question: z.string().optional(),
@@ -1065,6 +1085,10 @@ function registerRunTools(server: McpServer, ctx: ToolContext): void {
       }
       // Read before the transaction: no git call runs while rows are locked.
       const migrationSiblings = await siblingsOf(ctx, input.kind, input.files)
+      const directories =
+        input.kind === 'out_of_plan'
+          ? directoriesAmong(await worktreeOf(ctx), input.files ?? [])
+          : undefined
       try {
         await ctx.db.transaction().execute((trx) =>
           openApproval(
@@ -1086,6 +1110,7 @@ function registerRunTools(server: McpServer, ctx: ToolContext): void {
                 context_md: asked.context_md ?? null,
               })),
               ...(migrationSiblings === undefined ? {} : { migrationSiblings }),
+              ...(directories === undefined ? {} : { directories }),
             },
             ctx.clock(),
             { recordEvent: true },
@@ -1125,7 +1150,7 @@ function registerRunTools(server: McpServer, ctx: ToolContext): void {
     'save_plan',
     {
       description:
-        'Save the plan for this run. Every step names the requirements it serves and the files it touches; every criterion that is not withdrawn gets a check. A correction in the owner’s plan-gate answers that withdraws or changes one of the approved spec’s criteria goes into `withdrawn`, as { criterion, answer }, and not only into prose. A changed criterion counts as withdrawn. `answer` quotes the owner’s words, whole or as an excerpt, and the plan is refused otherwise. A withdrawn criterion has no row in the checks table. A plan with any withdrawal never has confidence high, because the withdrawal takes effect only once the owner approves the plan at the plan gate. Refused, with the reasons, when it does not map onto the spec. The rendered plan is limited to 20,000 characters; a longer plan is refused and must be shortened.',
+        'Save the plan for this run. Every step names the requirements it serves and the files it touches; every criterion that is not withdrawn gets a check. A correction in the owner’s plan-gate answers that withdraws or changes one of the approved spec’s criteria goes into `withdrawn`, as { criterion, answer }, and not only into prose. A changed criterion counts as withdrawn. `answer` quotes the owner’s words, whole or as an excerpt, and the plan is refused otherwise. A withdrawn criterion has no row in the checks table. A plan with any withdrawal never has confidence high, because the withdrawal takes effect only once the owner approves the plan at the plan gate. Refused, with the reasons, when it does not map onto the spec. A path ending `/` covers every file under it, apart from migrations and `.env` files; a directory named without `/`, or the worktree’s root (`/`, `./`, `.`), is refused. The rendered plan is limited to 20,000 characters; a longer plan is refused and must be shortened.',
       inputSchema: {
         summary: z.string().min(1).max(4000),
         confidence: z.enum(['high', 'medium', 'low']),
@@ -1152,7 +1177,11 @@ function registerRunTools(server: McpServer, ctx: ToolContext): void {
       const spec = await frozenSpec(ctx)
       const { approvals } = await loadPlanHistory(ctx.db, ctx.taskId)
       const answers = answersOn(planAnswers(approvals), spec.version).map((a) => a.text)
-      const findings = checkPlan(plan, spec, answers)
+      const directories = directoriesAmong(
+        await worktreeOf(ctx),
+        plan.steps.flatMap((step) => step.files),
+      )
+      const findings = checkPlan(plan, spec, answers, directories)
       if (findings.length > 0) return reply(findingsText('The plan was not saved:', findings), true)
       const body = renderPlan(plan)
       if (body.length > LIMITS.planContext)
