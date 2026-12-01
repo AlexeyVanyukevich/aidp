@@ -1016,7 +1016,7 @@ describe('get_question for a plan review: approval_note', () => {
 describe('save_build_report', () => {
   const NO_CALL = 'no Bash call in this Build phase ran the command'
   const NOT_KEPT =
-    'the command ran in this Build phase, but the output kept from it (its last 64 KiB) does not contain the quoted failing line'
+    'the command ran in this Build phase, but the output kept from it (the last 64 KiB of a call that succeeded, about the first 10 KB of one that failed) does not contain the quoted failing line'
   const LOAD_ONLY =
     'the failing line shows only a load failure; a test is seen failing only once every file and name it imports has loaded, so stub the missing file or name, as your instructions say, and run the test again'
   const NOT_BUILD = 'save_build_report belongs to a delivery run’s Build phase; nothing was saved.'
@@ -1118,8 +1118,10 @@ describe('save_build_report', () => {
     baseRuns?: unknown[]
     result: { saved: number; runs?: number } | { refused: [string, string][] }
   }
-  const HASH = 'abc1234'
+  const FULL = 'abc1234def567890abc1234def567890abc12345'
+  const HASH = FULL.slice(0, 7)
   const TALLY = 'runs 3 passed 2 failed 1'
+  const MERGE_BASE = ran(FULL, { command: 'git merge-base HEAD origin/main' })
   const baseRun = (over: Record<string, unknown> = {}) => ({
     criterion: 'AC1',
     command: CMD,
@@ -1130,7 +1132,7 @@ describe('save_build_report', () => {
     quoted_lines: [TALLY],
     ...over,
   })
-  const BASE_EVENTS = [ran(`${TALLY}\n${HASH}`)]
+  const BASE_EVENTS = [ran(TALLY), MERGE_BASE]
   const ROWS: Row[] = [
     {
       name: 'a failing run its Bash event backs',
@@ -1213,21 +1215,30 @@ describe('save_build_report', () => {
     },
     {
       name: 'one valid test and one valid base run',
-      events: [ran(`${FAILING}\n${TALLY}\n${HASH}`)],
+      events: [ran(`${FAILING}\n${TALLY}`), MERGE_BASE],
       tests: [failing()],
       baseRuns: [baseRun()],
       result: { saved: 1, runs: 1 },
     },
     {
       name: 'a valid test and a refused base run',
-      events: [ran(`${FAILING}\n${TALLY}`)],
+      events: [ran(`${FAILING}\n${TALLY}\n${FULL}`)],
       tests: [failing()],
       baseRuns: [baseRun()],
       result: {
         refused: [
-          ['base run AC1', 'no Bash call in this Build phase printed or named the base commit'],
+          [
+            'base run AC1',
+            'no git merge-base call in this Build phase printed a commit that begins with the base commit',
+          ],
         ],
       },
+    },
+    {
+      name: 'a failing line of only space',
+      events: [ran(FAILING)],
+      tests: [failing({ failing_line: '   ' })],
+      result: { refused: [[failing().name, 'the failing line is blank']] },
     },
     {
       name: 'a refused test and a refused base run, tests first',
