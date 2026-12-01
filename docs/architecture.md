@@ -180,15 +180,17 @@ not have them. The tool lists, besides Read, Grep, Glob and (planner, verifier) 
   the running Build phase of a delivery run it saves nothing and answers `save_build_report belongs
 to a delivery run’s Build phase; nothing was saved.`. Each failing run is checked against the
   running phase's own `Bash` `tool_call` events, ignoring ANSI escape sequences and the space at the
-  ends of `command` and `failing_line`: a line that shows only a load failure (after at most one
+  ends of `command` and `failing_line`: a line that is empty once so trimmed is refused first, with
+  "the failing line is blank", since every output contains it; then a line that shows only a load failure (after at most one
   runner marker among `FAIL`, `×`, `✗` and `❯`, it begins `Error: Cannot find module`, or begins
   `SyntaxError: The requested module` and contains `does not provide an export named`) is refused
-  first, with "the failing line shows only a load failure; a test is seen failing only once every
+  with "the failing line shows only a load failure; a test is seen failing only once every
   file and name it imports has loaded, so stub the missing file or name, as your instructions say,
   and run the test again"; then a command no event ran is refused with "no Bash call in this Build
   phase ran the command", and a command that ran, but none of whose kept output holds the line, with
-  "the command ran in this Build phase, but the output kept from it (its last 64 KiB) does not
-  contain the quoted failing line". A reason is not checked against events. When any entry is
+  "the command ran in this Build phase, but the output kept from it (the last 64 KiB of a call that
+  succeeded, about the first 10 KB of one that failed) does not contain the quoted failing line"
+  (see AIDP-267 for the second limit). A reason is not checked against events. When any entry is
   refused nothing is saved, and the error reply starts `The build report was not saved:`, with one
   line `- <name>: <reason>` per refused test entry and then one line `- base run <criterion>:
 <reason>` per refused base run. A call with no entry in either array saves nothing and answers
@@ -197,20 +199,29 @@ to a delivery run’s Build phase; nothing was saved.`. Each failing run is chec
 quoted_lines }`: `criterion` 1 to 20 characters, `command` 1 to 4,000, `base_commit` 7 to 40
   lowercase hex characters, the three counts integers from 0 to 10,000, and `quoted_lines` 1 to 20
   lines of 1 to 2,000 characters; unknown fields are rejected. It is refused, first reason only, in
-  this order: "the spec has no criterion `<criterion>`" (against the run's frozen spec); "the counts
-  do not add up: runs must be at least 1 and equal passed plus failed"; "no Bash call in this Build
-  phase ran the command"; "the command ran in this Build phase, but the output kept from it (its
-  last 64 KiB) does not contain quoted line `<n>`", where each quoted line is looked for only in the
-  output of the calls whose trimmed command equals the entry's; and "no Bash call in this Build
-  phase printed or named the base commit", where the hash is looked for in every Bash call's
-  command and ANSI-stripped output of the phase. A save that is not refused stores one
+  this order: "the spec has no criterion <criterion>" (against the run's frozen spec); "the counts
+  do not add up: runs must be at least 1 and equal passed plus failed"; "quoted line <n> is blank",
+  for a line empty once ANSI-stripped and trimmed, which every output would contain; "the quoted
+  lines do not show the counts: runs, passed and failed must each appear in them as a number",
+  where a number is a whole run of digits in a quoted line, so a tally printing `runs 3` cannot be
+  saved as 50 runs and `13` does not show `3`; "no Bash call in this Build phase ran the command";
+  "the command ran in this Build phase, but the output kept from it (the last 64 KiB of a call that
+  succeeded, about the first 10 KB of one that failed) does not contain quoted line <n>", where
+  each quoted line is looked for only in the output of the calls whose trimmed command equals the
+  entry's; and "no git merge-base call in this Build phase printed a commit that begins with the
+  base commit". The server does not know the run's base commit, so the merge-base the builder
+  printed stands for it: the hash must begin a 40-character commit in the ANSI-stripped output of
+  a Bash call of the phase whose command runs `git … merge-base` (`git -C <dir> merge-base` too). A
+  hash only named in a command, or printed by another command such as `git log` or `git rev-parse
+HEAD`, does not count. A save that is not refused stores one
   `build_report` artifact on the phase, with `{ tests, base_runs }` as its `data` (each an array,
   empty when the call gave none) and a Markdown rendering as its `body_md`, and answers `Build
 report saved: <n> tests and <m> base runs.`. Storage is append-only; the runner folds a run's
   `build_report` artifacts: by Build phase in save order, a later entry with the same `name` in
   the same phase replacing the earlier, and a later base run for the same `criterion` replacing the
   earlier, Builds that share an attempt folded together, groups ordered by attempt; an artifact
-  saved before base runs existed folds as having none. A command longer than the hook's 4,096-character cut cannot be proved, and an event
+  saved before base runs existed (its `data` has no `base_runs`) folds as having none and marks its
+  attempt's group `legacy`. A command longer than the hook's 4,096-character cut cannot be proved, and an event
   still buffered by the runner can cause a `no Bash call` refusal that a retry after another tool
   call clears. A failing command's run counts as proof once its `tool_call` event is on the board,
   whether the call succeeded or exited non-zero (the runner records both; see the events passage
@@ -613,7 +624,7 @@ and `list_proposals` (work it can see is wrong still fails); (b) its Then depend
 run can force, such as a flake showing, and the criterion's base-run entry in `<build_reports>`
 shows that the runs the criterion asks for were made, with runs at least the number it asks for. A
 case (b) criterion with no such entry, or whose entry shows fewer runs than asked for, fails, with evidence starting `no base-run
-report:`. The spec-writer is told four things about evidence: a criterion's evidence is something a
+report:`; a report in a legacy Build's summary stands in for a missing entry here as below. The spec-writer is told four things about evidence: a criterion's evidence is something a
 run holds while Verify runs (the branch's files and diff, the test command's output, a command run
 on the branch's tree, the build's closing paragraph, or the board); a criterion that needs a run on
 the base's code or the base commit says that the builder makes the run and saves it with
@@ -806,20 +817,28 @@ at the base or, for a run on the base commit, of every file the branch changes (
 lacks is removed), runs the command the criterion names as many times as it asks, and restores
 every file with `git checkout HEAD -- <file>` at once, before any further edit or commit. It then saves each such run with `save_build_report`, in `base_runs`: the criterion's id,
 the command exactly as it ran it in Bash, the base commit's hash, the counts (runs made, passed and
-failed, adding up) and the output lines that show the result. A prose report in the closing
-paragraph no longer counts. The builder names the base commit in a Bash call of the Build, since the
-board refuses a hash no call printed or named, and a later attempt saves every such run that no
-entry in `<build_reports>` holds. For many runs it makes one command that runs them all, keeps each
+failed, adding up) and the output lines that show the result, which together show each count as a
+number. A prose report in the closing paragraph no longer counts. The builder prints the base commit
+with `git merge-base HEAD origin/<branch>` in a Bash call of the Build and saves that commit or its
+first 7 or more characters, since the board refuses a hash no merge-base call printed, and a later
+attempt saves every such run that no entry in `<build_reports>` holds. For many runs it makes one command that runs them all, keeps each
 run's output short and ends by printing a tally of runs, passed and failed, so the command succeeds
 and the tally ends its output: the board keeps the last 64 KiB of a successful call's output, but of
 a failing call only about the first 10 KB (AIDP-267). The verifier's evidence for such a criterion
-is its entry in `<build_reports>`, never a summary; it judges the Then from the entry's counts and
-quoted lines and never makes the run itself. When more than one Build attempt saved an entry for the
-criterion it judges the latest attempt's, the last group listed, and names the attempt. When no
-Build saved an entry, or its entry does not show the runs asked for, the criterion fails, with
+is its entry in `<build_reports>`, never a summary; it judges the Then from the entry's quoted lines,
+checking that they show the entry's counts as runs, passed and failed (the board checks only that
+each count appears in them as a number), and never makes the run itself. When more than one Build
+attempt saved an entry for the criterion it judges the one in the last `<build_report>` listed,
+which is the latest attempt's, and names the attempt. `<build_reports>` carries only this run's base
+runs: a continuing run's handoff shows the earlier runs' tests but none of their base runs, which
+may answer another spec version's criteria on another base, so its own Builds make them again. When
+no Build saved an entry, or its entry does not show the runs asked for, the criterion fails, with
 evidence starting `no base-run report:` that says what the saved entries lack. A delivery run under
-way when this shipped has no base-run entries for its earlier Builds, so its next Build makes those
-runs again and saves them. Anything a criterion asks of the build's closing paragraph or of "the
+way when base runs moved to `save_build_report` has Builds that reported them only in prose: a group
+of this run whose report was saved before then is marked `legacy="yes"`, and for a criterion no
+Build of the run saved an entry for, the verifier takes a complete base-run report in the closing
+paragraph of that attempt's Build summary as evidence, judged as an entry would be. A Build of that
+time that saved no report at all is not marked, so its prose report does not count. Anything a criterion asks of the build's closing paragraph or of "the
 session's review" is still given by that paragraph. A criterion on the build's closing paragraph or on "the session's review" is judged from the build
 summaries.
 
@@ -1233,7 +1252,7 @@ state`), then fetches the branch and makes its worktree on the local branch set 
 never cut from the base, and records that head as the start head. Its Build and Verify handoffs
 carry the owner's words in one escaped `<changes_note>` element (and no `<rerun_note>`), and the
 build reports and succeeded Build summaries of every run on the branch, each labelled with its run
-and attempt. The builder folds each change into the commit it corrects with `git commit --fixup`
+and attempt; an earlier run's build reports keep their tests and leave out their base runs. The builder folds each change into the commit it corrects with `git commit --fixup`
 and a non-interactive autosquash rebase, and gives a change that belongs to no commit a commit of
 its own. In the tests stage "no commit" means HEAD equals the start head. The send stage reads the
 pull request again and, while it is open, runs `git push --force-with-lease=refs/heads/<branch>:<start
@@ -1775,7 +1794,7 @@ _Handoff._ Every Build handoff, whatever the attempt and whatever started the se
 a restarted phase), carries one `<approved_migration path="…">` element per approved migration,
 in path order. Its text is not HTML-escaped: it holds the content in a fence one backtick longer
 than the longest run of backticks in it (at least three), never cut, so a closing tag inside the
-content is harmless. Plan and Verify handoffs do not carry it. When the runner, not Verify, started the round (the failing report is `test_command`, `files_gate`, `base_conflict` or `no_commit`), the handoff's `<verify_report>` text ends with a reminder paragraph, after the undone-paths paragraph when there is one: no Verify has checked the latest Build's proof that each test was seen failing, so the builder saves that proof with `save_build_report` for every such test that no entry in the build reports proves, running each test against the base's code. A round started by a failed Verify, and attempt 1, carry no reminder. Once any Build of the run has saved entries, the Build and Verify handoffs carry a `<build_reports>` element after `<context>`, with one `<build_report attempt="n">` per attempt with entries: each failing run is `<test name command way failing_line changed_assertions>` with a `<stub file name kept/>` child per stub (`name` left out when it has none), each reason `<test name reason why changed_assertions/>`, and each base run `<base_run criterion command base_commit runs passed failed>` with one `<line>` child per quoted line (a group with only base runs is shown too), every attribute value escaped. No other phase's handoff carries it. The Build handoff's return format is: call `save_build_report` for every test, and every run on the base a criterion asks for, that no entry proves, then reply with one paragraph; a blocked Build is left to AIDP-181. Every Build handoff also carries `<base branch="…"/>`, the project's base branch, whose merge-base Verify's diff is taken against; Plan and Verify handoffs do not. The runner and the server each
+content is harmless. Plan and Verify handoffs do not carry it. When the runner, not Verify, started the round (the failing report is `test_command`, `files_gate`, `base_conflict` or `no_commit`), the handoff's `<verify_report>` text ends with a reminder paragraph, after the undone-paths paragraph when there is one: no Verify has checked the latest Build's proof that each test was seen failing, so the builder saves that proof with `save_build_report` for every such test that no entry in the build reports proves, running each test against the base's code. A round started by a failed Verify, and attempt 1, carry no reminder. Once any Build of the run has saved entries, the Build and Verify handoffs carry a `<build_reports>` element after `<context>`, with one `<build_report attempt="n">` per attempt with entries (`run="<n>"` before `attempt` for an earlier run on the branch, and `legacy="yes"` after it for a group of this run saved before base runs existed): each failing run is `<test name command way failing_line changed_assertions>` with a `<stub file name kept/>` child per stub (`name` left out when it has none), each reason `<test name reason why changed_assertions/>`, and each base run `<base_run criterion command base_commit runs passed failed>` with one `<line>` child per quoted line (a group with only base runs is shown too), every attribute value escaped. No other phase's handoff carries it. The Build handoff's return format is: call `save_build_report` for every test, and every run on the base a criterion asks for, that no entry proves, then reply with one paragraph; a blocked Build is left to AIDP-181. Every Build handoff also carries `<base branch="…"/>`, the project's base branch, whose merge-base Verify's diff is taken against; Plan and Verify handoffs do not. The runner and the server each
 hold a fencing function, tested against the shared table `tests/fixtures/migration-fence.json`.
 
 The files gate holds a migration the owner has not approved to the same rule for
