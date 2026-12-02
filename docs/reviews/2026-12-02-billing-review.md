@@ -16,12 +16,12 @@ From `phases.reported_cost` in a dump of the board taken on 2026-11-26 (`board.d
 1,115 phases between 2026-10-26 and 2026-11-26, **$560.01** at list price. That is the cost if
 the runner is billed by token; it is notional if the runner is signed in to a subscription.
 
-| Week of    | Spend   |
-| ---------- | ------- |
-| 2026-10-26 | $78.59  |
-| 2026-11-02 | $58.11  |
-| 2026-11-09 | $178.56 |
-| 2026-11-16 | $161.05 |
+| Week of    | Spend                            |
+| ---------- | -------------------------------- |
+| 2026-10-26 | $78.59                           |
+| 2026-11-02 | $58.11                           |
+| 2026-11-09 | $178.56                          |
+| 2026-11-16 | $161.05                          |
 | 2026-11-23 | $83.70 (Monday to Thursday only) |
 
 | Phase  | To 2026-11-13 | 2026-11-14 to 2026-11-26 | Total   |
@@ -77,13 +77,13 @@ the 2026-11-13 review (AIDP-148, AIDP-149, AIDP-150) lower both the bill and the
 
 ## Findings
 
-| #  | Finding | Evidence | What to check | Task |
-| -- | ------- | -------- | ------------- | ---- |
-| 1  | A reached usage limit is not handled | No match for `rate.?limit`, `usage limit` or `billing` in `runner/src` or `server/src` outside tests. Claude Code's error categories include `rate_limit` and `billing_error` | What a phase does today when `claude` ends on a usage limit; whether it should block with a reason and resume after the reset, or retry on an API key | AIDP-14 |
-| 2  | Which credential a phase uses is invisible | `child-env.ts` passes the runner's whole environment, `ANTHROPIC_API_KEY` included, to `claude`; a set key overrides the subscription | Whether the runner's environment can carry the key by accident; whether the stream's init event names the credential's source, so each phase can record it | AIDP-186 |
-| 3  | The Cost tab cannot say whether its dollars were billed | The 2026-11-13 review lists "whether the runner is billed by token or by subscription" as not verified | Whether a phase or run should record its billing mode, so the Cost tab says "billed" or "notional" | AIDP-186 |
-| 4  | A future Claude Code may stop the runner using a subscription | `claude-args.ts` passes `-p` without `--bare`; the documentation says `--bare` will become `-p`'s default and skips OAuth | How the runner would opt out of bare mode, or whether it should move to an API key or `apiKeyHelper`; whether the runner should pin or check the Claude Code version | AIDP-280 |
-| 5  | Help has become the third-largest cost | Help cost $53.10 to 2026-11-13 and $72.90 in the 13 days after; every help runs on Opus | Whether AIDP-150 should move up the Backlog | AIDP-150 |
-| 6  | Another provider is reachable without code changes, but its cost is not | `agents.ts` names models by alias; `prices` is keyed by the model id in `reported_cost` | What model id and cost Claude Code reports when routed elsewhere; whether a per-project provider setting is worth a task, or is the owner's decision only | owner's decision |
+| #   | Finding                                                                 | Evidence                                                                                                                                                                      | What to check                                                                                                                                                        | Task             |
+| --- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| 1   | A reached usage limit is not handled                                    | No match for `rate.?limit`, `usage limit` or `billing` in `runner/src` or `server/src` outside tests. Claude Code's error categories include `rate_limit` and `billing_error` | What a phase does today when `claude` ends on a usage limit; whether it should block with a reason and resume after the reset, or retry on an API key                | AIDP-14          |
+| 2   | Which credential a phase uses is invisible                              | `child-env.ts` passes the runner's whole environment, `ANTHROPIC_API_KEY` included, to `claude`; a set key overrides the subscription                                         | Whether the runner's environment can carry the key by accident; whether the stream's init event names the credential's source, so each phase can record it           | AIDP-186         |
+| 3   | The Cost tab cannot say whether its dollars were billed                 | The 2026-11-13 review lists "whether the runner is billed by token or by subscription" as not verified                                                                        | Whether a phase or run should record its billing mode, so the Cost tab says "billed" or "notional"                                                                   | AIDP-186         |
+| 4   | A future Claude Code may stop the runner using a subscription           | `claude-args.ts` passes `-p` without `--bare`; the documentation says `--bare` will become `-p`'s default and skips OAuth                                                     | How the runner would opt out of bare mode, or whether it should move to an API key or `apiKeyHelper`; whether the runner should pin or check the Claude Code version | AIDP-280         |
+| 5   | Help has become the third-largest cost                                  | Help cost $53.10 to 2026-11-13 and $72.90 in the 13 days after; every help runs on Opus                                                                                       | Whether AIDP-150 should move up the Backlog                                                                                                                          | AIDP-150         |
+| 6   | Another provider is reachable without code changes, but its cost is not | `agents.ts` names models by alias; `prices` is keyed by the model id in `reported_cost`                                                                                       | What model id and cost Claude Code reports when routed elsewhere; whether a per-project provider setting is worth a task, or is the owner's decision only            | owner's decision |
 
 Finding 6 may end as a note for the owner rather than a task.
