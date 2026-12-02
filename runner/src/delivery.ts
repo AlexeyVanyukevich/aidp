@@ -243,6 +243,7 @@ export async function carryOut(
     const result = await deps.runTests(project.test_command, worktree, {
       timeoutMs: deps.config.testTimeoutMs,
       ...(passedAt === '' ? {} : { env: { BOARD_TESTS_PASSED_AT: passedAt } }),
+      ...(deps.shutdown === undefined ? {} : { signal: deps.shutdown }),
     })
     if (classifyTestRun(result) === 'passed') writeFileSync(passedFile, head)
     const made = newlyChanged(before, await uncommitted())
@@ -397,6 +398,8 @@ export async function carryOut(
     // A Verify started afresh after a resume has no test output yet: the tests run again.
     if (testOutput === undefined) {
       const result = await tests()
+      // A command the daemon's stop ended, or that ended while it stopped, is never judged.
+      await steps.stopIfShuttingDown()
       if (classifyTestRun(result) !== 'passed') {
         // The verifier does not start: its phase is dropped, or ended when the board knows it.
         state.stage = 'tests'

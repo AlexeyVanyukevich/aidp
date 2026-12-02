@@ -752,6 +752,18 @@ describe('blocks', () => {
     expect(h.runEnd()).toMatchObject({ payload: { pr_number: 5 } })
   })
 
+  // AC9: a test command that ends while the daemon stops is never judged, however it ended: a
+  // command can fail on its own as the stop arrives.
+  it('AC9: blocks the run, judging nothing, when the daemon stops during the tests stage', async () => {
+    const h = harness({ testResults: [{ exitCode: 1 }], stopDuringTests: true })
+    expect(await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)).toBe('released')
+    const blocking = h.of('error').filter((e) => (e.payload as { blocks?: boolean }).blocks)
+    expect(blocking.map((e) => e.payload)).toEqual([
+      expect.objectContaining({ cause: 'runner_stopped', stage: 'tests' }),
+    ])
+    expect(h.calls.filter((c) => c.startsWith('start build-2'))).toEqual([])
+  })
+
   it('blocks the run when the daemon stops it mid-Verify', async () => {
     const h = harness({ acts: { 'verify-1': ['shutdown'] } })
     expect(await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)).toBe('released')
@@ -2020,6 +2032,18 @@ describe('the tests stage on the current base', () => {
     expect(JSON.parse(text(h, 'undone-paths.json'))).toEqual(['src/retry.ts'])
     expect(h.handoffs['verify-1']).toContain('Before the test command ran')
     expect(h.handoffs['verify-1']).toContain('src/retry.ts')
+  })
+
+  // AIDP-265 AC9: the Verify handoff's own test run is never judged once the daemon stops.
+  it('AC9: blocks a Verify resumed with no test output, ending nothing, when the daemon stops during its tests', async () => {
+    const h = withPlan(harness({ testResults: [{ exitCode: 1 }], stopDuringTests: true }))
+    expect(await carryOut(at('verify', 1), h.deps)).toBe('released')
+    const blocking = h.of('error').filter((e) => (e.payload as { blocks?: boolean }).blocks)
+    expect(blocking.map((e) => e.payload)).toEqual([
+      expect.objectContaining({ cause: 'runner_stopped' }),
+    ])
+    expect(h.calls.filter((c) => c.startsWith('end verify'))).toEqual([])
+    expect(h.calls.filter((c) => c.startsWith('start build-2'))).toEqual([])
   })
 
   interface NoCommitRow {

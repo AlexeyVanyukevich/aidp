@@ -361,7 +361,11 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
     if (command === null) return
     const result = await (deps.runTests ?? runTestCommand)(command, io.worktree, {
       timeoutMs: deps.config.testTimeoutMs,
+      ...(deps.shutdown === undefined ? {} : { signal: deps.shutdown }),
     })
+    // A command the daemon's stop ended, or that ended while it stopped, is never judged: the
+    // run is blocked `runner_stopped`, with no setup event and no `step_failed` (AIDP-265).
+    await stopIfShuttingDown()
     const ok = result.exitCode === 0
     await send('tool_call', {
       tool: 'setup_command',

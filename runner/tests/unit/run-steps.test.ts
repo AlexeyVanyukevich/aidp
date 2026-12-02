@@ -187,7 +187,12 @@ describe('setup bookkeeping', () => {
   const MERGE_BASE = 'm'.repeat(40)
   const setupFile = (runDir: string) => join(runDir, 'setup-base.txt')
 
-  function rig(o: { setupExit?: number; uncommitted?: string[]; excluded?: string[] } = {}) {
+  function rig(
+    o: { setupExit?: number; uncommitted?: string[]; excluded?: string[]; stopping?: boolean } = {},
+  ) {
+    const shutdown = new AbortController()
+    if (o.stopping === true) shutdown.abort()
+    const signals: (AbortSignal | undefined)[] = []
     const home = mkdtempSync(join(tmpdir(), 'home-'))
     const { worktree, runDir } = runPaths(home, RUN.id)
     mkdirSync(runDir, { recursive: true })
@@ -222,19 +227,45 @@ describe('setup bookkeeping', () => {
           events.push(...batch)
         },
       },
-      runTests: async () => ({
-        exitCode: o.setupExit ?? 0,
-        timedOut: false,
-        output: '',
-        truncated: false,
-        durationMs: 1,
-      }),
+      runTests: async (_command: string, _cwd: string, options: { signal?: AbortSignal }) => {
+        signals.push(options.signal)
+        return {
+          exitCode: o.setupExit ?? 0,
+          timedOut: false,
+          output: '',
+          truncated: false,
+          durationMs: 1,
+          stopped: o.stopping === true,
+        }
+      },
       setToken: () => undefined,
       config: { home, testTimeoutMs: 1000 },
+      shutdown: shutdown.signal,
     } as unknown as RunDeps
     const steps = runSteps({ kind: 'start', run: RUN }, deps, { worktree, runDir, budgetUsd: null })
-    return { steps, runDir, events, undone }
+    return { steps, runDir, events, undone, signals, shutdown: shutdown.signal }
   }
+
+  // AC9: setup that ends while the daemon stops, however it ended, is never judged.
+  it.each([
+    { name: 'killed by the stop', setupExit: 143 },
+    { name: 'failing on its own as the stop arrives', setupExit: 1 },
+    { name: 'passing', setupExit: 0 },
+  ])('AC9: setup $name while the daemon stops blocks the run as stopped', async ({ setupExit }) => {
+    const r = rig({ setupExit, stopping: true })
+    await expect(r.steps.runSetup('npm ci', undefined, 'main')).rejects.toBeInstanceOf(Release)
+    expect(r.events.some((e) => e.tool === 'setup_command')).toBe(false)
+    const causes = r.events.map((e) => (e.payload as { cause?: string } | null)?.cause)
+    expect(causes).toContain('runner_stopped')
+    expect(causes).not.toContain('step_failed')
+    expect(existsSync(setupFile(r.runDir))).toBe(false)
+  })
+
+  it('AC9: hands setup the daemon’s stop, so a stop ends its tree', async () => {
+    const r = rig()
+    await r.steps.runSetup('npm ci', undefined, 'main')
+    expect(r.signals).toEqual([r.shutdown])
+  })
 
   type Point = 'prepare' | 'refresh' | 'recreate' | 'tests'
   const POINTS: Point[] = ['prepare', 'refresh', 'recreate', 'tests']

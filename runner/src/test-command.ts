@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { childEnv } from './child-env.js'
-import { projectShell } from '@board/platform'
+import { endTree, nodeHost, projectShell } from '@board/platform'
 import type { Refusal } from './refusal.js'
 
 export interface TestRun {
@@ -12,20 +12,46 @@ export interface TestRun {
   output: string
   truncated: boolean
   durationMs: number
+  /**
+   * The daemon had begun to stop by the time the command ended, whoever ended it: its result
+   * says nothing about the code (AIDP-265).
+   */
+  stopped: boolean
 }
+
+/** Once a command's tree has been ended: how long its output may take to close. */
+const OUTPUT_WAIT_MS = 5_000
+/** How long a command's group has between SIGTERM and SIGKILL on macOS and Ubuntu. */
+const TREE_GRACE_MS = 5_000
 
 /**
  * The project's own test command, run by the runner rather than an agent, so Verify always
  * sees what the suite says. Output and time are bounded: a flood keeps its tail, which is where
- * a test runner prints its summary, and a hang is killed with everything it started.
+ * a test runner prints its summary, and a hang, or a daemon stop (`signal`), ends it with
+ * everything it started.
  */
 export async function runTestCommand(
   command: string,
   cwd: string,
-  options: { timeoutMs: number; maxBytes?: number; env?: Record<string, string>; shell?: string },
+  options: {
+    timeoutMs: number
+    maxBytes?: number
+    env?: Record<string, string>
+    shell?: string
+    signal?: AbortSignal
+  },
 ): Promise<TestRun> {
   const maxBytes = options.maxBytes ?? 1_048_576
   const started = Date.now()
+  if (options.signal?.aborted === true)
+    return {
+      exitCode: null,
+      timedOut: false,
+      output: 'The runner was stopping, so the command did not run.\n',
+      truncated: false,
+      durationMs: 0,
+      stopped: true,
+    }
   let shell: string
   try {
     shell = options.shell ?? projectShell({ platform: process.platform, env: process.env })
@@ -37,6 +63,7 @@ export async function runTestCommand(
       output: `No shell was found to run the command, so it did not run: ${message}\n`,
       truncated: false,
       durationMs: Date.now() - started,
+      stopped: false,
     }
   }
   let home: string
@@ -50,14 +77,15 @@ export async function runTestCommand(
       output: `No temporary BOARD_HOME could be created, so the command did not run: ${message}\n`,
       truncated: false,
       durationMs: Date.now() - started,
+      stopped: false,
     }
   }
   return new Promise((resolve) => {
     const child = spawn(shell, ['-c', command], {
       cwd,
       env: { ...childEnv(process.env), ...options.env, BOARD_HOME: home },
-      // A process group of its own, for the kill below; on Windows `detached` would only give it
-      // a console window of its own, and how Windows stops it is AIDP-265's.
+      // A process group of its own, which `endTree` ends; on Windows `detached` would only give
+      // it a console window of its own, and `endTree` follows its children there instead.
       detached: process.platform !== 'win32',
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -79,21 +107,17 @@ export async function runTestCommand(
     child.stderr.on('data', keep)
 
     let timedOut = false
-    const kill = (signal: NodeJS.Signals) => {
-      try {
-        if (child.pid !== undefined) process.kill(-child.pid, signal)
-      } catch {
-        // Already gone.
-      }
-    }
-    const timer = setTimeout(() => {
-      timedOut = true
-      kill('SIGTERM')
-      setTimeout(() => kill('SIGKILL'), 5_000).unref()
-    }, options.timeoutMs)
-
-    child.on('close', async (code) => {
+    let ending = false
+    let settled = false
+    let exitCode: number | null = null
+    child.on('exit', (code) => {
+      exitCode = code
+    })
+    const settle = async (code: number | null) => {
+      if (settled) return
+      settled = true
       clearTimeout(timer)
+      options.signal?.removeEventListener('abort', onStop)
       try {
         await rm(home, { recursive: true, force: true })
       } catch {
@@ -112,8 +136,35 @@ export async function runTestCommand(
         output,
         truncated,
         durationMs: Date.now() - started,
+        stopped: options.signal?.aborted === true,
       })
-    })
+    }
+    /** Ends the command and what it started; a process left holding a pipe is not waited for. */
+    const end = () => {
+      if (ending || child.pid === undefined) return
+      ending = true
+      void endTree(child.pid, {
+        platform: process.platform,
+        host: nodeHost,
+        graceMs: TREE_GRACE_MS,
+      }).then(() => {
+        setTimeout(() => {
+          child.stdout.destroy()
+          child.stderr.destroy()
+          void settle(exitCode)
+        }, OUTPUT_WAIT_MS).unref()
+      })
+    }
+    const timer = setTimeout(() => {
+      timedOut = true
+      end()
+    }, options.timeoutMs)
+    const onStop = () => end()
+    options.signal?.addEventListener('abort', onStop, { once: true })
+    // A stop that came while the temporary home was made fired before the listener was there.
+    if (options.signal?.aborted === true) end()
+
+    child.on('close', (code) => void settle(code))
   })
 }
 

@@ -107,6 +107,8 @@ export interface Script {
   setupCommand?: string
   /** The exit code of each run of the setup command, in turn; 0 when unlisted. */
   setupExits?: number[]
+  /** The daemon begins to stop while the test command runs (AIDP-265). */
+  stopDuringTests?: boolean
   /** The commit, commit count and paths the fast-forward moves the base by. */
   moveTo?: { head: string; commits?: number; paths?: string[] }
   /** Which refresh step fails with a GitError. */
@@ -194,6 +196,7 @@ export function harness(script: Script) {
     output: 'tests ok',
     truncated: false,
     durationMs: 5,
+    stopped: false,
   }
   const tree = {
     committed: [...(script.initial?.committed ?? [])],
@@ -543,7 +546,8 @@ export function harness(script: Script) {
         tests += 1
         testRuns.push(command)
         testOptions.push({ ...options })
-        return { ...runResult, ...own }
+        if (script.stopDuringTests === true) shutdown.abort()
+        return { ...runResult, ...own, stopped: shutdown.signal.aborted }
       }
       return runResult
     },

@@ -1,6 +1,15 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
+import { isAlive, nodeHost } from '@board/platform'
 import { afterEach, describe, expect, it } from 'vitest'
 import { runTestCommand } from '../../src/test-command.js'
 
@@ -76,6 +85,81 @@ describe('runTestCommand', () => {
     expect(run).toMatchObject({ timedOut: true, exitCode: null })
     expect(run.output).toContain('started')
     expect(Date.now() - started).toBeLessThan(10_000)
+  })
+
+  // AIDP-265: a node child and its own child, both holding stdout, each writing its pid to `dir`.
+  describe('a command whose children hold its output', () => {
+    const NODE = process.execPath.replaceAll('\\', '/')
+    const HOLDS = `const { spawn } = require('node:child_process')
+const { writeFileSync } = require('node:fs')
+const dir = process.argv[2]
+const grandchild = spawn(process.execPath, ['-e', "require('node:fs').writeFileSync(process.argv[1] + '/grandchild', String(process.pid)); setInterval(() => {}, 1000)", dir], { stdio: ['ignore', 'inherit', 'inherit'] })
+writeFileSync(dir + '/child', String(process.pid))
+setInterval(() => {}, 1000)
+`
+    const setUpHolding = () => {
+      const dir = mkdtempSync(join(tmpdir(), 'holds-'))
+      const script = join(dir, 'holds.cjs')
+      writeFileSync(script, HOLDS)
+      const slashed = (path: string) => path.replaceAll('\\', '/')
+      const pids = () =>
+        ['child', 'grandchild'].map((name) => Number(readFileSync(join(dir, name), 'utf8')))
+      const ready = () => existsSync(join(dir, 'child')) && existsSync(join(dir, 'grandchild'))
+      return { command: `"${NODE}" "${slashed(script)}" "${slashed(dir)}"`, pids, ready }
+    }
+    const allGone = async (pids: number[]) => {
+      for (let i = 0; i < 100 && pids.some((pid) => isAlive(pid, nodeHost)); i++)
+        await new Promise((done) => setTimeout(done, 50))
+      return pids.every((pid) => !isAlive(pid, nodeHost))
+    }
+
+    it(`AC8: a timeout ends the tree and returns within 11 s (${process.platform})`, async () => {
+      const { command, pids } = setUpHolding()
+      const started = Date.now()
+      const run = await runTestCommand(command, tmpdir(), { timeoutMs: 1_000 })
+      expect(run).toMatchObject({ timedOut: true, exitCode: null, stopped: false })
+      expect(Date.now() - started).toBeLessThan(11_000)
+      expect(await allGone(pids())).toBe(true)
+    }, 30_000)
+
+    it(`AC9: the daemon's stop ends the tree, and the run is marked stopped (${process.platform})`, async () => {
+      const { command, pids, ready } = setUpHolding()
+      const stop = new AbortController()
+      const running = runTestCommand(command, tmpdir(), { timeoutMs: 60_000, signal: stop.signal })
+      for (let i = 0; i < 200 && !ready(); i++) await new Promise((done) => setTimeout(done, 50))
+      const stoppedAt = Date.now()
+      stop.abort()
+      const run = await running
+      expect(run).toMatchObject({ timedOut: false, stopped: true })
+      expect(Date.now() - stoppedAt).toBeLessThan(11_000)
+      expect(await allGone(pids())).toBe(true)
+    }, 30_000)
+
+    // The code review's blocker: a stop while the temporary home is made must still end the tree.
+    it(`AC9: a stop the moment the command is asked for still ends it (${process.platform})`, async () => {
+      const stop = new AbortController()
+      const started = Date.now()
+      const running = runTestCommand('sleep 20; echo finished-on-its-own', tmpdir(), {
+        timeoutMs: 60_000,
+        signal: stop.signal,
+      })
+      stop.abort()
+      const run = await running
+      expect(run).toMatchObject({ stopped: true, timedOut: false })
+      expect(run.output).not.toContain('finished-on-its-own')
+      expect(Date.now() - started).toBeLessThan(11_000)
+    }, 30_000)
+
+    it('does not start a command once the daemon is stopping', async () => {
+      const stop = new AbortController()
+      stop.abort()
+      const run = await runTestCommand('echo ran', tmpdir(), {
+        timeoutMs: 10_000,
+        signal: stop.signal,
+      })
+      expect(run).toMatchObject({ exitCode: null, stopped: true })
+      expect(run.output).not.toContain('ran')
+    })
   })
 
   describe('environment', () => {
