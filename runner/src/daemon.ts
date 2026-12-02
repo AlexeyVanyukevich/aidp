@@ -7,7 +7,7 @@ import { carryOut, cleanUp, type Outcome, type Phases } from './delivery.js'
 import { draftSpec } from './drafting.js'
 import { realExec } from './exec.js'
 import { checkClaudeVersion } from './claude-version.js'
-import { projectShell, resolveExecutable } from '@board/platform'
+import { projectShell, resolveExecutable, STOP_REQUEST } from '@board/platform'
 import { runnerCode } from './fingerprint.js'
 import { carryHelp, clearEndedHelps, HELP_SLOTS, helpLeftovers } from './help.js'
 import { rephraseDescription } from './rephrase.js'
@@ -543,7 +543,38 @@ export async function main(): Promise<void> {
     process.exit(1)
   }
   const stop = new AbortController()
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => stop.abort())
+  const unwatch = watchStop({ platform: process.platform, home: config.home, controller: stop })
   console.log(`board-cli: runner ${config.runnerId} claiming from ${config.boardUrl}`)
   await new Daemon(config).loop(stop.signal)
+  unwatch()
+}
+
+/** The signals that stop the daemon: a console's Ctrl-Break too on Windows. */
+export function stopSignals(platform: NodeJS.Platform): NodeJS.Signals[] {
+  return platform === 'win32' ? ['SIGINT', 'SIGTERM', 'SIGBREAK'] : ['SIGINT', 'SIGTERM']
+}
+
+/**
+ * Everything that stops the daemon: its stop signals, and the stop request file in its home,
+ * which a program outside the console writes (AIDP-265). The file is the wrapper's to remove.
+ * Returns what undoes the watch.
+ */
+export function watchStop(o: {
+  platform: NodeJS.Platform
+  home: string
+  controller: AbortController
+  pollMs?: number
+}): () => void {
+  const onSignal = () => o.controller.abort()
+  const signals = stopSignals(o.platform)
+  for (const signal of signals) process.on(signal, onSignal)
+  const request = join(o.home, STOP_REQUEST)
+  const poll = setInterval(() => {
+    if (existsSync(request)) o.controller.abort()
+  }, o.pollMs ?? 500)
+  poll.unref()
+  return () => {
+    clearInterval(poll)
+    for (const signal of signals) process.off(signal, onSignal)
+  }
 }

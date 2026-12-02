@@ -5,10 +5,11 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { CLI_PATH } from '../../src/self.js'
 
@@ -40,6 +41,9 @@ function standIn(cli: string, loader: Loader = 'quiet'): { wrapper: string; root
   }
   return { wrapper, root }
 }
+
+/** The repository's own `@board/platform`, which `board-cli daemon` imports. */
+const PLATFORM = join(dirname(CLI_PATH), '..', '..', 'platform')
 
 /** A stand-in `cli.ts` that copies stdin to stdout, writes to stderr and exits with `status`. */
 const echoing = (status: number) => `import { readFileSync } from 'node:fs'
@@ -105,6 +109,12 @@ describe('board-cli.mjs', () => {
  */
 function scripted(statuses: number[], body: string | ((root: string) => string) = '') {
   const holder = standIn('')
+  // `board-cli daemon` imports it; a junction needs no rights on Windows, and is a link elsewhere.
+  mkdirSync(join(holder.root, 'node_modules/@board'), { recursive: true })
+  symlinkSync(PLATFORM, join(holder.root, 'node_modules/@board/platform'), 'junction')
+  // Its own BOARD_HOME, so no row reads or removes the owner's stop request.
+  const home = join(holder.root, 'home')
+  mkdirSync(home)
   const calls = join(holder.root, 'calls')
   writeFileSync(
     join(holder.root, 'runner/src/cli.ts'),
@@ -118,10 +128,12 @@ process.exit(statuses[Math.min(n, statuses.length) - 1])
   )
   const count = () =>
     existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').length : 0
-  return { wrapper: holder.wrapper, root: holder.root, count }
+  const env = (extra: NodeJS.ProcessEnv = {}) => ({ ...process.env, BOARD_HOME: home, ...extra })
+  const request = join(home, 'runner.stop')
+  return { wrapper: holder.wrapper, root: holder.root, count, env, request }
 }
 
-const FAST = { ...process.env, BOARD_CLI_RETRY_SECONDS: '0' }
+const FAST = { BOARD_CLI_RETRY_SECONDS: '0' }
 const SLEEP = 'await new Promise((done) => setTimeout(done, 30_000))'
 
 describe('board-cli.mjs running the daemon', () => {
@@ -144,8 +156,8 @@ describe('board-cli.mjs running the daemon', () => {
     },
   ]
   it.each(SEQUENCES)('AC2: $name', (row) => {
-    const { wrapper, count } = scripted(row.statuses)
-    const result = run(wrapper, ['daemon'], FAST)
+    const { wrapper, count, env } = scripted(row.statuses)
+    const result = run(wrapper, ['daemon'], env(FAST))
     expect(count()).toBe(row.calls)
     expect(result.status).toBe(row.status)
     if (row.stderr !== null) expect(result.stderr).toContain(row.stderr)
@@ -158,8 +170,8 @@ describe('board-cli.mjs running the daemon', () => {
     { name: 'empty', value: '', waits: true },
     { name: '0', value: '0', waits: false },
   ])('BOARD_CLI_RETRY_SECONDS $name: waits between retries is $waits', ({ value, waits }) => {
-    const { wrapper } = scripted([75, 1], 'if (n >= 3) process.exit(0)')
-    const env: NodeJS.ProcessEnv = { ...process.env }
+    const { wrapper, env: envOf } = scripted([75, 1], 'if (n >= 3) process.exit(0)')
+    const env: NodeJS.ProcessEnv = envOf()
     delete env.BOARD_CLI_RETRY_SECONDS
     if (value !== undefined) env.BOARD_CLI_RETRY_SECONDS = value
     const result = spawnSync(process.execPath, [wrapper, 'daemon'], {
@@ -175,20 +187,20 @@ describe('board-cli.mjs running the daemon', () => {
   })
 
   it('retries every later failure, not only the first after a restart', () => {
-    const { wrapper, count } = scripted([75, 1, 2, 0])
-    const result = run(wrapper, ['daemon'], FAST)
+    const { wrapper, count, env } = scripted([75, 1, 2, 0])
+    const result = run(wrapper, ['daemon'], env(FAST))
     expect(count()).toBe(4)
     expect(result.stderr).toContain('(exit 1)')
     expect(result.stderr).toContain('(exit 2)')
   })
 
   it('still starts the daemon a second time when the first start rewrites the wrapper', () => {
-    const { wrapper, count } = scripted(
+    const { wrapper, count, env } = scripted(
       [75, 0],
       (root) =>
         `if (n === 1) writeFileSync(${JSON.stringify(join(root, 'runner/bin/board-cli.mjs'))}, "console.error('rewritten'); process.exit(99)\\n")`,
     )
-    const result = run(wrapper, ['daemon'], FAST)
+    const result = run(wrapper, ['daemon'], env(FAST))
     expect(count()).toBe(2)
     expect(result.status).toBe(0)
     expect(result.stderr).not.toContain('rewritten')
@@ -204,12 +216,12 @@ describe('board-cli.mjs running the daemon', () => {
   it.skipIf(process.platform === 'win32').each(SIGNALS)(
     'AC3: $name ends the wrapper and starts nothing',
     async (row) => {
-      const { wrapper, count } = scripted(row.statuses, row.body)
+      const { wrapper, count, env } = scripted(row.statuses, row.body)
       const during = row.statuses.length > 1
       const child = spawn(process.execPath, [wrapper, 'daemon'], {
         detached: true,
         stdio: 'ignore',
-        env: { ...process.env, BOARD_CLI_RETRY_SECONDS: during ? '30' : '0' },
+        env: env({ BOARD_CLI_RETRY_SECONDS: during ? '30' : '0' }),
       })
       const ended = new Promise<void>((done) => child.on('close', () => done()))
       const reached = during ? 2 : 1
@@ -223,22 +235,53 @@ describe('board-cli.mjs running the daemon', () => {
     },
   )
 
-  it.skipIf(process.platform === 'win32')(
-    'AC3: passes a SIGTERM sent to the wrapper alone on to the daemon, which ends the wrapper',
-    async () => {
-      const { wrapper, root, count } = scripted(
-        [0],
-        (at) =>
-          `process.on('SIGTERM', () => { writeFileSync(${JSON.stringify(join(at, 'stopped'))}, ''); process.exit(0) })\n${SLEEP}`,
-      )
-      const child = spawn(process.execPath, [wrapper, 'daemon'], { stdio: 'ignore' })
+  // AIDP-265 R6: a stand-in daemon that records any signal it gets, and exits once the stop
+  // request is there, as the daemon's own watch makes it.
+  const awaitsRequest = (root: string) =>
+    `for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => writeFileSync(${JSON.stringify(join(root, 'signalled'))}, signal))
+const { existsSync } = await import('node:fs')
+while (!existsSync(${JSON.stringify(join(root, 'home', 'runner.stop'))})) await new Promise((done) => setTimeout(done, 50))`
+  const started = async (count: () => number) => {
+    for (let i = 0; i < 200 && count() < 1; i++) await new Promise((r) => setTimeout(r, 25))
+    await new Promise((r) => setTimeout(r, 200))
+  }
+
+  it('AC10: a stop request ends the loop, starts nothing more, and is removed', async () => {
+    // 75 would start the daemon again: the request stands, so it does not.
+    const { wrapper, root, count, env, request } = scripted([75], awaitsRequest)
+    const child = spawn(process.execPath, [wrapper, 'daemon'], { stdio: 'ignore', env: env(FAST) })
+    const ended = new Promise<number | null>((done) => child.on('close', (code) => done(code)))
+    await started(count)
+    writeFileSync(request, '')
+    expect(await ended).toBe(75)
+    expect(count()).toBe(1)
+    expect(existsSync(request)).toBe(false)
+    expect(existsSync(join(root, 'signalled'))).toBe(false)
+  })
+
+  it.skipIf(process.platform === 'win32').each(['SIGINT', 'SIGTERM'] as const)(
+    'AC11: %s sent to the wrapper alone writes the request and signals no daemon',
+    async (signal) => {
+      const { wrapper, root, count, env, request } = scripted([0], awaitsRequest)
+      const child = spawn(process.execPath, [wrapper, 'daemon'], {
+        stdio: 'ignore',
+        env: env(FAST),
+      })
       const ended = new Promise<number | null>((done) => child.on('close', (code) => done(code)))
-      for (let i = 0; i < 200 && count() < 1; i++) await new Promise((r) => setTimeout(r, 25))
-      await new Promise((r) => setTimeout(r, 200))
-      child.kill('SIGTERM')
+      await started(count)
+      child.kill(signal)
       expect(await ended).toBe(0)
       expect(count()).toBe(1)
-      expect(existsSync(join(root, 'stopped'))).toBe(true)
+      expect(existsSync(join(root, 'signalled'))).toBe(false)
+      expect(existsSync(request)).toBe(false)
     },
   )
+
+  it('AC11: removes a request left from before, and runs the daemon as usual', () => {
+    const { wrapper, count, env, request } = scripted([75, 0])
+    writeFileSync(request, '')
+    const result = run(wrapper, ['daemon'], env(FAST))
+    expect(result.status).toBe(0)
+    expect(count()).toBe(2)
+  })
 })

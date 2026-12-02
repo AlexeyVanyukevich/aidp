@@ -1,10 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { BoardApi } from '../../src/api.js'
 import type { RunnerConfig } from '../../src/config.js'
 import type { Work } from '../../src/contract.js'
-import { Daemon } from '../../src/daemon.js'
+import { STOP_REQUEST } from '@board/platform'
+import { Daemon, stopSignals, watchStop } from '../../src/daemon.js'
 import type { Phases } from '../../src/delivery.js'
 import {
   NOW,
@@ -432,6 +434,53 @@ describe('takeOverClaim', () => {
       expect(t.log.some((l) => l.startsWith('board-cli: ') && l.includes(row.logged))).toBe(true)
     // In every row, the daemon then claims.
     expect(t.events.filter((e) => e !== 'claim:title').at(-1)).toBe('claim')
+  })
+})
+
+// AIDP-265 R6: what stops the daemon, on every OS.
+describe('watchStop', () => {
+  it.each([
+    { platform: 'win32', signals: ['SIGINT', 'SIGTERM', 'SIGBREAK'] },
+    { platform: 'linux', signals: ['SIGINT', 'SIGTERM'] },
+    { platform: 'darwin', signals: ['SIGINT', 'SIGTERM'] },
+  ] as const)('AC11: $platform stops on $signals', ({ platform, signals }) => {
+    expect(stopSignals(platform)).toEqual(signals)
+  })
+
+  it('AC11: a Ctrl-Break stops the daemon on Windows, as a Ctrl-C does', () => {
+    const home = mkdtempSync(join(tmpdir(), 'home-'))
+    const controller = new AbortController()
+    const unwatch = watchStop({ platform: 'win32', home, controller })
+    try {
+      process.emit('SIGBREAK')
+      expect(controller.signal.aborted).toBe(true)
+    } finally {
+      unwatch()
+    }
+    expect(process.listenerCount('SIGBREAK')).toBe(0)
+  })
+
+  it('AC10: a stop request ends the loop within 2 s, and leaves the file to the wrapper', async () => {
+    const t = setUp({ fingerprints: [START_CODE] })
+    const controller = new AbortController()
+    const unwatch = watchStop({
+      platform: process.platform,
+      home: t.h.home,
+      controller,
+      pollMs: 100,
+    })
+    try {
+      const run = t.daemon.loop(controller.signal)
+      await new Promise((done) => setTimeout(done, 50))
+      const asked = Date.now()
+      writeFileSync(join(t.h.home, STOP_REQUEST), '')
+      await run
+      expect(controller.signal.aborted).toBe(true)
+      expect(Date.now() - asked).toBeLessThan(2_000)
+      expect(existsSync(join(t.h.home, STOP_REQUEST))).toBe(true)
+    } finally {
+      unwatch()
+    }
   })
 })
 

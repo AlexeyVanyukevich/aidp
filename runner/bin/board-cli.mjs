@@ -10,14 +10,17 @@
 // - `daemon` runs the daemon in a loop. Exit 75 (its code moved) starts it again at once; 0 ends
 //   the loop with 0; any other exit ends it with that status before the first restart, and after
 //   one is logged and retried every BOARD_CLI_RETRY_SECONDS (10), since a pull caught half done
-//   fails until it finishes. SIGINT or SIGTERM reaches the daemon as SIGTERM, so it blocks its
-//   run, and ends the loop: nothing starts after it.
+//   fails until it finishes. SIGINT, SIGTERM or (on Windows) SIGBREAK writes the stop request,
+//   `<BOARD_HOME>/runner.stop`, which the daemon reads, so it blocks its run and exits; the
+//   daemon is never killed. A request standing when the daemon exits, whoever wrote it, ends
+//   the loop: nothing starts after it, and the request is removed.
 // - Every other command ends with the child's own status.
 //
 // Node reads this whole file before it runs any of it, so a pull that rewrites it while the loop
 // runs changes nothing until the next start.
 import { spawn } from 'node:child_process'
-import { constants } from 'node:os'
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { constants, homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -59,21 +62,40 @@ async function guard() {
 }
 
 async function daemon() {
+  // Here, not at the top: `guard` must reach its own exit 2 whatever fails to load.
+  const { boardHome, STOP_REQUEST } = await import('@board/platform')
+  const request = join(boardHome(process.env, homedir()), STOP_REQUEST)
+  // A request left by a board that stopped before is not this one's.
+  rmSync(request, { force: true })
   // Empty, as a blank line in .env leaves it, is the default too.
   const waitSeconds = Number(process.env.BOARD_CLI_RETRY_SECONDS || '10')
   let restarted = false
   let stopping = false
   let wake = null
+  const requested = () => stopping || existsSync(request)
+  /** Ends the loop once the daemon has exited, the request removed, with `status`. */
+  const leave = (status) => {
+    rmSync(request, { force: true })
+    process.exit(status)
+  }
+  // The daemon is asked, never killed: it blocks its run, then exits (AIDP-265).
   const stop = () => {
     stopping = true
-    current?.kill('SIGTERM')
+    try {
+      mkdirSync(dirname(request), { recursive: true })
+      writeFileSync(request, '')
+    } catch {
+      // Unwritten, the daemon is not asked. On macOS and Ubuntu a terminal's Ctrl-C reaches it
+      // too; on Windows it runs hidden, in a console of its own, and hears none.
+    }
     wake?.()
   }
-  process.on('SIGINT', stop)
-  process.on('SIGTERM', stop)
+  const signals =
+    process.platform === 'win32' ? ['SIGINT', 'SIGTERM', 'SIGBREAK'] : ['SIGINT', 'SIGTERM']
+  for (const signal of signals) process.on(signal, stop)
   for (;;) {
     const status = await runner(['daemon', ...rest])
-    if (stopping) process.exit(status)
+    if (requested()) leave(status)
     if (status === 75) {
       restarted = true
       continue
@@ -88,7 +110,7 @@ async function daemon() {
       setTimeout(done, waitSeconds * 1000)
     })
     wake = null
-    if (stopping) process.exit(143)
+    if (requested()) leave(143)
   }
 }
 
