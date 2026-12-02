@@ -72,21 +72,19 @@ export interface BaseRunEntry {
   quoted_lines: string[]
 }
 
-export const NO_BASE_COMMIT =
-  'no git merge-base call in this Build phase printed a commit that begins with the base commit'
+export const NO_RECORDED_COMMIT =
+  'the runner recorded no base commit for this Build phase: a base run is saved once the Build resumes or its next attempt starts'
 export const BAD_COUNTS =
   'the counts do not add up: runs must be at least 1 and equal passed plus failed'
 export const COUNTS_NOT_QUOTED =
   'the quoted lines do not show the counts: runs, passed and failed must each appear in them as a number'
 
-const MERGE_BASE = /\bgit\b.*\bmerge-base\b/
-const FULL_HASH = /\b[0-9a-f]{40}\b/g
-
-/** The first reason a base-run entry is refused for, or null. */
+/** The first reason a base-run entry is refused for, or null. `recorded` is what the runner recorded as the Build's base. */
 export function baseRunRefusal(
   entry: BaseRunEntry,
   calls: readonly BashCall[],
   criterionIds: readonly string[],
+  recorded: readonly string[],
 ): string | null {
   if (!criterionIds.includes(entry.criterion)) return `the spec has no criterion ${entry.criterion}`
   if (entry.runs < 1 || entry.passed + entry.failed !== entry.runs) return BAD_COUNTS
@@ -104,11 +102,10 @@ export function baseRunRefusal(
   const missing = wanted.findIndex((line) => !outputs.some((o) => o.includes(line)))
   if (missing >= 0)
     return `the command ran in this Build phase, but ${KEPT} does not contain quoted line ${missing + 1}`
-  // The server does not know the base commit; the merge-base the builder printed stands for it.
-  const printed = calls
-    .filter((c) => MERGE_BASE.test(c.command))
-    .flatMap((c) => stripAnsi(c.output).match(FULL_HASH) ?? [])
-  return printed.some((hash) => hash.startsWith(entry.base_commit)) ? null : NO_BASE_COMMIT
+  if (recorded.length === 0) return NO_RECORDED_COMMIT
+  if (!recorded.some((commit) => commit.startsWith(entry.base_commit)))
+    return `the base commit begins none of the commits the runner recorded for this Build phase: ${recorded.join(', ')}`
+  return null
 }
 
 /** The refusal text of a call: one line per refused test, then one per refused base run. */

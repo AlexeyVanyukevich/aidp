@@ -146,6 +146,17 @@ export function effectOf(event: RunnerEvent): Effect | undefined {
   switch (event.type) {
     case 'phase_start': {
       const { phase_id: phaseId, agent, model } = event
+      const commits = p.base_commits
+      if (
+        commits !== undefined &&
+        !(
+          Array.isArray(commits) &&
+          commits.length >= 1 &&
+          commits.length <= 2 &&
+          commits.every((c) => typeof c === 'string' && /^[0-9a-f]{40}$/.test(c))
+        )
+      )
+        bad(event, 'base_commits must be 1 or 2 full commit hashes')
       if (p.resumed === true) {
         if (phaseId === null) bad(event, 'phase_id is required')
         return { kind: 'phase_resume', phaseId, sessionId: text(p.session_id), at }

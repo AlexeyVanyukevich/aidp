@@ -1104,7 +1104,34 @@ describe('save_build_report', () => {
         } as never)
         .execute()
     }
-    return { ...s, give }
+    /** A phase_start event of the running phase (or of the other one), as the runner sends it. */
+    const start = async (
+      payload: Record<string, unknown>,
+      where: 'running' | 'other' = 'running',
+    ) => {
+      await db
+        .insertInto('events')
+        .values({
+          id: crypto.randomUUID(),
+          run_id: s.runId,
+          phase_id: where === 'running' ? s.phaseId : otherId,
+          ts: new Date(),
+          type: 'phase_start',
+          agent: 'builder',
+          model: 'm',
+          tool: null,
+          target: null,
+          status: null,
+          duration_ms: null,
+          input: 0,
+          output: 0,
+          cache_read: 0,
+          cache_write: 0,
+          payload: JSON.stringify({ name: 'build', attempt: 1, session_id: 's', ...payload }),
+        } as never)
+        .execute()
+    }
+    return { ...s, give, start }
   }
   const saved = (runId: string) =>
     getTestDb()
@@ -1119,12 +1146,23 @@ describe('save_build_report', () => {
     events: Event[]
     tests: unknown[]
     baseRuns?: unknown[]
+    /** The running phase's phase_start payloads, in order; the default is one with ORIGINS. */
+    starts?: Record<string, unknown>[]
+    /** A phase_start of the other phase. */
+    otherStart?: Record<string, unknown>
     result: { saved: number; runs?: number } | { refused: [string, string][] }
   }
   const FULL = 'abc1234def567890abc1234def567890abc12345'
   const HASH = FULL.slice(0, 7)
   const TALLY = 'runs 3 passed 2 failed 1'
   const MERGE_BASE = ran(FULL, { command: 'git merge-base HEAD origin/main' })
+  const ORIGIN = 'fedcba9876543210fedcba9876543210fedcba98'
+  const HEAD = '1111111222222233333334444444555555566666'
+  const ORIGINS = [{ base_commits: [FULL, ORIGIN] }]
+  const NO_RECORDED =
+    'the runner recorded no base commit for this Build phase: a base run is saved once the Build resumes or its next attempt starts'
+  const NONE_BEGUN = (list: string) =>
+    `the base commit begins none of the commits the runner recorded for this Build phase: ${list}`
   const baseRun = (over: Record<string, unknown> = {}) => ({
     criterion: 'AC1',
     command: CMD,
@@ -1135,7 +1173,7 @@ describe('save_build_report', () => {
     quoted_lines: [TALLY],
     ...over,
   })
-  const BASE_EVENTS = [ran(TALLY), MERGE_BASE]
+  const BASE_EVENTS = [ran(TALLY)]
   const ROWS: Row[] = [
     {
       name: 'a failing run its Bash event backs',
@@ -1218,23 +1256,57 @@ describe('save_build_report', () => {
     },
     {
       name: 'one valid test and one valid base run',
-      events: [ran(`${FAILING}\n${TALLY}`), MERGE_BASE],
+      events: [ran(`${FAILING}\n${TALLY}`)],
       tests: [failing()],
       baseRuns: [baseRun()],
       result: { saved: 1, runs: 1 },
     },
     {
-      name: 'a valid test and a refused base run',
-      events: [ran(`${FAILING}\n${TALLY}\n${FULL}`)],
-      tests: [failing()],
+      name: 'a base run on the origin commit',
+      events: BASE_EVENTS,
+      tests: [],
+      baseRuns: [baseRun({ base_commit: ORIGIN })],
+      result: { saved: 0, runs: 1 },
+    },
+    {
+      name: 'a base run on a commit only a later resumed phase_start recorded',
+      events: BASE_EVENTS,
+      starts: [{ base_commits: [HEAD] }, { resumed: true, base_commits: [FULL, ORIGIN] }],
+      tests: [],
       baseRuns: [baseRun()],
+      result: { saved: 0, runs: 1 },
+    },
+    {
+      name: 'a phase_start with no base_commits, though a git merge-base call printed the hash',
+      events: [ran(TALLY), MERGE_BASE],
+      starts: [{}],
+      tests: [],
+      baseRuns: [baseRun()],
+      result: { refused: [['base run AC1', NO_RECORDED]] },
+    },
+    {
+      name: 'a hash only a git merge-base HEAD HEAD call printed',
+      events: [ran(TALLY), ran(HEAD, { command: 'git merge-base HEAD HEAD' })],
+      tests: [],
+      baseRuns: [baseRun({ base_commit: HEAD.slice(0, 7) })],
+      result: { refused: [['base run AC1', NONE_BEGUN(`${FULL}, ${ORIGIN}`)]] },
+    },
+    {
+      name: 'a commit recorded only on another phase’s phase_start',
+      events: BASE_EVENTS,
+      starts: [{ base_commits: [ORIGIN] }],
+      otherStart: { base_commits: [FULL] },
+      tests: [],
+      baseRuns: [baseRun()],
+      result: { refused: [['base run AC1', NONE_BEGUN(ORIGIN)]] },
+    },
+    {
+      name: 'a valid test and a refused base run',
+      events: [ran(`${FAILING}\n${TALLY}`)],
+      tests: [failing()],
+      baseRuns: [baseRun({ base_commit: HEAD.slice(0, 7) })],
       result: {
-        refused: [
-          [
-            'base run AC1',
-            'no git merge-base call in this Build phase printed a commit that begins with the base commit',
-          ],
-        ],
+        refused: [['base run AC1', NONE_BEGUN(`${FULL}, ${ORIGIN}`)]],
       },
     },
     {
@@ -1257,8 +1329,10 @@ describe('save_build_report', () => {
     },
   ]
 
-  it.each(ROWS)('$name', async ({ events, tests, baseRuns, result }) => {
-    const { client, runId, phaseId, give } = await buildSession()
+  it.each(ROWS)('$name', async ({ events, starts, otherStart, tests, baseRuns, result }) => {
+    const { client, runId, phaseId, give, start } = await buildSession()
+    for (const payload of starts ?? ORIGINS) await start(payload)
+    if (otherStart !== undefined) await start(otherStart, 'other')
     for (const event of events) await give(event)
     const answer = await client.callTool({
       name: 'save_build_report',
@@ -1281,6 +1355,16 @@ describe('save_build_report', () => {
       expect(lines.slice(1)).toEqual(result.refused.map(([n, r]) => `- ${n}: ${r}`))
       expect(rows).toEqual([])
     }
+  })
+
+  it('describes the recorded-commit rule, not a git merge-base call', async () => {
+    const { client } = await buildSession()
+    const { tools } = await client.listTools()
+    const description = tools.find((t) => t.name === 'save_build_report')?.description ?? ''
+    expect(description).toContain(
+      'when the runner recorded no base commit for this Build phase, or when base_commit begins none of the commits it recorded as the phase started or resumed (the merge-base of HEAD with origin/<base>, and the commit of origin/<base>); the refusal lists the recorded commits',
+    )
+    expect(description).not.toMatch(/merge-base call/)
   })
 
   it('saves nothing outside a delivery run’s Build phase', async () => {
@@ -1314,7 +1398,8 @@ describe('save_build_report', () => {
   })
 
   it('rejects an unknown field in a base-run entry', async () => {
-    const { client, runId, give } = await buildSession()
+    const { client, runId, give, start } = await buildSession()
+    await start(ORIGINS[0] ?? {})
     for (const event of BASE_EVENTS) await give(event)
     const answer = await client.callTool({
       name: 'save_build_report',

@@ -48,6 +48,11 @@ export interface HelpWork {
   }
 }
 export type EventType =
+  /**
+   * A Build's phase_start (fresh, resumed or restarted) carries `base_commits` in its payload: the
+   * full merge-base of HEAD and origin/<base>, then the full commit of origin/<base> when it
+   * differs. The server validates it and reads it back to check a base run's commit.
+   */
   | 'phase_start'
   | 'phase_end'
   | 'message'
