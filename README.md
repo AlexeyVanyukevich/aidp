@@ -85,7 +85,8 @@ check", and Resume continues it. Editing the runner's code in the main checkout 
 effect. After this change first lands, restart the runner by hand once: a daemon from before it
 never sets `BOARD_RUNNER_CODE`, so the guard refuses every call.
 
-Stopping the runner's daemon mid-run — SIGINT or SIGTERM, as Ctrl-C at its terminal sends —
+Stopping the runner's daemon mid-run — SIGINT or SIGTERM, as Ctrl-C at its terminal sends, a
+Ctrl-Break on Windows, or a file named `runner.stop` written into `BOARD_HOME` (`~/.aidp`) —
 blocks the run it was carrying out rather than failing it: start the runner again and press
 Resume on the card. The timings that govern
 pauses and blocks have defaults, and can be set in `.env`:
@@ -94,7 +95,7 @@ pauses and blocks have defaults, and can be set in `.env`:
 | ---------------- | ------- | ------------------------------------------------------------- |
 | `SWEEP_MS`       | 60 000  | How often the server looks for lost runners and old questions |
 | `PAUSE_GRACE_MS` | 60 000  | How long a paused `claude` has to end its turn                |
-| `STOP_GRACE_MS`  | 10 000  | How long a stopped `claude` has between SIGTERM and SIGKILL   |
+| `STOP_GRACE_MS`  | 10 000  | How long an interrupted `claude` has before its tree is ended |
 | `MARKER_POLL_MS` | 500     | How often the runner looks for the paused marker              |
 | `RUN_SLOTS`      | 1       | How many runs the runner carries at once, one per project     |
 

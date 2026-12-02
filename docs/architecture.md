@@ -893,7 +893,12 @@ the agents' sessions begin. It is reported as a `tool_call` event named `setup_c
 test command's payload (exit code, timeout, the end of the output). A null command runs nothing.
 One that exits non-zero or times out blocks the run as `step_failed`, carrying the command and
 the last 4,096 characters of its output; the checkpoint stays in `prepare`, and Resume recreates
-the worktree and runs the command again.
+the worktree and runs the command again. On its timeout, and when the daemon stops while it runs,
+the setup command and the test command are ended with everything they started (the tree end of
+"Stopping a process"); 5 s later the runner stops reading their output, so a process left holding
+a pipe never keeps a run waiting. A command that ends after the daemon began to stop, however it
+ended, is not judged. The run is blocked `runner_stopped`; setup sends no `setup_command` event
+then, and no `step_failed` block.
 
 A delivery run then checks its test command statically, still in `prepare` and before Plan or
 Build, with the test command's own environment and the worktree as the working directory
@@ -1211,11 +1216,42 @@ by both kinds of run, in `runner/src/run-steps.ts`.
 **A phase is one Claude Code session**, carried by one or more `claude -p` processes: the first
 with `--session-id`, later ones with `--resume` and every other flag repeated. Each process has
 `--setting-sources project`, a run token in its environment, and the board MCP server as its only
-MCP server, and runs in its own process group on macOS and Ubuntu. On Windows, where there are no
-process groups, it is started neither detached nor with a window of its own (`windowsHide`, as
-every process the runner starts is), so nothing it starts opens a console window; how Windows
-stops it is AIDP-265's. Its pid is kept in the run directory; a resume
-first ends a process its pid file names, if that process is a `claude`.
+MCP server. It is started with `--input-format stream-json`: the prompt is written to its stdin as
+the first user message, never put on the command line, and the agent definitions are named by
+their file, `--agents <run dir>/agents.json` (Claude Code 2.1.295 takes a file there under `-p`).
+So the command line stays under Windows' 32,767 characters, which the definitions alone (some
+56,000) would pass. Stdin stays open while the turn runs; once the process writes its `result`
+line the runner ends stdin, and Claude Code exits. A write to a stdin that has gone is logged in
+the phase's stderr log, never thrown. On macOS and Ubuntu the process runs in its own process
+group. On Windows, where there are no process groups, it is started neither detached nor with a
+window of its own (`windowsHide`, as every process the runner starts is), so nothing it starts
+opens a console window. Started hidden, it gets a console of its own, as the daemon under
+`board-cli` and the test and setup commands do, so a Ctrl-C or Ctrl-Break at the terminal reaches
+none of them: on Windows only `board-cli` hears it (see "The wrapper's loop").
+
+**Stopping a process.** A pause, a cancel and a daemon stop each write one `interrupt` control
+request to the process's stdin, on every OS, and send no signal: Claude Code stops its turn and
+its tools' processes, and writes its `result` (`error_during_execution`, with its totals). A stop
+that comes after the `result` line writes nothing. A process still there `STOP_GRACE_MS` after
+the stop is ended with what it started (`endTree` in `@board/platform`, beside `describeProcess`
+and `isAlive`, the process rules `./run` is to use as well): on macOS and Ubuntu its process group gets SIGTERM, then
+SIGKILL 1 s later; on Windows `taskkill /T /F` ends it and every process below it whose parent
+is still running. A process whose parent has already exited, such as a server a Bash call left in
+the background, is out of `taskkill`'s reach and keeps running (AIDP-280). Every stop the runner
+makes before the `result` line marks the phase interrupted, which exempts it from the Cost tab's
+comparison: an interrupt can cut a message that the result's totals do not count. A process
+stopped before its first reply writes a result with no turns, as a missing session does; a
+process the runner stopped is never read as a missing session. A stopped turn's result carries no
+text, so the phase keeps the summary it had.
+
+**A leftover.** The process's pid is kept in the run directory. A resume first ends the process
+its pid file names, when it is the Claude Code the file recorded: on macOS and Ubuntu its command
+line (`ps`, in the C locale) holds the binary's name; on Windows its program name (PowerShell's
+`Win32_Process`) is the binary's, ignoring case; and on every OS it started no later than the pid
+file was written, and at most 60 s before, so a pid reused after a reboot, or the owner's own
+Claude Code, is left alone. It is ended as a tree, as above: its stdin is not this runner's, so
+no interrupt can reach it. A runner that dies leaves its process's stdin closed, so that process
+ends of itself once its turn is over.
 
 **Checkpoints.** The runner sends a `checkpoint` event as each stage begins and after each
 process: the stage, the attempt, the phase and its session with the session's last reported
@@ -1993,6 +2029,8 @@ results, decided in this order: timed out (`timedOut`), passed (`exitCode` 0), f
 number, including one such as 137 from a child killed by a signal), and not run or killed
 (`exitCode` null with `timedOut` false). The `test_command` event is sent first, whatever the
 result. The same applies when the test command runs inside a Verify started afresh after a resume.
+A test command that ended after the daemon began to stop has none of these results: the run is
+blocked `runner_stopped` before anything is judged, in the tests stage and in such a Verify alike.
 
 The event's payload holds `exit_code`, `timed_out`, `truncated`, `output_tail` (the output's last
 4,096 characters) and `output`: the whole text the runner writes to `test-output.txt` in that call
@@ -2276,7 +2314,7 @@ An `'error'` after the process started is logged to the phase's stderr log, and 
 follows a start failure is ignored. Resume continues from the checkpoint with "You were
 interrupted. Continue from where you stopped."; a stage with no session reruns its step. A session
 Claude Code deleted fails the run, while a session killed before its first message is started
-again on a new session in the same phase row. A worktree that is gone is made again (see "A lost
+again on a new session in the same phase row; a process the runner itself stopped is neither. A worktree that is gone is made again (see "A lost
 worktree"). A fetch of the base (`git fetch origin <base>`) that finds no such branch on origin, as in a new project with nothing pushed, blocks as `step_failed` with the same command and, as its output, the board's sentence: `origin of <repo> has no branch <base>: a run starts from origin/<base>, so push a first commit to <base> on origin, then try again.` Resume prepares the run once a commit is on the base branch; any other failed fetch keeps git's own output.
 
 **A refused block.** When something outside the run refuses a `claude` process, the run blocks and
@@ -2622,9 +2660,17 @@ other checkout or task worktree. The daemon computes it once at start and gives 
   (after a 75), the wrapper logs
   `board-cli: the runner's code did not start (exit N); retrying in 10 s` and retries every later
   failure, not only the first, since a pull caught half done fails until it finishes.
-  On macOS and Ubuntu, SIGINT or SIGTERM sent to the wrapper alone or to its process group
-  reaches the daemon as SIGTERM, so it blocks its run, and ends the loop, during the daemon or
-  during the wait; how Windows stops it is AIDP-265's. Node reads the whole script before it runs
+  SIGINT, SIGTERM or, on Windows, SIGBREAK sent to the wrapper writes the stop request
+  `<BOARD_HOME>/runner.stop`; the wrapper never kills the daemon. The daemon stops on the same
+  signals sent to it, and when it sees the request, which it checks for every 500 ms: it blocks
+  its run, fails a title run, ends its helps and exits. On macOS and Ubuntu a Ctrl-C at the
+  terminal reaches both. On Windows the daemon runs hidden, in a console of its own, so a
+  terminal's Ctrl-C or Ctrl-Break reaches the wrapper alone, and the request carries it on. A
+  request standing when the daemon exits, whoever wrote it, ends the loop with the daemon's status
+  (143 during the wait), nothing started after it, and the wrapper removes the request; one left
+  from before is removed when the wrapper starts. A program that stops the runner, `./run` once
+  AIDP-266 rewrites it, writes the request and waits for the wrapper to exit, ending its tree only
+  after a grace. Node reads the whole script before it runs
   any of it, so a pull that rewrites the file while the loop runs changes nothing until the next
   start. `npm run --workspace runner daemon` runs `node bin/board-cli.mjs daemon`, from any shell.
 
