@@ -160,11 +160,16 @@ async function step(
   }
 }
 
+/** The `base_commits` of a Build's `phase_start` payload; nothing when the phase has none. */
+const commitsOf = (baseCommits: readonly string[] | undefined) =>
+  baseCommits === undefined ? {} : { base_commits: [...baseCommits] }
+
 /** Starts a phase on a new session: its `phase_start`, then its first process. */
 export async function startPhase(
   input: PhaseInput,
   deps: PhaseDeps,
   ids: { phaseId?: string; sessionId?: string } = {},
+  baseCommits?: readonly string[],
 ): Promise<StepResult> {
   const config = PHASES[input.phase]
   const record: PhaseRecord = {
@@ -187,7 +192,14 @@ export async function startPhase(
         type: 'phase_start',
         model: config.model,
       },
-      { payload: { name: input.phase, attempt: input.attempt, session_id: record.sessionId } },
+      {
+        payload: {
+          name: input.phase,
+          attempt: input.attempt,
+          session_id: record.sessionId,
+          ...commitsOf(baseCommits),
+        },
+      },
     ),
   ])
   return step(record, input.handoff, false, input, deps)
@@ -199,6 +211,7 @@ export async function continuePhase(
   message: string,
   input: Pick<PhaseInput, 'worktree' | 'runDir' | 'budgetUsd'>,
   deps: PhaseDeps,
+  baseCommits?: readonly string[],
 ): Promise<StepResult> {
   const config = PHASES[record.phase]
   await deps.sink.send([
@@ -216,6 +229,7 @@ export async function continuePhase(
           attempt: record.attempt,
           session_id: record.sessionId,
           resumed: true,
+          ...commitsOf(baseCommits),
         },
       },
     ),
@@ -233,6 +247,7 @@ export async function restartPhase(
   handoff: string,
   input: Pick<PhaseInput, 'worktree' | 'runDir' | 'budgetUsd'>,
   deps: PhaseDeps,
+  baseCommits?: readonly string[],
 ): Promise<StepResult> {
   const config = PHASES[record.phase]
   const fresh: PhaseRecord = { ...record, sessionId: randomUUID(), baseline: {}, reported: {} }
@@ -243,7 +258,12 @@ export async function restartPhase(
     type: 'phase_start' as const,
     model: config.model,
   }
-  const payload = { name: record.phase, attempt: record.attempt, session_id: fresh.sessionId }
+  const payload = {
+    name: record.phase,
+    attempt: record.attempt,
+    session_id: fresh.sessionId,
+    ...commitsOf(baseCommits),
+  }
   await deps.sink.send([
     newEvent(base, { payload }),
     newEvent(base, { payload: { ...payload, resumed: true } }),

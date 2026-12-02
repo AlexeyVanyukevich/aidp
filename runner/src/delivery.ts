@@ -348,7 +348,10 @@ export async function carryOut(
       return buildHandoff({
         ...common,
         plan: plan.body_md,
-        base: { branch: project.base_branch },
+        base: {
+          branch: project.base_branch,
+          commit: await deps.git.mergeBase(worktree, project.base_branch),
+        },
         approvedMigrations: readApproved(runDir),
         ...(reminded === undefined ? {} : { verifyReport: reminded }),
       })
@@ -776,7 +779,9 @@ export async function carryOut(
         case 'build': {
           if (state.attempt === 1 && readMark(runDir, 'build') === null)
             writeMark(runDir, 'build', await deps.git.mergeBase(worktree, project.base_branch))
-          const result = await steps.phaseStep('build', handoffFor('build'))
+          const result = await steps.phaseStep('build', handoffFor('build'), {
+            baseBranch: project.base_branch,
+          })
           if (!result.ok) await steps.failPhase('build')
           await steps.endPhase(true)
           state.stage = 'tests'
