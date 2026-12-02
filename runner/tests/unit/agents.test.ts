@@ -4,6 +4,15 @@ import { GENERATED_SUFFIXES, LOCKFILES } from '../../src/pr-diff.js'
 
 // The fake claude calls the board's MCP server directly, past Claude Code's tool lists, so the
 // scenarios cannot see a tool a phase is not allowed. This can (slice 2 spec, §5).
+describe('the prompts no longer rest a base run on a merge-base call the builder printed', () => {
+  it.each([
+    { agent: 'builder', text: 'no git merge-base call of this Build printed' },
+    { agent: 'verifier', text: 'a git merge-base call of that Build printed' },
+  ])('the $agent prompt lacks "$text"', ({ agent, text }) => {
+    expect(AGENTS[agent]!.prompt).not.toContain(text)
+  })
+})
+
 describe('the agents', () => {
   it.each(['plan', 'build', 'verify'] as const)('lets the %s phase ask the owner', (phase) => {
     expect(PHASES[phase].tools).toContain('mcp__board__request_approval')
@@ -453,7 +462,7 @@ const VERIFIER_TEST_RULES: { rule: string; clause: string }[] = [
   {
     rule: 'a base-run criterion’s evidence is its saved entry in the build reports',
     clause:
-      'Evidence for a criterion that asks for a run on the base’s code or on the base commit is its base-run entry in <build_reports>, saved with save_build_report: the criterion’s id, the command, the base commit’s hash, the counts and the quoted output lines. The board saved it only once the criterion was one of the spec’s, the counts added up and each appeared as a number in the quoted lines, it found that command among the Build’s own Bash calls with each quoted line in their output, and a git merge-base call of that Build printed a commit beginning with the hash. <build_reports> holds only this run’s base-run entries. A build summary is never such evidence, whatever it says, except for a build report marked legacy="yes", as below.',
+      'Evidence for a criterion that asks for a run on the base’s code or on the base commit is its base-run entry in <build_reports>, saved with save_build_report: the criterion’s id, the command, the base commit’s hash, the counts and the quoted output lines. The board saved it only once the criterion was one of the spec’s, the counts added up and each appeared as a number in the quoted lines, it found that command among the Build’s own Bash calls with each quoted line in their output, and the hash began a commit the runner recorded as that Build started or resumed: the merge-base of the branch with the base, or the base branch’s commit. <build_reports> holds only this run’s base-run entries. A build summary is never such evidence, whatever it says, except for a build report marked legacy="yes", as below.',
   },
   {
     rule: 'the verifier judges a base run from its quoted lines, the last group’s, and never makes it',
@@ -590,9 +599,9 @@ const BUILDER_TEST_RULES: { rule: string; clause: string }[] = [
       'Then save each such run with save_build_report, in base_runs: the criterion’s id, the command exactly as you ran it in Bash, the base commit’s hash, the counts (runs made, passed and failed, where passed and failed add up to runs) and the lines of that command’s output that show the result, which together must show each of the three counts as a number.',
   },
   {
-    rule: 'the base commit is printed by git merge-base in this Build',
+    rule: 'the base commit is the <base> element’s, or origin/<branch>’s after a rebase',
     clause:
-      'Print the base commit by running `git merge-base HEAD origin/<branch>` in a Bash call of this Build, and save that commit, or its first 7 or more characters, as the base commit’s hash: save_build_report refuses a hash that no git merge-base call of this Build printed.',
+      'Save as the base commit’s hash the commit of the <base> element, or its first 7 or more characters; when you rebased the branch onto origin/<branch> in this Build, save the commit `git rev-parse origin/<branch>` prints instead. save_build_report refuses any other hash, and its refusal names the commits the runner recorded for this Build.',
   },
   {
     rule: 'many runs are one command that ends with a quotable tally',
