@@ -1,10 +1,10 @@
-import { execFileSync, spawn, type ChildProcessByStdio } from 'node:child_process'
-import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { spawn, type ChildProcessByStdio } from 'node:child_process'
+import { appendFileSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { Readable, Writable } from 'node:stream'
 import type { PhaseName, SessionTotals } from '../contract.js'
-import { endTree, nodeHost } from '@board/platform'
+import { describeProcess, endTree, isAlive, nodeHost, pathOf } from '@board/platform'
 import { newEvent, type EventSink } from '../sink.js'
 import { StreamNormalizer } from '../stream/normalize.js'
 import { childEnv } from '../child-env.js'
@@ -90,37 +90,49 @@ const STDERR_LINES = 50
 const TREE_GRACE_MS = 1_000
 const pidFile = (input: ProcessInput) => join(input.runDir, `${input.phase}-${input.attempt}.pid`)
 
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
+/** How long before its pid file a recorded process may have started and still be the one. */
+const LEFTOVER_START_WINDOW_MS = 60_000
+
+/**
+ * Whether the process a pid file names is the Claude Code it recorded: its command line holds the
+ * binary's name on macOS and Ubuntu, and its program name is the binary's, ignoring case, on
+ * Windows; and it started no later than the pid file was written, and at most 60 s before. A pid
+ * reused after a reboot, or by the owner's own Claude Code, fails one or the other.
+ */
+export function isLeftoverClaude(o: {
+  platform: NodeJS.Platform
+  claudeBin: string
+  described: { command: string; startedAt: Date } | null
+  pidFileWrittenAt: Date
+}): boolean {
+  if (o.described === null) return false
+  const name = pathOf(o.platform).basename(o.claudeBin)
+  const matches =
+    o.platform === 'win32'
+      ? o.described.command.toLowerCase() === name.toLowerCase()
+      : o.described.command.includes(name)
+  const started = o.described.startedAt.getTime()
+  const written = o.pidFileWrittenAt.getTime()
+  return matches && started <= written && started >= written - LEFTOVER_START_WINDOW_MS
 }
 
 /**
  * A process its runner left running — the runner died, the process did not — would write to the
- * session alongside a resume. It is ended first; but only if it is a claude process, since after
- * a reboot its pid may name something else.
+ * session alongside a resume. It is ended first, with what it started; but only if it is the
+ * Claude Code the pid file recorded (`isLeftoverClaude`). Its stdin is not this runner's, so no
+ * interrupt can reach it.
  */
 async function endLeftover(input: ProcessInput, deps: ProcessDeps): Promise<void> {
   const file = pidFile(input)
   if (!existsSync(file)) return
   const pid = Number(readFileSync(file, 'utf8').trim())
+  const pidFileWrittenAt = statSync(file).mtime
   rmSync(file, { force: true })
-  if (!Number.isInteger(pid) || pid <= 0 || !alive(pid)) return
-  let command = ''
-  try {
-    command = execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' })
-  } catch {
-    return
-  }
-  if (!command.includes(basename(deps.claudeBin))) return
-  process.kill(pid, 'SIGTERM')
-  const deadline = Date.now() + deps.stopGraceMs
-  while (alive(pid) && Date.now() < deadline) await new Promise((done) => setTimeout(done, 50))
-  if (alive(pid)) process.kill(pid, 'SIGKILL')
+  if (!Number.isInteger(pid) || pid <= 0 || !isAlive(pid, nodeHost)) return
+  const described = describeProcess(pid, { platform: process.platform, host: nodeHost })
+  const recorded = { platform: process.platform, claudeBin: deps.claudeBin, pidFileWrittenAt }
+  if (!isLeftoverClaude({ ...recorded, described })) return
+  await endTree(pid, { platform: process.platform, host: nodeHost, graceMs: deps.stopGraceMs })
 }
 
 /** What a resume tells the session after the runner restarted on its new code. */
