@@ -202,13 +202,16 @@ quoted_lines }`: `criterion` 1 to 20 characters, `command` 1 to 4,000, `base_com
   this order: "the spec has no criterion <criterion>" (against the run's frozen spec); "the counts
   do not add up: runs must be at least 1 and equal passed plus failed"; "quoted line <n> is blank",
   for a line empty once ANSI-stripped and trimmed, which every output would contain; "the quoted
-  lines do not show the counts: runs, passed and failed must each appear in them as a number",
-  where a number is a whole run of digits in a quoted line, so a tally printing `runs 3` cannot be
-  saved as 50 runs and `13` does not show `3`; "no Bash call in this Build phase ran the command";
+  lines hold no tally: one of them must be exactly `runs <n> passed <n> failed <n>`, printed by the
+  command", where a tally line is, ANSI-stripped and trimmed, lowercase words, single spaces and whole
+  numbers; "quoted line <k> is a tally that does not give the counts: it must read `runs R passed P
+failed F`, with R, P and F the entry's counts", for the first tally line whose numbers are not the entry's counts; "no Bash call in this Build phase ran the command";
   "the command ran in this Build phase, but the output kept from it (the last 64 KiB of a call that
   succeeded, about the first 10 KB of one that failed) does not contain quoted line <n>", where
   each quoted line is looked for only in the output of the calls whose trimmed command equals the
-  entry's; "the runner recorded no base commit for this Build phase: a base run is saved once the Build
+  entry's, and for a tally line the same message with "has no line that is exactly quoted line <k>, a
+  tally" in place of "does not contain", since a tally must be a whole output line (`xruns 3 passed 2
+failed 1` and `runs 3 passed 2 failed 12` are not); "the runner recorded no base commit for this Build phase: a base run is saved once the Build
   resumes or its next attempt starts"; and "the base commit begins none of the commits the runner
   recorded for this Build phase: <c1>, <c2>", listing the recorded commits in full. The server
   reads those commits from the `base_commits` of every `phase_start` event stored for the running
@@ -832,17 +835,13 @@ at the base or, for a run on the base commit, of every file the branch changes (
 lacks is removed), runs the command the criterion names as many times as it asks, and restores
 every file with `git checkout HEAD -- <file>` at once, before any further edit or commit. It then saves each such run with `save_build_report`, in `base_runs`: the criterion's id,
 the command exactly as it ran it in Bash, the base commit's hash, the counts (runs made, passed and
-failed, adding up) and the output lines that show the result, which together show each count as a
-number. A prose report in the closing paragraph no longer counts. The builder saves the commit of
+failed, adding up) and the output lines that show the result, among them the tally line. A prose report in the closing paragraph no longer counts. The builder saves the commit of
 the handoff's `<base>` element, or its first 7 or more characters, or, after it rebased the branch
 onto `origin/<branch>` in the Build, the commit `git rev-parse origin/<branch>` prints, since the
-board refuses any hash the runner did not record for the Build, and a later attempt saves every such run that no entry in `<build_reports>` holds. For many runs it makes one command that runs them all, keeps each
-run's output short and ends by printing a tally of runs, passed and failed, so the command succeeds
-and the tally ends its output: the board keeps the last 64 KiB of a successful call's output, but of
+board refuses any hash the runner did not record for the Build, and a later attempt saves every such run that no entry in `<build_reports>` holds. Every base run, a single run included, goes through one command, whose counting and tally printing are in the Bash call's own text or in a file the verifier can read. It keeps each run's output short and ends by printing a tally line of its own, exactly `runs <n> passed <n> failed <n>`, computed from the runs it made, so the command succeeds and the tally ends its output: the board keeps the last 64 KiB of a successful call's output, but of
 a failing call only about the first 10 KB (AIDP-267). The verifier's evidence for such a criterion
 is its entry in `<build_reports>`, never a summary; it judges the Then from the entry's quoted lines,
-checking that they show the entry's counts as runs, passed and failed (the board checks only that
-each count appears in them as a number), and never makes the run itself. When more than one Build
+checking that they show the entry's counts as runs, passed and failed. The board saved the entry only once a quoted tally line, found as a whole line of the command's output, gave the entry's counts, and the verifier checks that the command computes that tally from the runs it makes: a command that prints the tally's numbers as fixed text, or whose computation it cannot read, is no evidence, and the criterion fails with `no base-run report:`. An entry none of whose quoted lines is a tally line was saved before the board checked tallies and is judged by reading its quoted lines for the three counts. It never makes the run itself. When more than one Build
 attempt saved an entry for the criterion it judges the one in the last `<build_report>` listed,
 which is the latest attempt's, and names the attempt. `<build_reports>` carries only this run's base
 runs: a continuing run's handoff shows the earlier runs' tests but none of their base runs, which
