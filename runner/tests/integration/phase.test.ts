@@ -201,6 +201,79 @@ describe('the sink’s token', () => {
   })
 })
 
+describe('the base commits of a phase_start', () => {
+  const RUN = '00000000-0000-4000-8000-000000000001'
+  const C1 = 'a'.repeat(40)
+  const C2 = 'b'.repeat(40)
+  const record: PhaseRecord = {
+    runId: RUN,
+    phaseId: '00000000-0000-4000-8000-0000000000aa',
+    phase: 'build',
+    attempt: 1,
+    sessionId: '00000000-0000-4000-8000-0000000000bb',
+    baseline: {},
+    reported: {},
+    interrupted: false,
+    summary: '',
+  }
+  type Io = { worktree: string; runDir: string; budgetUsd: null }
+  const FUNCTIONS: {
+    name: string
+    /** How many phase_start events it sends. */
+    starts: number
+    run: (deps: PhaseDeps, io: Io, commits?: string[]) => Promise<unknown>
+  }[] = [
+    {
+      name: 'startPhase',
+      starts: 1,
+      run: (deps, io, commits) =>
+        startPhase(
+          { runId: RUN, phase: 'build', attempt: 1, handoff: '<task/>', ...io },
+          deps,
+          {},
+          commits,
+        ),
+    },
+    {
+      name: 'continuePhase',
+      starts: 1,
+      run: (deps, io, commits) => continuePhase(record, 'go on', io, deps, commits),
+    },
+    {
+      name: 'restartPhase',
+      starts: 2,
+      run: (deps, io, commits) => restartPhase(record, '<task/>', io, deps, commits),
+    },
+  ]
+  const ROWS = FUNCTIONS.flatMap((f) => [
+    { ...f, label: 'two commits', commits: [C1, C2] as string[] | undefined },
+    { ...f, label: 'no commits', commits: undefined },
+  ])
+
+  it.each(ROWS)('$name given $label', async ({ run, starts, commits }) => {
+    const runDir = mkdtempSync(join(tmpdir(), 'rundir-'))
+    prepareRunDir(runDir)
+    const { api, events } = recordingApi()
+    await run(
+      {
+        api,
+        sink: new EventSink(api, join(runDir, 'events.ndjson'), () => 'T'),
+        claudeBin: fakeClaude(''),
+        boardUrl: 'http://127.0.0.1:1',
+        runnerCode: runnerCode(),
+      },
+      { worktree: tmpdir(), runDir, budgetUsd: null },
+      commits,
+    )
+    const sent = events.filter((e) => e.type === 'phase_start')
+    expect(sent).toHaveLength(starts)
+    for (const e of sent) {
+      if (commits === undefined) expect('base_commits' in e.payload).toBe(false)
+      else expect(e.payload.base_commits).toEqual(commits)
+    }
+  })
+})
+
 describe('startPhase with a binary that does not exist', () => {
   it('AC10: rejects with the start failure and retires the token it issued', async () => {
     const runDir = mkdtempSync(join(tmpdir(), 'rundir-'))

@@ -27,7 +27,7 @@ export interface HandoffInput {
   previousPlans?:
     | { run: number; spec_version?: number | undefined; accepted: boolean; text: string }[]
     | undefined
-  /** Spec phase: the base branch and the commit the worktree reads. Build phase: the branch alone. */
+  /** Spec phase: the base branch and the commit the worktree reads. Build phase: the same, the commit being the merge-base of HEAD with the base. */
   base?: { branch: string; commit?: string }
   /** The owner's words at plan gates on this spec version, oldest first; Plan and Verify only. */
   planAnswers?:
@@ -261,10 +261,8 @@ export function buildHandoff(input: HandoffInput): string {
     parts.push(`<rerun_note>\n${escape(input.rerunNote)}\n</rerun_note>`)
   if (input.changesNote !== undefined && (input.phase === 'build' || input.phase === 'verify'))
     parts.push(`<changes_note>\n${escape(input.changesNote)}\n</changes_note>`)
-  if (input.phase === 'spec' && input.base?.commit !== undefined)
+  if ((input.phase === 'spec' || input.phase === 'build') && input.base?.commit !== undefined)
     parts.push(`<base branch="${attr(input.base.branch)}" commit="${attr(input.base.commit)}"/>`)
-  if (input.phase === 'build' && input.base !== undefined)
-    parts.push(`<base branch="${attr(input.base.branch)}"/>`)
   const summaries = input.summaries.filter((s) => s.phase !== 'help')
   if (summaries.length > 0) {
     parts.push(

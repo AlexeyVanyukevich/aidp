@@ -106,6 +106,10 @@ export interface Script {
   fails?: 'fetch' | 'ff' | 'link'
   /** The phase calls throw instead of returning. */
   phaseThrows?: boolean | Error
+  /** The base has moved on from the commit the branch holds before Build starts, with no rebase done. */
+  forkMoved?: boolean
+  /** `revParse`, which only a Build's base commits call before the tests stage, throws a GitError. */
+  revParseFails?: boolean
   /** Every `start` phase call throws this instead of returning. */
   startThrows?: Error
   /** What the board answers to `run_end`, instead of accepting it. */
@@ -156,7 +160,7 @@ export function harness(script: Script) {
   let setupRan = false
   let headNow = 'abc123'
   /** The base's commit, and the one the branch holds: they differ while a rebase is owed. */
-  let origin = FORK
+  let origin = script.forkMoved === true ? ORIGIN : FORK
   let holds = FORK
   let fetches = 0
   let rebases = 0
@@ -277,11 +281,14 @@ export function harness(script: Script) {
       ...(what.startsWith('moved') ? { codeMoved: true } : {}),
     }
   }
+  /** The base commits each phase call received, by call: `start build-1`, `resume build-1`, `restart build-1`. */
+  const baseCommits: Record<string, readonly string[] | undefined> = {}
   const handoffs: Record<string, string> = {}
   const restarts: { phaseId: string; handoff: string }[] = []
   const phases: Phases = {
-    start: async (input, _deps, ids) => {
+    start: async (input, _deps, ids, commits) => {
       order.push('phase')
+      baseCommits[`start ${input.phase}-${input.attempt}`] = commits
       if (script.startThrows !== undefined) throw script.startThrows
       calls.push(`start ${input.phase}-${input.attempt}`)
       handoffs[`${input.phase}-${input.attempt}`] = input.handoff
@@ -297,15 +304,17 @@ export function harness(script: Script) {
         summary: '',
       })
     },
-    resume: async (record, message) => {
+    resume: async (record, message, _io, _deps, commits) => {
       order.push('phase')
+      baseCommits[`resume ${record.phase}-${record.attempt}`] = commits
       if (script.phaseThrows !== undefined && script.phaseThrows !== false)
         throw script.phaseThrows === true ? new Error('process did not start') : script.phaseThrows
       calls.push(`resume ${record.phase}-${record.attempt}: ${message}`)
       return act(record)
     },
-    restart: async (record, handoff) => {
+    restart: async (record, handoff, _io, _deps, commits) => {
       order.push('phase')
+      baseCommits[`restart ${record.phase}-${record.attempt}`] = commits
       calls.push(`restart ${record.phase}-${record.attempt}`)
       restarts.push({ phaseId: record.phaseId, handoff })
       return act(record)
@@ -349,7 +358,11 @@ export function harness(script: Script) {
     },
     currentBranch: async () => (rebasing !== null ? 'HEAD' : (script.branchNow ?? BRANCH)),
     mergeBase: async () => holds,
-    revParse: async () => origin,
+    revParse: async () => {
+      if (script.revParseFails === true)
+        throw new GitError('git -C wt rev-parse --verify origin/main', 'fatal: bad revision')
+      return origin
+    },
     baseIsAncestor: async () => holds === origin,
     unmergedPaths: async () => [...conflictsNow],
     rebaseInProgress: async () => (rebasing === null ? null : { onto: rebasing.onto }),
@@ -486,6 +499,7 @@ export function harness(script: Script) {
     prBodies,
     writes,
     handoffs,
+    baseCommits,
     restarts,
     home,
     testRuns,

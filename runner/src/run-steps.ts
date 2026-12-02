@@ -45,9 +45,22 @@ export interface Phases {
     input: PhaseInput,
     deps: PhaseDeps,
     ids: { phaseId: string; sessionId: string },
+    baseCommits?: readonly string[],
   ): Promise<StepResult>
-  resume(record: PhaseRecord, message: string, io: Io, deps: PhaseDeps): Promise<StepResult>
-  restart(record: PhaseRecord, handoff: string, io: Io, deps: PhaseDeps): Promise<StepResult>
+  resume(
+    record: PhaseRecord,
+    message: string,
+    io: Io,
+    deps: PhaseDeps,
+    baseCommits?: readonly string[],
+  ): Promise<StepResult>
+  restart(
+    record: PhaseRecord,
+    handoff: string,
+    io: Io,
+    deps: PhaseDeps,
+    baseCommits?: readonly string[],
+  ): Promise<StepResult>
   end(record: PhaseRecord, ok: boolean, deps: PhaseDeps): Promise<void>
 }
 
@@ -500,9 +513,19 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
   const phaseStep = async (
     name: PhaseOf,
     handoff: () => Promise<string>,
-    options: { note?: string | null; delivered?: () => void } = {},
+    options: { note?: string | null; delivered?: () => void; baseBranch?: string } = {},
   ): Promise<StepResult> => {
     let result: StepResult
+    /**
+     * A Build's base commits, recorded on its `phase_start`: the merge-base of HEAD with the base,
+     * then the base's own commit when it differs. A `GitError` blocks the run before the phase call.
+     */
+    const baseCommits = async (): Promise<string[] | undefined> => {
+      if (name !== 'build' || options.baseBranch === undefined) return undefined
+      const mergeBase = await deps.git.mergeBase(io.worktree, options.baseBranch)
+      const origin = await deps.git.revParse(io.worktree, `origin/${options.baseBranch}`)
+      return mergeBase === origin ? [mergeBase] : [mergeBase, origin]
+    }
     // The planner's last read of the code, recorded before the process reads it again.
     const recordRead = async () => {
       if (name === 'plan' || name === 'spec')
@@ -523,24 +546,26 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
         summary: '',
       }
       const prompt = await handoff()
+      const commits = await baseCommits()
       await checkpoint()
       await recordRead()
       result = await deps.phases.start(
         { runId: run.id, phase: name, attempt: state.attempt, handoff: prompt, ...io },
         phaseDeps,
         ids,
+        commits,
       )
     } else {
       await recordRead()
       const message = `${options.note == null ? '' : `${options.note}\n\n`}${state.message ?? INTERRUPTED}`
-      result = await deps.phases.resume(state.phase, message, io, phaseDeps)
+      result = await deps.phases.resume(state.phase, message, io, phaseDeps, await baseCommits())
       state.message = null
       if (result.sessionGone) {
         if (await deps.api.phaseHasMessages(run.id, state.phase.phaseId))
           throw new End('failed', SESSION_GONE)
         const prompt = await handoff()
         await recordRead()
-        result = await deps.phases.restart(state.phase, prompt, io, phaseDeps)
+        result = await deps.phases.restart(state.phase, prompt, io, phaseDeps, await baseCommits())
       }
     }
     // Whatever the process did, it has had the answer: a pause, a cancel or a stop must not

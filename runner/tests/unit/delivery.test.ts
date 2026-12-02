@@ -84,10 +84,94 @@ describe('a run carried out from the start, as slice 1 did', () => {
   it('hands every build the base branch and the verifier none', async () => {
     const h = harness({ verdicts: ['fail', 'pass'] })
     await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)
-    expect(h.handoffs['build-1']).toContain('<base branch="main"/>')
-    expect(h.handoffs['build-2']).toContain('<base branch="main"/>')
+    expect(h.handoffs['build-1']).toContain(`<base branch="main" commit="${FORK}"/>`)
+    expect(h.handoffs['build-2']).toContain(`<base branch="main" commit="${FORK}"/>`)
     expect(h.handoffs['verify-1']).not.toContain('<base ')
   })
+
+  const resumeWork = (...args: Parameters<typeof resume>) =>
+    resume(...args) as Extract<Work, { kind: 'resume' }>
+  interface CommitsRow {
+    name: string
+    script: Script
+    work: Extract<Work, { kind: 'start' | 'resume' }>
+    seeded: boolean
+    /** The phase calls to read, and the base commits each should have received. */
+    expected: Record<string, readonly string[] | undefined>
+  }
+  const BOTH = [FORK, ORIGIN]
+  const COMMITS_ROWS: CommitsRow[] = [
+    {
+      name: 'a Build start with the base moved',
+      script: { forkMoved: true },
+      work: START as Extract<Work, { kind: 'start' }>,
+      seeded: false,
+      expected: { 'start plan-1': undefined, 'start build-1': BOTH, 'start verify-1': undefined },
+    },
+    {
+      name: 'a Build resume with the base moved',
+      script: { forkMoved: true },
+      work: resumeWork(checkpoint('build', 1, 'build-phase'), 'Go on.', ['src/retry.ts']),
+      seeded: true,
+      expected: { 'resume build-1': BOTH },
+    },
+    {
+      name: 'a Build restart with the base moved',
+      script: { forkMoved: true, acts: { 'build-1': ['gone', 'ok'] }, hasMessages: false },
+      work: resumeWork(checkpoint('build', 1, 'build-phase'), 'Go on.', ['src/retry.ts']),
+      seeded: true,
+      expected: { 'resume build-1': BOTH, 'restart build-1': BOTH },
+    },
+    {
+      name: 'a Build start with the base where the branch holds it',
+      script: {},
+      work: START as Extract<Work, { kind: 'start' }>,
+      seeded: false,
+      expected: { 'start build-1': [FORK] },
+    },
+    {
+      name: 'a Plan and a Verify resume',
+      script: { forkMoved: true },
+      work: resumeWork(checkpoint('verify', 1, 'verify-phase'), 'Go on.', ['src/retry.ts']),
+      seeded: true,
+      expected: { 'resume verify-1': undefined },
+    },
+    {
+      name: 'a Plan resume',
+      script: { forkMoved: true },
+      work: resumeWork(checkpoint('plan', 1, 'plan-phase'), 'Go on.'),
+      seeded: false,
+      expected: { 'resume plan-1': undefined },
+    },
+  ]
+  it.each(COMMITS_ROWS)('gives $name its base commits', async (row) => {
+    const h = row.seeded ? withPlan(harness(row.script)) : harness(row.script)
+    await carryOut(row.work, h.deps)
+    for (const [call, commits] of Object.entries(row.expected)) {
+      expect(call in h.baseCommits, call).toBe(true)
+      expect(h.baseCommits[call], call).toEqual(commits)
+    }
+  })
+
+  it.each(['start', 'resume'] as const)(
+    'blocks as step_failed, with no Build %s, when the base commits cannot be computed',
+    async (how) => {
+      const script: Script = { revParseFails: true }
+      const work: Extract<Work, { kind: 'start' | 'resume' }> =
+        how === 'start'
+          ? (START as Extract<Work, { kind: 'start' }>)
+          : resumeWork(checkpoint('build', 1, 'build-phase'), 'Go on.', ['src/retry.ts'])
+      const h = how === 'start' ? harness(script) : withPlan(harness(script))
+      expect(await carryOut(work, h.deps)).toBe('released')
+      expect(h.of('error').at(-1)?.payload).toMatchObject({
+        blocks: true,
+        cause: 'step_failed',
+        command: 'git -C wt rev-parse --verify origin/main',
+      })
+      expect(h.calls.filter((c) => /build/.test(c) && !c.startsWith('end'))).toEqual([])
+      expect(Object.keys(h.baseCommits).filter((c) => c.includes('build'))).toEqual([])
+    },
+  )
 
   it.each([
     { key: 'build-1', tags: [['plan', 1]] },
