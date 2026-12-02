@@ -1017,6 +1017,13 @@ asking agent's and may argue for one option. In `explain` and `review_plan` mode
 null; a request of any other kind has no such field. The owner still sees the recommendation on
 the card.
 
+Measured again on 2026-12-02, over the suggestions made from the committer date of the change's
+last commit (976c947, 2026-11-19T12:53:37+01:00): the helper picked the recommendation in 163 of
+171, 95.3% against the audit's 94.3%, so withholding it did not lower the rate (batch questions
+27/28, lone questions 3/3, whole-batch answers 133/140). Run it with
+`DATABASE_URL=<board url> npm run recommendation-rate -w server -- --since <timestamp> --before <timestamp>`;
+both flags are optional, and the script only reads.
+
 **The whole-batch suggestion.** The `question` decision has a third mode, `suggest_all`
 (`helps_mode_known` and `helps_mode_of_decision` allow it; migration 014, whose `down` refuses
 while such a help exists). A client cannot ask for it: `POST /api/approvals/:id/helps` keeps the
