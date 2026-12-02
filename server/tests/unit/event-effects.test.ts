@@ -213,6 +213,39 @@ describe('effectOf', () => {
     })
   })
 
+  const H1 = 'a'.repeat(40)
+  const H2 = 'b'.repeat(40)
+  const BAD_COMMITS = 'Invalid phase_start payload: base_commits must be 1 or 2 full commit hashes'
+  const COMMITS: { name: string; commits: unknown; ok: boolean }[] = [
+    { name: 'one hash', commits: [H1], ok: true },
+    { name: 'two hashes', commits: [H1, H2], ok: true },
+    { name: 'an empty array', commits: [], ok: false },
+    { name: 'three hashes', commits: [H1, H2, H1], ok: false },
+    { name: 'a 7-character hash', commits: [H1.slice(0, 7)], ok: false },
+    { name: 'an uppercase hash', commits: ['A'.repeat(40)], ok: false },
+    { name: 'a string instead of an array', commits: H1, ok: false },
+  ]
+  describe.each([
+    { how: 'fresh', extra: {} },
+    { how: 'resumed', extra: { resumed: true } },
+  ])('a $how phase start with base_commits', ({ extra }) => {
+    it.each(COMMITS)('$name', ({ commits, ok }) => {
+      const ev = event('phase_start', {
+        name: 'build',
+        attempt: 1,
+        session_id: 's',
+        base_commits: commits,
+        ...extra,
+      })
+      if (ok) expect(() => effectOf(ev)).not.toThrow()
+      else expect(() => effectOf(ev)).toThrow(BAD_COMMITS)
+    })
+  })
+
+  it('accepts a phase start without base_commits', () => {
+    expect(() => effectOf(event('phase_start', { name: 'build', attempt: 1 }))).not.toThrow()
+  })
+
   it.each(['message', 'tool_call', 'subagent_start', 'error'] as const)(
     'has no effect for %s',
     (type) => {
