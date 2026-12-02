@@ -11,6 +11,7 @@
     "dev": "tsx watch src/server.ts",
     "migrate": "tsx src/db/migrate.ts",
     "price:set": "tsx scripts/set-price.ts",
+    "recommendation-rate": "tsx scripts/recommendation-rate.ts",
     "test": "vitest run"
   },
   "dependencies": {
