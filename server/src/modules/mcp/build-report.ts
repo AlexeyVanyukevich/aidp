@@ -76,8 +76,14 @@ export const NO_RECORDED_COMMIT =
   'the runner recorded no base commit for this Build phase: a base run is saved once the Build resumes or its next attempt starts'
 export const BAD_COUNTS =
   'the counts do not add up: runs must be at least 1 and equal passed plus failed'
-export const COUNTS_NOT_QUOTED =
-  'the quoted lines do not show the counts: runs, passed and failed must each appear in them as a number'
+/** A tally line: the one form a base run's counts are quoted in. */
+export const TALLY = /^runs (\d+) passed (\d+) failed (\d+)$/
+export const NO_TALLY =
+  'the quoted lines hold no tally: one of them must be exactly `runs <n> passed <n> failed <n>`, printed by the command'
+export const tallyMismatch = (k: number, e: Pick<BaseRunEntry, 'runs' | 'passed' | 'failed'>) =>
+  `quoted line ${k} is a tally that does not give the counts: it must read \`runs ${e.runs} passed ${e.passed} failed ${e.failed}\`, with ${e.runs}, ${e.passed} and ${e.failed} the entry's counts`
+export const tallyNotWholeLine = (k: number) =>
+  `the command ran in this Build phase, but ${KEPT} has no line that is exactly quoted line ${k}, a tally`
 
 /** The first reason a base-run entry is refused for, or null. `recorded` is what the runner recorded as the Build's base. */
 export function baseRunRefusal(
@@ -91,17 +97,32 @@ export function baseRunRefusal(
   const wanted = entry.quoted_lines.map((line) => stripAnsi(line).trim())
   const blank = wanted.indexOf('')
   if (blank >= 0) return `quoted line ${blank + 1} is blank`
-  // The counts are judged from the quoted lines, which the output backs, not from the fields.
-  const shown = new Set(wanted.flatMap((line) => line.match(/\d+/g) ?? []))
-  if (![entry.runs, entry.passed, entry.failed].every((n) => shown.has(String(n))))
-    return COUNTS_NOT_QUOTED
+  const tallies = wanted.map((line) => TALLY.exec(line))
+  if (tallies.every((t) => t === null)) return NO_TALLY
+  const wrong = tallies.findIndex(
+    (t) =>
+      t !== null &&
+      !(
+        Number(t[1]) === entry.runs &&
+        Number(t[2]) === entry.passed &&
+        Number(t[3]) === entry.failed
+      ),
+  )
+  if (wrong >= 0) return tallyMismatch(wrong + 1, entry)
   const command = entry.command.trim()
   const matching = calls.filter((c) => c.command.trim() === command)
   if (matching.length === 0) return NO_CALL
   const outputs = matching.map((c) => stripAnsi(c.output))
-  const missing = wanted.findIndex((line) => !outputs.some((o) => o.includes(line)))
+  const outputLines = outputs.map((o) => new Set(o.split(/\r?\n/).map((l) => l.trim())))
+  const missing = wanted.findIndex((line, i) =>
+    tallies[i] === null
+      ? !outputs.some((o) => o.includes(line))
+      : !outputLines.some((set) => set.has(line)),
+  )
   if (missing >= 0)
-    return `the command ran in this Build phase, but ${KEPT} does not contain quoted line ${missing + 1}`
+    return tallies[missing] === null
+      ? `the command ran in this Build phase, but ${KEPT} does not contain quoted line ${missing + 1}`
+      : tallyNotWholeLine(missing + 1)
   if (recorded.length === 0) return NO_RECORDED_COMMIT
   if (!recorded.some((commit) => commit.startsWith(entry.base_commit)))
     return `the base commit begins none of the commits the runner recorded for this Build phase: ${recorded.join(', ')}`

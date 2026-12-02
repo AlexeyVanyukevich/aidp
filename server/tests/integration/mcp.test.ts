@@ -1155,6 +1155,10 @@ describe('save_build_report', () => {
   const FULL = 'abc1234def567890abc1234def567890abc12345'
   const HASH = FULL.slice(0, 7)
   const TALLY = 'runs 3 passed 2 failed 1'
+  const NO_TALLY =
+    'the quoted lines hold no tally: one of them must be exactly `runs <n> passed <n> failed <n>`, printed by the command'
+  const TALLY_NOT_WHOLE =
+    'the command ran in this Build phase, but the output kept from it (the last 64 KiB of a call that succeeded, about the first 10 KB of one that failed) has no line that is exactly quoted line 1, a tally'
   const MERGE_BASE = ran(FULL, { command: 'git merge-base HEAD origin/main' })
   const ORIGIN = 'fedcba9876543210fedcba9876543210fedcba98'
   const HEAD = '1111111222222233333334444444555555566666'
@@ -1308,6 +1312,27 @@ describe('save_build_report', () => {
       result: {
         refused: [['base run AC1', NONE_BEGUN(`${FULL}, ${ORIGIN}`)]],
       },
+    },
+    {
+      name: 'a base run whose quoted lines hold no tally line',
+      events: [ran('Test Files  1 failed (1)\nexit code 0')],
+      tests: [],
+      baseRuns: [
+        baseRun({
+          runs: 1,
+          passed: 1,
+          failed: 0,
+          quoted_lines: ['Test Files  1 failed (1)', 'exit code 0'],
+        }),
+      ],
+      result: { refused: [['base run AC1', NO_TALLY]] },
+    },
+    {
+      name: 'a base run whose tally is only inside a longer output line',
+      events: [ran(`x${TALLY}`)],
+      tests: [],
+      baseRuns: [baseRun()],
+      result: { refused: [['base run AC1', TALLY_NOT_WHOLE]] },
     },
     {
       name: 'a failing line of only space',
