@@ -462,12 +462,12 @@ const VERIFIER_TEST_RULES: { rule: string; clause: string }[] = [
   {
     rule: 'a base-run criterion’s evidence is its saved entry in the build reports',
     clause:
-      'Evidence for a criterion that asks for a run on the base’s code or on the base commit is its base-run entry in <build_reports>, saved with save_build_report: the criterion’s id, the command, the base commit’s hash, the counts and the quoted output lines. The board saved it only once the criterion was one of the spec’s, the counts added up and each appeared as a number in the quoted lines, it found that command among the Build’s own Bash calls with each quoted line in their output, and the hash began a commit the runner recorded as that Build started or resumed: the merge-base of the branch with the base, or the base branch’s commit. <build_reports> holds only this run’s base-run entries. A build summary is never such evidence, whatever it says, except for a build report marked legacy="yes", as below.',
+      'Evidence for a criterion that asks for a run on the base’s code or on the base commit is its base-run entry in <build_reports>, saved with save_build_report: the criterion’s id, the command, the base commit’s hash, the counts and the quoted output lines. The board saved it only once the criterion was one of the spec’s, the counts added up and a quoted tally line, found as a whole line of the command’s output, gave the entry’s counts, it found that command among the Build’s own Bash calls with each quoted line in their output, and the hash began a commit the runner recorded as that Build started or resumed: the merge-base of the branch with the base, or the base branch’s commit. <build_reports> holds only this run’s base-run entries. A build summary is never such evidence, whatever it says, except for a build report marked legacy="yes", as below.',
   },
   {
     rule: 'the verifier judges a base run from its quoted lines, the last group’s, and never makes it',
     clause:
-      'Judge such a criterion’s Then from the entry’s quoted lines, which the board found in the command’s output, and check that they show the entry’s counts as the runs made, passed and failed: the board checked only that each count appears in them as a number. Never make the run yourself. An entry whose quoted lines show counts that make the Then hold passes the criterion. When more than one Build attempt saved an entry for the criterion, judge the one in the last <build_report> listed, which is the latest attempt’s, and name that attempt in the evidence, as in `Build 3`.',
+      'Judge such a criterion’s Then from the entry’s quoted lines, which the board found in the command’s output, and check that they show the entry’s counts as the runs made, passed and failed: the board saved the entry only once a quoted tally line, found as a whole line of the command’s output, gave the entry’s counts. Check that the entry’s command computes that tally from the runs it makes: a command that prints the tally’s numbers as fixed text is no evidence, and neither is one whose computation you cannot read in its own text or in a file it runs that you can read, and the criterion then fails with `no base-run report:`. An entry none of whose quoted lines is a tally line, exactly `runs <n> passed <n> failed <n>`, was saved before the board checked tallies: judge it by reading its quoted lines for the three counts, as the runs made, passed and failed. Never make the run yourself. An entry whose quoted lines show counts that make the Then hold passes the criterion. When more than one Build attempt saved an entry for the criterion, judge the one in the last <build_report> listed, which is the latest attempt’s, and name that attempt in the evidence, as in `Build 3`.',
   },
   {
     rule: 'a legacy build report lets its Build’s summary stand in for a missing base-run entry',
@@ -596,7 +596,7 @@ const BUILDER_TEST_RULES: { rule: string; clause: string }[] = [
   {
     rule: 'each base run is saved in base_runs with id, command, hash, counts and lines',
     clause:
-      'Then save each such run with save_build_report, in base_runs: the criterion’s id, the command exactly as you ran it in Bash, the base commit’s hash, the counts (runs made, passed and failed, where passed and failed add up to runs) and the lines of that command’s output that show the result, which together must show each of the three counts as a number.',
+      'Then save each such run with save_build_report, in base_runs: the criterion’s id, the command exactly as you ran it in Bash, the base commit’s hash, the counts (runs made, passed and failed, where passed and failed add up to runs) and the lines of that command’s output that show the result, among them the tally line described below.',
   },
   {
     rule: 'the base commit is the <base> element’s, or origin/<branch>’s after a rebase',
@@ -606,7 +606,7 @@ const BUILDER_TEST_RULES: { rule: string; clause: string }[] = [
   {
     rule: 'many runs are one command that ends with a quotable tally',
     clause:
-      'When the criterion asks for many runs, make one command that runs them all, keeps each run’s own output short, and ends by printing a tally of runs, passed and failed, so that the command succeeds and its tally ends its output, and quote that tally: the board keeps only the end of a command’s output, and of a command that fails only its start.',
+      'Make every base run, a single run included, through one command whose counting and tally printing are in the Bash call’s own text or in a file the verifier can read, never in a file only you can see. It keeps each run’s own output short and ends by printing the tally as a line of its own, exactly `runs <n> passed <n> failed <n>`, computed from the runs it made, so that the command succeeds and its tally ends its output. Quote that tally line, and the runner’s own lines beside it when the criterion’s Then needs them: the board saves the entry only once a quoted tally line is a whole line of the command’s output and gives your counts, and it keeps only the end of a command’s output, and of a command that fails only its start.',
   },
   {
     rule: 'a later attempt saves every base run no entry holds, and prose does not count',
@@ -647,6 +647,31 @@ describe('the builder’s rules for seeing a test fail', () => {
     expect(AGENTS.builder!.prompt).not.toContain(
       'A test you never saw failing, say so in plain words',
     )
+  })
+})
+
+describe('the base-run tally in the prompts', () => {
+  it('has the builder print the tally as a line of its own, a single run included', () => {
+    const prompt = AGENTS.builder!.prompt
+    expect(prompt).toContain('a single run included')
+    expect(prompt).toContain('exactly `runs <n> passed <n> failed <n>`')
+    expect(prompt).toContain('as a line of its own')
+    expect(prompt).toContain('its tally ends its output')
+    expect(prompt).toContain('in the Bash call’s own text or in a file the verifier can read')
+    expect(prompt).not.toContain('which together must show each of the three counts as a number')
+  })
+
+  it('has the verifier check the command computes the tally', () => {
+    const prompt = AGENTS.verifier!.prompt
+    expect(prompt).not.toContain(
+      'the board checked only that each count appears in them as a number',
+    )
+    expect(prompt).not.toContain('each appeared as a number in the quoted lines')
+    expect(prompt).toContain(
+      'a command that prints the tally’s numbers as fixed text is no evidence',
+    )
+    expect(prompt).toContain('judge it by reading its quoted lines for the three counts')
+    expect(prompt).toContain('`no base-run report:`')
   })
 })
 
