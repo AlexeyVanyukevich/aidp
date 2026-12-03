@@ -247,3 +247,124 @@ describe('initialTab for a proposal', () => {
     expect(initialTab({ state, block, approval: approval(kind, status) })).toBe(tab)
   })
 })
+
+// A refused block (AIDP-14, R6): rows follow the fields quoted in AIDP-14's description.
+describe('blockText for a refused block', () => {
+  const MINSK = { timeZone: 'Europe/Minsk', locale: 'en-US' }
+  const refused = (fields: Partial<Block>): Block => ({
+    cause: 'refused',
+    stage: 'build',
+    refusal: 'usage_limit',
+    message: 'Claude said this',
+    api_status: null,
+    window: null,
+    resets_at: null,
+    ...fields,
+  })
+  const LIMIT = {
+    api_status: 429,
+    window: 'five_hour' as const,
+    resets_at: '2026-10-31T01:30:00.000Z',
+  }
+  const ROWS: { name: string; block: Block; has: string[]; hasNot?: string[] }[] = [
+    {
+      name: 'a five-hour limit the board resumes',
+      block: refused({ ...LIMIT, resumes_at: '2026-10-31T01:31:00.000Z' }),
+      has: ['five-hour', '4:30', 'during Build', 'The board resumes it then.'],
+    },
+    {
+      name: 'a five-hour limit left to the owner',
+      block: refused(LIMIT),
+      has: ['five-hour', '4:30', 'Resume works once the limit has reset.'],
+      hasNot: ['The board resumes it then.'],
+    },
+    {
+      name: 'a seven-day limit',
+      block: refused({ ...LIMIT, window: 'seven_day', resets_at: '2026-11-05T17:00:00.000Z' }),
+      has: ['seven-day', '8:00'],
+    },
+    {
+      name: 'a limit with no window or reset',
+      block: refused({ api_status: 429 }),
+      has: ['limit was reached', 'Resume works once the limit has reset.'],
+      hasNot: ['five-hour', 'seven-day', 'subscription', 'board resumes'],
+    },
+    {
+      name: 'a failed sign-in',
+      block: refused({ refusal: 'sign_in', stage: 'plan' }),
+      has: ['sign-in failed', 'during Plan', 'Sign in again, then Resume.'],
+    },
+    {
+      name: 'a billing refusal',
+      block: refused({ refusal: 'billing' }),
+      has: ['API key', 'credit or spend limit', 'then Resume.'],
+    },
+    {
+      name: 'an API error with a status',
+      block: refused({ refusal: 'api_error', api_status: 529 }),
+      has: ['529', 'three retries failed'],
+    },
+    {
+      name: 'an API error with no status',
+      block: refused({ refusal: 'api_error' }),
+      has: ['three retries failed'],
+      hasNot: ['null'],
+    },
+    {
+      name: 'a process with no result, at the tests',
+      block: refused({ refusal: 'no_result', stage: 'tests' }),
+      has: ['ended without a result', 'during the tests', 'three retries failed'],
+    },
+  ]
+  it.each(ROWS)('AC9: $name', ({ block, has, hasNot = [] }) => {
+    const text = blockText(block, MINSK)
+    for (const part of has) expect(text).toContain(part)
+    for (const part of hasNot) expect(text).not.toContain(part)
+    expect(text.endsWith('Claude said this')).toBe(true)
+  })
+
+  it('AC9: offers Resume and Cancel run', () => {
+    expect(actionsFor('blocked', refused({}))).toMatchObject({ resume: true, cancel: true })
+  })
+
+  it('AC10: announces a refused move to Blocked with the block’s text', () => {
+    const block = refused({ ...LIMIT })
+    expect(
+      stateAnnouncement({
+        key: 'PAY-1',
+        from: 'running',
+        to: 'blocked',
+        latestVersion: null,
+        draftFailure: null,
+        block,
+      }),
+    ).toBe(`PAY-1 is now in Blocked. ${blockText(block)}`)
+  })
+
+  it('AC10: announces a refused spec draft the same way', () => {
+    const block = refused({ refusal: 'sign_in', stage: 'spec' })
+    expect(
+      stateAnnouncement({
+        key: 'PAY-1',
+        from: 'spec_draft',
+        to: 'blocked',
+        latestVersion: null,
+        draftFailure: null,
+        block,
+      }),
+    ).toBe(`PAY-1 is now in Blocked. ${blockText(block)}`)
+  })
+
+  it('announces a move to Blocked for another cause as before', () => {
+    expect(
+      stateAnnouncement({
+        key: 'PAY-1',
+        from: 'running',
+        to: 'blocked',
+        latestVersion: null,
+        draftFailure: null,
+        block: { cause: 'runner_lost', stage: 'build' },
+      }),
+    ).toBe('PAY-1 is now in Blocked.')
+  })
+})

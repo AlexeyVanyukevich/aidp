@@ -96,10 +96,18 @@ export type ApprovalKind =
 export type ApprovalStatus = 'open' | 'answered' | 'expired' | 'withdrawn'
 export type Stage = 'prepare' | 'spec' | 'plan' | 'build' | 'tests' | 'verify' | 'push' | 'pr'
 export interface Block {
-  cause: 'runner_lost' | 'step_failed' | 'runner_stopped' | 'approval_expired'
+  cause: 'runner_lost' | 'step_failed' | 'runner_stopped' | 'approval_expired' | 'refused'
   stage: Stage | null
   command?: string
   output?: string
+  /** A `refused` block: something outside the run refused it. */
+  refusal?: 'usage_limit' | 'sign_in' | 'billing' | 'api_error' | 'no_result'
+  message?: string
+  api_status?: number | null
+  window?: 'five_hour' | 'seven_day' | null
+  resets_at?: string | null
+  /** When the board resumes the run by itself; present only with RESUME_AT_RESET on. */
+  resumes_at?: string
 }
 export interface ApprovalOption {
   id: string
