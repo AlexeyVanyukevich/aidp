@@ -3557,6 +3557,29 @@ describe('a refused phase (AIDP-14)', () => {
     expect(h.of('error').at(-1)).toMatchObject({ payload: { refusal: 'usage_limit' } })
   })
 
+  it('a retry that finds its session gone fails the run when the phase held messages', async () => {
+    const h = harness({
+      refusals: { 'build-1': [refused('api_error')] },
+      acts: { 'build-1': ['ok', 'gone'] },
+      hasMessages: true,
+    })
+    expect(await carryOut(START_RUN, h.deps)).toBe('failed')
+    expect(h.calls).not.toContain('restart build-1')
+    expect(h.runEnd()).toMatchObject({
+      payload: { reason: "the run's Claude Code session is gone; Re-run starts again from Plan" },
+    })
+  })
+
+  it('a retry that finds its session gone with no message starts the phase again', async () => {
+    const h = harness({
+      refusals: { 'build-1': [refused('api_error')] },
+      acts: { 'build-1': ['ok', 'gone', 'ok'] },
+      hasMessages: false,
+    })
+    expect(await carryOut(START_RUN, h.deps)).toBe('review')
+    expect(h.calls).toContain('restart build-1')
+  })
+
   it('AC5: a cancel during the wait ends the run cancelled', async () => {
     const h = harness({
       refusals: { 'build-1': [refused('api_error')] },
