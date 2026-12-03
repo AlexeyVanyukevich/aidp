@@ -13,6 +13,11 @@ export interface Config {
   claimWaitMs: number
   /** How often the sweeper looks for lost runners and unanswered questions. */
   sweepMs: number
+  /**
+   * Resume a run blocked by a usage limit once the limit has reset. Absent means off; set by
+   * RESUME_AT_RESET.
+   */
+  resumeAtReset?: boolean
 }
 
 function required(env: NodeJS.ProcessEnv, key: string): string {
@@ -31,6 +36,14 @@ function positiveInt(env: NodeJS.ProcessEnv, key: string, fallback: number): num
     throw new Error(`Invalid configuration: ${key} must be a positive integer, got "${raw}"`)
   }
   return value
+}
+
+function optionalBoolean(env: NodeJS.ProcessEnv, key: string): boolean {
+  const raw = env[key]?.trim()
+  if (raw === undefined || raw === '') return false
+  if (raw === 'true') return true
+  if (raw === 'false') return false
+  throw new Error(`Invalid configuration: ${key} must be true or false, got "${raw}"`)
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
@@ -57,5 +70,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     prPollMs: positiveInt(env, 'PR_POLL_MS', 180_000),
     claimWaitMs: positiveInt(env, 'CLAIM_WAIT_MS', 30_000),
     sweepMs: positiveInt(env, 'SWEEP_MS', 60_000),
+    resumeAtReset: optionalBoolean(env, 'RESUME_AT_RESET'),
   }
 }

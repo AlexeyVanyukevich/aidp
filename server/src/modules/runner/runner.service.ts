@@ -5,6 +5,7 @@ import { publish } from '../../shared/bus.js'
 import { ConflictError, UnauthorizedError } from '../../shared/errors.js'
 import { hashToken, newToken } from '../../shared/tokens.js'
 import {
+  type Block,
   type Checkpoint,
   type RunKind,
   type SpecCriterion,
@@ -125,6 +126,8 @@ const START_STATES: Record<RunKind, readonly TaskState[]> = {
  */
 const UNNAMED_KINDS: readonly RunKind[] = ['spec', 'delivery']
 
+/** How long after a limit resets the board resumes the run. */
+export const RESUME_AFTER_RESET_MS = 60_000
 const TOKEN_LIFETIME_MS = 12 * 3600_000
 const RETIRE_GRACE_MS = 5 * 60_000
 
@@ -133,7 +136,21 @@ export class RunnerService {
     private readonly db: Kysely<Database>,
     private readonly bus: Bus,
     private readonly clock: () => Date,
+    /** RESUME_AT_RESET: a usage-limit block also says when the board resumes the run. */
+    private readonly resumeAtReset = false,
   ) {}
+
+  /**
+   * A refused block's `resumes_at`: 60 s after the limit's reset, and only when that reset is
+   * still ahead — a run refused again with a reset already past would otherwise be resumed on
+   * every tick.
+   */
+  private withResumeTime(block: Block): Block {
+    if (!this.resumeAtReset || block.cause !== 'refused' || block.resets_at == null) return block
+    const resets = Date.parse(block.resets_at)
+    if (resets <= this.clock().getTime()) return block
+    return { ...block, resumes_at: new Date(resets + RESUME_AFTER_RESET_MS).toISOString() }
+  }
 
   async claim(
     runnerId: string,
@@ -810,7 +827,7 @@ export class RunnerService {
         if (context.helpId != null) return
         await trx
           .updateTable('runs')
-          .set({ status: 'blocked', block: JSON.stringify(effect.block) })
+          .set({ status: 'blocked', block: JSON.stringify(this.withResumeTime(effect.block)) })
           .where('id', '=', context.runId)
           .execute()
         await trx

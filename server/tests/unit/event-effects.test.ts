@@ -26,6 +26,17 @@ function event(
   }
 }
 
+const REFUSED_BAD = {
+  blocks: true,
+  cause: 'refused',
+  stage: 'build',
+  refusal: 'usage_limit',
+  message: 'm',
+  api_status: 429,
+  window: 'five_hour',
+  resets_at: '2026-10-31T01:30:00.000Z',
+}
+
 describe('effectOf', () => {
   it('reads a phase start', () => {
     expect(effectOf(event('phase_start', { name: 'plan', attempt: 1, session_id: 's' }))).toEqual({
@@ -124,6 +135,42 @@ describe('effectOf', () => {
       kind: 'block',
       block,
     })
+  })
+
+  const REFUSED = {
+    blocks: true,
+    cause: 'refused',
+    stage: 'build',
+    refusal: 'usage_limit',
+    message: "You've hit your session limit",
+    api_status: 429,
+    window: 'five_hour',
+    resets_at: '2026-10-31T01:30:00.000Z',
+  }
+  it.each([
+    ['a usage limit', REFUSED, { ...REFUSED, blocks: undefined }],
+    [
+      'an overloaded API with nothing else known',
+      { ...REFUSED, refusal: 'api_error', api_status: null, window: null, resets_at: null },
+      { refusal: 'api_error', api_status: null, window: null, resets_at: null },
+    ],
+  ])('AC6: reads a refused block for %s', (_name, payload, expected) => {
+    const effect = effectOf(event('error', payload, { phase_id: null }))
+    expect(effect).toMatchObject({ kind: 'block', block: { cause: 'refused', stage: 'build' } })
+    expect((effect as { block: object }).block).toMatchObject({
+      refusal: expected.refusal,
+      api_status: expected.api_status,
+      window: expected.window,
+      resets_at: expected.resets_at,
+    })
+  })
+
+  it('AC6: keeps only the end of a long refusal message', () => {
+    const message = `${'x'.repeat(10_000)}the end`
+    const effect = effectOf(event('error', { ...REFUSED, message }, { phase_id: null }))
+    const kept = (effect as { block: { message: string } }).block.message
+    expect(kept).toHaveLength(8_000)
+    expect(kept.endsWith('the end')).toBe(true)
   })
 
   it('keeps only the end of a long step output', () => {
@@ -292,6 +339,14 @@ describe('effectOf', () => {
       'a block the runner may not raise: an expired question',
       event('error', { blocks: true, cause: 'approval_expired', stage: null }),
     ],
+    ['a refusal of an unknown kind', event('error', { ...REFUSED_BAD, refusal: 'overload' })],
+    [
+      'a refusal with a reset that is not a time',
+      event('error', { ...REFUSED_BAD, resets_at: 'soon' }),
+    ],
+    ['a refusal with an unknown window', event('error', { ...REFUSED_BAD, window: 'monthly' })],
+    ['a refusal with a fractional status', event('error', { ...REFUSED_BAD, api_status: 4.5 })],
+    ['a refusal with no message', event('error', { ...REFUSED_BAD, message: undefined })],
     [
       'a failed step with no command',
       event('error', { blocks: true, cause: 'step_failed', stage: 'push' }),

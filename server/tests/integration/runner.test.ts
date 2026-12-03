@@ -9,6 +9,7 @@ import {
   seedTask,
   seedTitleRun,
 } from './fixtures.js'
+import { stoppedRunActions } from '../../src/modules/approvals/decision-rules.js'
 import { openApproval } from '../../src/modules/approvals/approval.service.js'
 import { publish } from '../../src/shared/bus.js'
 
@@ -883,6 +884,50 @@ describe('events that pause, block and resume', () => {
     expect(await runRow(runId)).toMatchObject({ status: 'blocked', block })
     expect(await state(taskId)).toBe('blocked')
     expect((await phase(phaseId)).status).toBe('paused')
+  })
+
+  it('AC6: blocks the run and the card on a refusal, and the card offers Resume and Cancel run', async () => {
+    const { runId, taskId, token } = await running()
+    const block = {
+      cause: 'refused',
+      stage: 'build',
+      refusal: 'usage_limit',
+      message: "You've hit your session limit",
+      api_status: 429,
+      window: 'five_hour',
+      resets_at: '2026-10-31T01:30:00.000Z',
+    }
+    expect(
+      (await send(token, [event(runId, 'error', { blocks: true, ...block })])).statusCode,
+    ).toBe(200)
+    expect(await runRow(runId)).toMatchObject({ status: 'blocked', block })
+    expect(await state(taskId)).toBe('blocked')
+    expect(
+      stoppedRunActions({
+        taskState: 'blocked',
+        blockCause: 'refused',
+        planToKeep: false,
+        checkpoint: true,
+        approvalCurrent: false,
+        openProposals: [],
+        hasPullRequest: false,
+      }),
+    ).toEqual(['resume', 'cancel'])
+  })
+
+  it('refuses a refusal with an unknown kind, storing no block', async () => {
+    const { runId, token } = await running()
+    const response = await send(token, [
+      event(runId, 'error', {
+        blocks: true,
+        cause: 'refused',
+        stage: 'build',
+        refusal: 'overload',
+        message: 'm',
+      }),
+    ])
+    expect(response.statusCode).toBe(400)
+    expect((await runRow(runId)).block).toBeNull()
   })
 
   it('records a block on a card the owner already moved, moving nothing', async () => {

@@ -207,6 +207,7 @@ export const BLOCK_CAUSES = [
   'step_failed',
   'runner_stopped',
   'approval_expired',
+  'refused',
 ] as const
 export type BlockCause = (typeof BLOCK_CAUSES)[number]
 
@@ -257,11 +258,29 @@ export interface Checkpoint {
   failing_report_id: string | null
 }
 
+export const REFUSAL_KINDS = [
+  'usage_limit',
+  'sign_in',
+  'billing',
+  'api_error',
+  'no_result',
+] as const
+export type RefusalKind = (typeof REFUSAL_KINDS)[number]
+export const REFUSAL_WINDOWS = ['five_hour', 'seven_day'] as const
+
 export interface Block {
   cause: BlockCause
   stage: Stage | null
   command?: string
   output?: string
+  /** A `refused` block: something outside the run refused it. */
+  refusal?: RefusalKind
+  message?: string
+  api_status?: number | null
+  window?: (typeof REFUSAL_WINDOWS)[number] | null
+  resets_at?: string | null
+  /** When the board resumes the run by itself; set only while RESUME_AT_RESET is on. */
+  resumes_at?: string
 }
 
 export const EVENT_TYPES = [

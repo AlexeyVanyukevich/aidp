@@ -23,7 +23,7 @@ declare module 'fastify' {
 
 export function registerRunner(instance: FastifyInstance): void {
   const app = instance.withTypeProvider<TypeBoxTypeProvider>()
-  const service = new RunnerService(app.db, app.bus, app.clock)
+  const service = new RunnerService(app.db, app.bus, app.clock, app.config.resumeAtReset === true)
   const helps = new HelpService(app.db, app.bus, app.clock)
   app.decorateRequest('runContext', null)
 

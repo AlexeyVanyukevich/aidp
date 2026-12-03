@@ -18,7 +18,17 @@ describe('loadConfig', () => {
       prPollMs: 180_000,
       claimWaitMs: 30_000,
       sweepMs: 60_000,
+      resumeAtReset: false,
     })
+  })
+
+  it.each([
+    ['unset', undefined, false],
+    ['true', 'true', true],
+    ['false', 'false', false],
+  ])('AC7: RESUME_AT_RESET %s', (_name, value, expected) => {
+    const env = value === undefined ? BASE : { ...BASE, RESUME_AT_RESET: value }
+    expect(loadConfig(env).resumeAtReset).toBe(expected)
   })
 
   it('reads how often the sweeper runs', () => {
@@ -37,6 +47,7 @@ describe('loadConfig', () => {
     ['a port that is not a number', { ...BASE, PORT: 'abc' }, /PORT must be/],
     ['a port of zero', { ...BASE, PORT: '0' }, /PORT must be/],
     ['a sweep interval of zero', { ...BASE, SWEEP_MS: '0' }, /SWEEP_MS must be/],
+    ['RESUME_AT_RESET set to yes', { ...BASE, RESUME_AT_RESET: 'yes' }, /RESUME_AT_RESET must be/],
     ['an empty host list', { ...BASE, ALLOWED_HOSTS: ' , ' }, /ALLOWED_HOSTS/],
   ])('refuses %s', (_name, env, message) => {
     expect(() => loadConfig(env)).toThrow(message)

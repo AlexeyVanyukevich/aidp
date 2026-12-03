@@ -1,6 +1,8 @@
 import { ValidationError } from '../../shared/errors.js'
 import {
   PHASE_NAMES,
+  REFUSAL_KINDS,
+  REFUSAL_WINDOWS,
   STAGES,
   type Block,
   type Checkpoint,
@@ -113,14 +115,42 @@ function checkpointOf(event: RunnerEvent): Checkpoint {
   }
 }
 
+const isoTime = (value: string) =>
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(value) &&
+  !Number.isNaN(Date.parse(value))
+
 /** The runner blocks a run for a failed step or for being stopped; the rest are the sweeper's. */
 function blockOf(event: RunnerEvent): Block {
   const p = event.payload
   const stage = p.stage === null ? null : STAGES.find((known) => known === p.stage)
   if (stage === undefined) bad(event, 'stage is not a stage')
   if (p.cause === 'runner_stopped') return { cause: 'runner_stopped', stage }
+  if (p.cause === 'refused') {
+    const refusal = REFUSAL_KINDS.find((known) => known === p.refusal)
+    const message = typeof p.message === 'string' ? p.message : null
+    if (refusal === undefined) bad(event, 'refusal is not a kind of refusal')
+    if (message === null) bad(event, 'a refusal needs its message')
+    const status = p.api_status ?? null
+    if (status !== null && !(typeof status === 'number' && Number.isInteger(status)))
+      bad(event, 'api_status must be an integer or null')
+    const window = p.window ?? null
+    if (window !== null && !REFUSAL_WINDOWS.some((known) => known === window))
+      bad(event, 'window must be five_hour, seven_day or null')
+    const resets = p.resets_at ?? null
+    if (resets !== null && !(typeof resets === 'string' && isoTime(resets)))
+      bad(event, 'resets_at must be an ISO 8601 time or null')
+    return {
+      cause: 'refused',
+      stage,
+      refusal,
+      message: message.slice(-BLOCK_OUTPUT_LIMIT),
+      api_status: status,
+      window: window === null ? null : (window as 'five_hour' | 'seven_day'),
+      resets_at: resets === null ? null : new Date(resets as string).toISOString(),
+    }
+  }
   if (p.cause !== 'step_failed')
-    bad(event, 'the runner blocks only for step_failed or runner_stopped')
+    bad(event, 'the runner blocks only for step_failed, runner_stopped or refused')
   const command = text(p.command)
   const output = text(p.output)
   if (command === null || output === null) bad(event, 'a failed step needs its command and output')
