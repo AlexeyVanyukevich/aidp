@@ -593,6 +593,22 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
       if (name === 'plan' || name === 'spec')
         writeBase(io.runDir, name, await deps.git.head(io.worktree))
     }
+    /**
+     * Continues the phase's session with `message`. A session that is gone fails the run when
+     * the phase held messages, and otherwise starts the phase again in the same row.
+     */
+    const continueSession = async (record: PhaseRecord, message: string) => {
+      await recordRead()
+      await options.processBegins?.()
+      const done = await deps.phases.resume(record, message, io, phaseDeps, await baseCommits())
+      if (!done.sessionGone) return done
+      if (await deps.api.phaseHasMessages(run.id, record.phaseId))
+        throw new End('failed', SESSION_GONE)
+      const prompt = await handoff()
+      await recordRead()
+      await options.processBegins?.()
+      return deps.phases.restart(record, prompt, io, phaseDeps, await baseCommits())
+    }
     if (state.phase === null) {
       // The ids first, so the checkpoint names the phase and session before the process starts.
       const ids = { phaseId: randomUUID(), sessionId: randomUUID() }
@@ -619,21 +635,11 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
         commits,
       )
     } else {
-      await recordRead()
       const moved = await options.resumeNote?.()
       const notes = [options.note, moved].filter((n) => n !== null && n !== undefined)
       const message = `${notes.map((n) => `${n}\n\n`).join('')}${state.message ?? INTERRUPTED}`
-      await options.processBegins?.()
-      result = await deps.phases.resume(state.phase, message, io, phaseDeps, await baseCommits())
+      result = await continueSession(state.phase, message)
       state.message = null
-      if (result.sessionGone) {
-        if (await deps.api.phaseHasMessages(run.id, state.phase.phaseId))
-          throw new End('failed', SESSION_GONE)
-        const prompt = await handoff()
-        await recordRead()
-        await options.processBegins?.()
-        result = await deps.phases.restart(state.phase, prompt, io, phaseDeps, await baseCommits())
-      }
     }
     // Whatever the process did, it has had the answer: a pause, a cancel or a stop must not
     // leave it to be sent again.
@@ -665,18 +671,7 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
       if (deps.signal.aborted) throw new End('cancelled', 'cancelled by the owner')
       if (deps.shutdown?.aborted === true) await block('runner_stopped')
       if (state.phase === null) throw new End('failed', 'the refused phase has no session')
-      let next = await deps.phases.resume(
-        state.phase,
-        INTERRUPTED,
-        io,
-        phaseDeps,
-        await baseCommits(),
-      )
-      if (next.sessionGone) {
-        const prompt = await handoff()
-        next = await deps.phases.restart(state.phase, prompt, io, phaseDeps, await baseCommits())
-      }
-      result = await settle(next)
+      result = await settle(await continueSession(state.phase, INTERRUPTED))
     }
     return result
   }
