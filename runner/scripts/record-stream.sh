@@ -39,14 +39,18 @@ git -C "$WORK" init -q
 # The home directory appears in an init line's paths; the fixtures keep `~` in its place.
 scrub() { sed -i '' "s|$HOME|~|g" "$@"; }
 
+# Scrubs the recording whatever claude's exit: a refused process exits 1, and a recording left
+# unscrubbed keeps the home directory. Returns claude's exit code.
 record() {
-  local name="$1" prompt="$2"; shift 2
+  local name="$1" prompt="$2" status=0; shift 2
   echo '{"mcpServers":{}}' > "$WORK/mcp.json"
   ( cd "$WORK" && claude -p "$prompt" --model haiku --setting-sources project \
       --mcp-config "$WORK/mcp.json" --strict-mcp-config --max-budget-usd 0.10 \
-      --include-partial-messages --output-format stream-json --verbose "$@" ) > "$OUT/$name.ndjson"
+      --include-partial-messages --output-format stream-json --verbose "$@" ) > "$OUT/$name.ndjson" \
+    || status=$?
   scrub "$OUT/$name.ndjson"
-  echo "recorded $OUT/$name.ndjson ($(wc -l < "$OUT/$name.ndjson") lines)"
+  echo "recorded $OUT/$name.ndjson ($(wc -l < "$OUT/$name.ndjson") lines, claude exited $status)"
+  return "$status"
 }
 
 if [ "$SET" = limit ]; then
@@ -57,7 +61,9 @@ if [ "$SET" = limit ]; then
       record limit-start "Reply with the single word ready." --session-id "$(cat "$WORK/session-id")" ;;
     refused | after)
       [ -f "$WORK/session-id" ] || { echo "run: record-stream.sh limit start first" >&2; exit 1; }
-      record "limit-$STEP" "Reply with the single word ready." --resume "$(cat "$WORK/session-id")" ;;
+      # A refused process exits 1; that is the recording, not a failure.
+      record "limit-$STEP" "Reply with the single word ready." --resume "$(cat "$WORK/session-id")" \
+        || [ "$STEP" = refused ] ;;
     *)
       echo "usage: record-stream.sh limit start|refused|after" >&2
       exit 1 ;;
