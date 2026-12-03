@@ -22,6 +22,10 @@ export interface ResultInfo {
   isError: boolean
   subtype: string
   turns: number
+  /** The result's `api_error_status`, when it has one. */
+  apiErrorStatus: number | null
+  /** The result's `terminal_reason`, when it has one. */
+  terminalReason: string | null
   totalCostUsd: number
   modelUsage: Record<string, ModelUsage>
 }
@@ -38,6 +42,20 @@ const toUsage = (u: ApiUsage | undefined): Usage => ({
   cache_write: num(u?.cache_creation_input_tokens),
 })
 
+/** The last `rate_limit_event` whose status was `rejected`. */
+export interface RejectedLimit {
+  window: 'five_hour' | 'seven_day' | null
+  /** Epoch seconds, as Claude Code reports it. */
+  resetsAt: number | null
+}
+
+/** Claude Code's own assistant message, written when the API refused a request. */
+export interface SyntheticMessage {
+  error: string | null
+  apiError: boolean
+  text: string
+}
+
 const ZERO: Usage = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
 
 /**
@@ -52,6 +70,8 @@ const ZERO: Usage = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
 export class StreamNormalizer {
   sessionId: string | null = null
   result: ResultInfo | null = null
+  rejected: RejectedLimit | null = null
+  synthetic: SyntheticMessage | null = null
   private current: { model: string; usage: Usage } | undefined
   private readonly attributed = new Map<string, Usage>()
   private readonly clock: () => Date
@@ -143,6 +163,34 @@ export class StreamNormalizer {
           ),
         ]
       }
+      case 'rate_limit_event': {
+        const info = record(line.rate_limit_info)
+        if (info?.status !== 'rejected') return []
+        const type = info.rateLimitType
+        this.rejected = {
+          window: type === 'five_hour' || type === 'seven_day' ? type : null,
+          resetsAt:
+            typeof info.resetsAt === 'number' && Number.isFinite(info.resetsAt)
+              ? info.resetsAt
+              : null,
+        }
+        return []
+      }
+      case 'assistant': {
+        const message = record(line.message)
+        const error = typeof line.error === 'string' ? line.error : null
+        const apiError = line.is_api_error_message === true || line.isApiErrorMessage === true
+        if (error === null && !apiError && message?.model !== '<synthetic>') return []
+        const content = Array.isArray(message?.content) ? message.content : []
+        const text = content
+          .map(record)
+          .map((block) =>
+            block?.type === 'text' && typeof block.text === 'string' ? block.text : '',
+          )
+          .join('')
+        this.synthetic = { error, apiError, text }
+        return []
+      }
       case 'result': {
         const usage = record(line.modelUsage) ?? {}
         const modelUsage: Record<string, ModelUsage> = {}
@@ -161,6 +209,8 @@ export class StreamNormalizer {
           isError: line.is_error === true,
           subtype: typeof line.subtype === 'string' ? line.subtype : 'unknown',
           turns: num(line.num_turns),
+          apiErrorStatus: typeof line.api_error_status === 'number' ? line.api_error_status : null,
+          terminalReason: typeof line.terminal_reason === 'string' ? line.terminal_reason : null,
           totalCostUsd: num(line.total_cost_usd),
           modelUsage,
         }
