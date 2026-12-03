@@ -29,7 +29,8 @@ CHECKOUT="$(pwd -P)"
 # answers.
 BOARD_PARTS="runner server web"
 
-# The board's processes by what they run, as each workspace's npm script starts them. Anchored,
+# The board's processes by what they run: the server and web parts start through npm, the runner
+# through runner/bin/board-cli. Anchored,
 # so that `vitest` is not Vite.
 BOARD_COMMANDS='src/server\.ts( |$)|node_modules/\.bin/vite( |$)|src/cli\.ts daemon( |$)|board-cli daemon( |$)'
 
@@ -71,7 +72,8 @@ run_migrations() {
 # ── the board's processes ────────────────────────────────────────────────────
 
 # Each part of the board runs as its own process group, recorded by its id in .run/<part>.pid,
-# so `stop` reaches npm, tsx and node alike — not only the npm wrapper.
+# so `stop` reaches npm, tsx and node alike — not only the npm wrapper of the server and web
+# parts; the runner starts through runner/bin/board-cli, without npm.
 
 # The group a part's pid file records, if the file holds a usable one. 0 and 1 never are: a
 # signal to group 1 goes to every process the owner has.
@@ -113,7 +115,7 @@ start_board() {
   mkdir -p "$RUN_STATE"
   start_part server npm run --workspace server dev
   start_part web npm run --workspace web dev
-  start_part runner npm run --workspace runner daemon
+  start_part runner runner/bin/board-cli daemon
 }
 
 # SIGTERM, up to 30 s for every process in the group to end, then SIGKILL. Fails if the group
