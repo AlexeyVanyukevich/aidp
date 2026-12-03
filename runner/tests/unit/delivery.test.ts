@@ -14,6 +14,7 @@ import {
 import { REMINDER_TEXT } from '../../src/failure-reason.js'
 import { Git, GitError } from '../../src/git.js'
 import { StartFailure } from '../../src/phases/process.js'
+import type { Refusal } from '../../src/refusal.js'
 import { LOG_FILE } from '../../src/worktree-log.js'
 import type { PhaseRecord, StepResult } from '../../src/phases/phase.js'
 import {
@@ -3448,5 +3449,131 @@ describe('a continuing run (AIDP-59)', () => {
     await carryOut(START_CONT, h.deps)
     expect(h.handoffs['verify-1']).toContain('<build_report run="1" attempt="2">\n')
     expect(h.handoffs['verify-1']).not.toContain('legacy=')
+  })
+})
+
+// Sources: AIDP-14's description (CLI 2.1.287, recorded 2026-10-28 to 2026-11-06); rows marked
+// "constructed" were not recorded.
+const refused = (kind: Refusal['kind'], rest: Partial<Refusal> = {}): Refusal => ({
+  kind,
+  message: `${kind} message`,
+  api_status: null,
+  window: null,
+  resets_at: null,
+  ...rest,
+})
+const LIMIT = refused('usage_limit', {
+  api_status: 429,
+  window: 'five_hour',
+  resets_at: '2026-10-31T01:30:00.000Z',
+})
+const START_RUN = START as Extract<Work, { kind: 'start' }>
+
+describe('a refused phase (AIDP-14)', () => {
+  it('AC2: blocks the Build with the refusal, keeps the session, and resumes it', async () => {
+    const h = harness({ refusals: { 'build-1': [LIMIT] } })
+    expect(await carryOut(START_RUN, h.deps)).toBe('released')
+    expect(h.of('error').at(-1)).toMatchObject({
+      payload: {
+        blocks: true,
+        cause: 'refused',
+        stage: 'build',
+        refusal: 'usage_limit',
+        message: 'usage_limit message',
+        api_status: 429,
+        window: 'five_hour',
+        resets_at: '2026-10-31T01:30:00.000Z',
+      },
+    })
+    expect(h.calls).not.toContain('end build-1 failed')
+    expect(h.runEnd()).toBeUndefined()
+    const last = h.checkpoints().at(-1)
+    expect(last).toMatchObject({ stage: 'build', attempt: 1 })
+    expect(last?.phase_id).not.toBeNull()
+    expect(last?.session?.id).toBeDefined()
+
+    const again = withPlan(harness({}))
+    await carryOut(
+      resume(checkpoint('build', 1, 'ph'), INTERRUPTED) as Extract<Work, { kind: 'resume' }>,
+      again.deps,
+    )
+    expect(again.calls[0]).toBe(
+      'resume build-1: You were interrupted. Continue from where you stopped.',
+    )
+  })
+
+  const PHASES_AND_KINDS = [
+    { phase: 'plan', stage: 'plan', kind: 'sign_in' },
+    { phase: 'plan', stage: 'plan', kind: 'billing' },
+    { phase: 'build', stage: 'build', kind: 'sign_in' },
+    { phase: 'build', stage: 'build', kind: 'billing' },
+    { phase: 'verify', stage: 'verify', kind: 'sign_in' },
+    { phase: 'verify', stage: 'verify', kind: 'billing' },
+  ] as const
+  it.each(PHASES_AND_KINDS)(
+    'AC3: a $kind refusal blocks $phase',
+    async ({ phase, stage, kind }) => {
+      const h = harness({ refusals: { [`${phase}-1`]: [refused(kind)] } })
+      expect(await carryOut(START_RUN, h.deps)).toBe('released')
+      expect(h.of('error').at(-1)).toMatchObject({
+        payload: { blocks: true, cause: 'refused', stage, refusal: kind },
+      })
+      expect(h.runEnd()).toBeUndefined()
+      expect(h.sleeps).toEqual([])
+    },
+  )
+
+  it('AC4: retries an api_error three times, waiting 1, 5 and 15 minutes, then blocks', async () => {
+    const api = refused('api_error', { api_status: 529 })
+    const h = harness({ refusals: { 'build-1': [api, api, api, api] } })
+    expect(await carryOut(START_RUN, h.deps)).toBe('released')
+    expect(h.sleeps).toEqual([60_000, 300_000, 900_000])
+    const retries = h.of('tool_call').filter((e) => e.tool === 'refusal_retry')
+    expect(retries.map((e) => e.target)).toEqual([
+      'retry 1 of 3 after 1 min: api_error',
+      'retry 2 of 3 after 5 min: api_error',
+      'retry 3 of 3 after 15 min: api_error',
+    ])
+    expect(retries[0]?.payload).toMatchObject({ refusal: 'api_error', api_status: 529 })
+    expect(h.calls.filter((c) => c.startsWith('resume build-1'))).toHaveLength(3)
+    expect(h.of('error').at(-1)).toMatchObject({
+      payload: { blocks: true, cause: 'refused', refusal: 'api_error' },
+    })
+  })
+
+  it('AC4: a no_result followed by an ok step carries on to the tests, with one retry', async () => {
+    const h = harness({ refusals: { 'build-1': [refused('no_result')] } })
+    expect(await carryOut(START_RUN, h.deps)).toBe('review')
+    expect(h.sleeps).toEqual([60_000])
+    expect(h.of('tool_call').filter((e) => e.tool === 'refusal_retry')).toHaveLength(1)
+    expect(h.of('error')).toEqual([])
+  })
+
+  it('a retry refused with a usage limit blocks at once', async () => {
+    const h = harness({ refusals: { 'build-1': [refused('api_error'), LIMIT] } })
+    expect(await carryOut(START_RUN, h.deps)).toBe('released')
+    expect(h.sleeps).toEqual([60_000])
+    expect(h.of('error').at(-1)).toMatchObject({ payload: { refusal: 'usage_limit' } })
+  })
+
+  it('AC5: a cancel during the wait ends the run cancelled', async () => {
+    const h = harness({
+      refusals: { 'build-1': [refused('api_error')] },
+      onSleep: (_n, { cancel }) => cancel.abort(),
+    })
+    expect(await carryOut(START_RUN, h.deps)).toBe('cancelled')
+    expect(h.runEnd()).toMatchObject({ payload: { outcome: 'cancelled' } })
+  })
+
+  it('AC5: a daemon stop during the wait blocks the run as runner_stopped', async () => {
+    const h = harness({
+      refusals: { 'build-1': [refused('api_error')] },
+      onSleep: (_n, { shutdown }) => shutdown.abort(),
+    })
+    expect(await carryOut(START_RUN, h.deps)).toBe('released')
+    expect(h.of('error').at(-1)).toMatchObject({
+      payload: { blocks: true, cause: 'runner_stopped', stage: 'build' },
+    })
+    expect(h.runEnd()).toBeUndefined()
   })
 })

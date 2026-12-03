@@ -190,3 +190,23 @@ describe('a spec run queued from Failed (AIDP-55)', () => {
     expect(h.handoffs['spec-1']).not.toContain('<failed_run')
   })
 })
+
+describe('a refused spec phase (AIDP-14)', () => {
+  // Constructed rows, following the fields quoted in AIDP-14's description.
+  const KINDS = ['usage_limit', 'sign_in', 'billing'] as const
+  it.each(KINDS)('AC3: a %s refusal blocks the run at spec and sends no run_end', async (kind) => {
+    const h = harness({
+      refusals: {
+        'spec-1': [{ kind, message: 'm', api_status: null, window: null, resets_at: null }],
+      },
+    })
+    expect(await draft(START, h)).toBe('released')
+    expect(h.of('error').at(-1)?.payload).toMatchObject({
+      blocks: true,
+      cause: 'refused',
+      stage: 'spec',
+      refusal: kind,
+    })
+    expect(h.runEnd()).toBeUndefined()
+  })
+})

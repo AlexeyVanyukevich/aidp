@@ -13,6 +13,7 @@ import type {
 import type { DeliveryDeps, Phases } from '../../src/delivery.js'
 import { Git, GitError } from '../../src/git.js'
 import type { PhaseRecord, StepResult } from '../../src/phases/phase.js'
+import type { Refusal } from '../../src/refusal.js'
 import { EventSink } from '../../src/sink.js'
 import { LOG_FILE, type LogLine } from '../../src/worktree-log.js'
 
@@ -128,6 +129,10 @@ export interface Script {
   rebasing?: { onto: string; paths: string[] }
   /** What the worktree's current branch reads; a rebase in progress reads HEAD. */
   branchNow?: string
+  /** Per phase and attempt, what each of its processes was refused with, in turn; null is not refused. */
+  refusals?: Record<string, (Refusal | null)[]>
+  /** Runs as each wait before a retry begins; the call's 1-based number and the run's two signals. */
+  onSleep?: (n: number, signals: { cancel: AbortController; shutdown: AbortController }) => void
   /** The commits that arrived on the base after the tests, as the push stage lists them. */
   untested?: { sha: string; subject: string }[]
 }
@@ -207,6 +212,15 @@ export function harness(script: Script) {
     const key = `${record.phase}-${record.attempt}`
     const n = used[key] ?? 0
     used[key] = n + 1
+    const refusal = script.refusals?.[key]?.[n] ?? null
+    if (refusal !== null)
+      return {
+        record: { ...record, summary: `${key} refused` },
+        ok: false,
+        stopped: 'no',
+        sessionGone: false,
+        refusal,
+      }
     const what = script.acts?.[key]?.[n] ?? 'ok'
     if (what === 'ok' && record.phase === 'plan' && script.savesPlan !== false) {
       artifacts.push({
@@ -447,6 +461,8 @@ export function harness(script: Script) {
   const home = mkdtempSync(join(tmpdir(), 'home-'))
   if (script.worktreeGone !== true) mkdirSync(join(home, 'worktrees', RUN.id), { recursive: true })
   const shutdown = new AbortController()
+  const cancel = new AbortController()
+  const sleeps: number[] = []
   const deps: DeliveryDeps = {
     api,
     git,
@@ -484,8 +500,12 @@ export function harness(script: Script) {
       markerPollMs: 50,
     },
     runnerCode: 'start-code',
-    signal: new AbortController().signal,
+    signal: cancel.signal,
     shutdown: shutdown.signal,
+    sleep: async (ms) => {
+      sleeps.push(ms)
+      script.onSleep?.(sleeps.length, { cancel, shutdown })
+    },
     clock: () => NOW,
   }
   return {
@@ -501,6 +521,7 @@ export function harness(script: Script) {
     handoffs,
     baseCommits,
     restarts,
+    sleeps,
     home,
     testRuns,
     changed: () => changedCalls,
