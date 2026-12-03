@@ -32,7 +32,10 @@ export const NO_CALL = 'no Bash call in this Build phase ran the command'
 /** How much of a call's output the board keeps: the hook keeps the end, but Claude Code cuts a failing call's output to its start before the hook sees it. */
 const KEPT =
   'the output kept from it (the last 64 KiB of a call that succeeded, about the first 10 KB of one that failed)'
-export const NOT_KEPT = `the command ran in this Build phase, but ${KEPT} does not contain the quoted failing line; a command that fails keeps only its start, so run a failing command with long output again as \`f=\$(mktemp); <command> > "\$f" 2>&1; s=\$?; tail -c 8000 "\$f"; rm -f "\$f"; exit \$s\` and save that whole line as the command`
+const LONG_PROOF_FORM =
+  'f=$(mktemp); <command> > "$f" 2>&1; s=$?; tail -c 8000 "$f"; rm -f "$f"; exit $s'
+
+export const NOT_KEPT = `the command ran in this Build phase, but ${KEPT} does not contain the quoted failing line; a command that fails keeps only its start, so run a failing command with long output again as \`${LONG_PROOF_FORM}\` and save that whole line as the command`
 export const BLANK_FAILING_LINE = 'the failing line is blank'
 export const LOAD_ONLY =
   'the failing line shows only a load failure; a test is seen failing only once every file and name it imports has loaded, so stub the missing file or name, as your instructions say, and run the test again'
