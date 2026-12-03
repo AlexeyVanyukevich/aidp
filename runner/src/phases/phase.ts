@@ -5,6 +5,7 @@ import type { BoardApi } from '../api.js'
 import type { PhaseName, SessionTotals } from '../contract.js'
 import { runnerCode } from '../fingerprint.js'
 import { newEvent, type EventSink } from '../sink.js'
+import { classifyRefusal, type Refusal } from '../refusal.js'
 import { PHASES } from './agents.js'
 import { CODE_MOVED_MARKER } from './run-dir.js'
 import {
@@ -76,6 +77,8 @@ export interface StepResult {
   sessionGone: boolean
   /** The process ended of its own accord and the runner's code had moved by then. */
   codeMoved?: boolean
+  /** Something outside the run refused the process (usage limit, sign-in, API error, ...). */
+  refusal?: Refusal
 }
 
 const DEFAULT_TIMING: ProcessTiming = {
@@ -151,12 +154,19 @@ async function step(
   const ok = result.exitCode === 0 && normalizer.result !== null && !normalizer.result.isError
   const codeMoved = result.stopped === 'no' && moved()
   if (codeMoved) mark()
+  const refusal = classifyRefusal(normalizer, {
+    exitCode: result.exitCode,
+    stopped: result.stopped,
+    interrupted: result.interrupted,
+    stderrTail: result.stderrTail,
+  })
   return {
     record: next,
     ok,
     stopped: result.stopped,
     sessionGone: normalizer.sessionGone,
     ...(codeMoved ? { codeMoved } : {}),
+    ...(refusal === null ? {} : { refusal }),
   }
 }
 

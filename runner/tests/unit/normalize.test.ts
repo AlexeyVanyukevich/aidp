@@ -121,3 +121,66 @@ describe('StreamNormalizer', () => {
     expect(run([start('m', u(1, 1), 'toolu_9'), delta(u(1, 9), 'toolu_9')]).events).toEqual([])
   })
 })
+
+describe('StreamNormalizer, refusal fields', () => {
+  const ROWS = [
+    {
+      name: 'keeps the last rejected rate limit event, and ignores an allowed one',
+      lines: [
+        {
+          type: 'rate_limit_event',
+          rate_limit_info: { status: 'rejected', resetsAt: 10, rateLimitType: 'five_hour' },
+        },
+        {
+          type: 'rate_limit_event',
+          rate_limit_info: { status: 'rejected', resetsAt: 20, rateLimitType: 'seven_day' },
+        },
+        {
+          type: 'rate_limit_event',
+          rate_limit_info: { status: 'allowed', resetsAt: 30, rateLimitType: 'five_hour' },
+        },
+      ],
+      expected: { rejected: { window: 'seven_day', resetsAt: 20 }, synthetic: null },
+    },
+    {
+      name: 'keeps a synthetic assistant message with its error and text',
+      lines: [
+        {
+          type: 'assistant',
+          error: 'billing_error',
+          is_api_error_message: true,
+          message: { model: '<synthetic>', content: [{ type: 'text', text: 'No credit' }] },
+        },
+      ],
+      expected: {
+        rejected: null,
+        synthetic: { error: 'billing_error', apiError: true, text: 'No credit' },
+      },
+    },
+    {
+      name: 'ignores an ordinary assistant message',
+      lines: [
+        { type: 'assistant', message: { model: 'm', content: [{ type: 'text', text: 'x' }] } },
+      ],
+      expected: { rejected: null, synthetic: null },
+    },
+  ]
+  it.each(ROWS)('$name', ({ lines, expected }) => {
+    const { n } = run(lines)
+    expect({ rejected: n.rejected, synthetic: n.synthetic }).toEqual(expected)
+  })
+
+  it('keeps the result’s api_error_status and terminal_reason', () => {
+    const { n } = run([
+      {
+        type: 'result',
+        subtype: 'success',
+        is_error: true,
+        result: 'x',
+        api_error_status: 529,
+        terminal_reason: 'api_error',
+      },
+    ])
+    expect(n.result).toMatchObject({ apiErrorStatus: 529, terminalReason: 'api_error' })
+  })
+})
