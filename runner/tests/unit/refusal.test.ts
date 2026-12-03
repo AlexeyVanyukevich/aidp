@@ -189,6 +189,23 @@ const ROWS: Row[] = [
     lines: [result({ subtype: 'error_during_execution', num_turns: 3, result: 'boom' })],
     expected: null,
   },
+  {
+    name: 'a subagent’s synthetic api error message, then an error result (constructed)',
+    lines: [
+      { ...synthetic(undefined, 'API Error: overloaded'), parent_tool_use_id: 'toolu_1' },
+      result({ subtype: 'error_during_execution', num_turns: 3, result: 'boom' }),
+    ],
+    expected: null,
+  },
+  {
+    name: 'a synthetic api error message recovered from, then an error result (constructed)',
+    lines: [
+      synthetic(undefined, 'API Error: connection reset'),
+      { type: 'assistant', message: { model: 'claude-haiku', content: [{ type: 'text' }] } },
+      result({ subtype: 'error_during_execution', num_turns: 3, result: 'boom' }),
+    ],
+    expected: null,
+  },
 ]
 
 describe('classifyRefusal', () => {
