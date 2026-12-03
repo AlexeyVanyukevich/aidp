@@ -12,8 +12,63 @@ const DURING: Record<Stage, string> = {
   pr: 'while opening the pull request',
 }
 
+/** How a time is written for the owner: their own zone and locale unless a caller fixes them. */
+export interface TimeFormat {
+  timeZone?: string
+  locale?: string
+}
+
+const at = (iso: string, format: TimeFormat): string =>
+  new Intl.DateTimeFormat(format.locale, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZoneName: 'short',
+    ...(format.timeZone === undefined ? {} : { timeZone: format.timeZone }),
+  }).format(new Date(iso))
+
+const WINDOWS = { five_hour: 'five-hour', seven_day: 'seven-day' } as const
+
+/** The words for a block the runner raised because something outside the run refused it. */
+function refusedText(block: Block, format: TimeFormat): string {
+  const where = block.stage === null ? 'mid-run' : DURING[block.stage]
+  const retried = 'three retries failed'
+  let text = ''
+  switch (block.refusal) {
+    case 'usage_limit': {
+      const window = block.window == null ? 'a usage' : `the ${WINDOWS[block.window]} usage`
+      const reset = block.resets_at == null ? '' : `, which resets ${at(block.resets_at, format)}`
+      const then =
+        block.resumes_at === undefined
+          ? 'Resume works once the limit has reset.'
+          : 'The board resumes it then.'
+      text =
+        block.window == null && block.resets_at == null
+          ? `Claude Code refused the run ${where}: a limit was reached. Resume works once the limit has reset.`
+          : `Claude Code refused the run ${where} on ${window} limit${reset}. ${then}`
+      break
+    }
+    case 'sign_in':
+      text = `Claude Code's sign-in failed ${where}. Sign in again, then Resume.`
+      break
+    case 'billing':
+      text = `The API key's account refused the run ${where}. Settle its credit or spend limit, then Resume.`
+      break
+    case 'api_error':
+      text = `The Claude API returned an error${block.api_status == null ? '' : ` (status ${block.api_status})`} ${where}, and ${retried}.`
+      break
+    case 'no_result':
+    case undefined:
+      text = `The Claude Code process ended without a result ${where}, and ${retried}.`
+  }
+  return `${text} Claude Code said: ${block.message ?? ''}`
+}
+
 /** Why a card is blocked, in the words of the slice 2 spec's §8. */
-export function blockText(block: Block): string {
+export function blockText(block: Block, format: TimeFormat = {}): string {
+  if (block.cause === 'refused') return refusedText(block, format)
   if (block.cause === 'runner_lost') return 'The runner stopped sending heartbeats.'
   if (block.cause === 'step_failed')
     return `This step failed: ${block.command ?? 'a git or gh command'}`
@@ -90,9 +145,14 @@ export function stateAnnouncement(change: {
   /** The task's newest spec version, read after the move. */
   latestVersion: number | null
   draftFailure: string | null
+  /** The card's block, read after the move. */
+  block?: Block | null
 }): string {
   const { key, from, to } = change
   const moved = `${key} is now in ${LABELS[to]}.`
+  // A refusal says why the card stopped, whichever run it came from.
+  if (to === 'blocked' && change.block?.cause === 'refused')
+    return `${moved} ${blockText(change.block)}`
   if (to === 'needs_approval') return `${moved} ${key} has a question waiting in Approvals.`
   if (from !== 'spec_draft') return moved
   if (change.draftFailure !== null)

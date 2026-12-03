@@ -156,12 +156,19 @@ export function CardDrawer() {
   }
   useEffect(() => {
     if (task.data === undefined) return
-    const { key: taskKey, state, draft_failure: draftFailure } = task.data
+    const { key: taskKey, state, draft_failure: draftFailure, block } = task.data
     const from = seen.current
     seen.current = state
     if (from === undefined || from === state) return
     const say = (latestVersion: number | null) => {
-      const text = stateAnnouncement({ key: taskKey, from, to: state, latestVersion, draftFailure })
+      const text = stateAnnouncement({
+        key: taskKey,
+        from,
+        to: state,
+        latestVersion,
+        draftFailure,
+        block,
+      })
       setMessage(`${lead.current === '' ? '' : `${lead.current} `}${text}`)
       lead.current = ''
     }
