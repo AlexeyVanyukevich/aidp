@@ -1,6 +1,6 @@
-import { existsSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { runTestCommand } from '../../src/test-command.js'
 
@@ -65,6 +65,32 @@ describe('runTestCommand', () => {
       expect(basename(home).startsWith('aidp-command-')).toBe(true)
       expect(dirname(home)).toBe(tmpdir())
       expect(home).not.toBe('/the/real/home')
+    })
+
+    it("drops npm's PATH entries and variables", async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'aidp-npm-'))
+      try {
+        mkdirSync(join(dir, 'node_modules', '.bin'), { recursive: true })
+        const tool = join(dir, 'node_modules', '.bin', 'tsgolint')
+        writeFileSync(tool, '#!/bin/sh\nexit 0\n')
+        chmodSync(tool, 0o755)
+        Object.assign(process.env, {
+          npm_lifecycle_event: 'daemon',
+          npm_config_probe: 'x',
+          INIT_CWD: '/somewhere',
+          PATH: `${join(dir, 'node_modules', '.bin')}:${process.env.PATH ?? ''}`,
+        })
+        const run = await runTestCommand('command -v tsgolint; env', tmpdir(), {
+          timeoutMs: 10_000,
+        })
+        expect(run.output).not.toContain(dir)
+        const out = lines(run.output)
+        expect(out.some((line) => line.startsWith('npm_') || line.startsWith('INIT_CWD='))).toBe(
+          false,
+        )
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
     })
 
     it('gives each call its own directory', async () => {
