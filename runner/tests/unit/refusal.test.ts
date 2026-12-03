@@ -206,6 +206,21 @@ const ROWS: Row[] = [
     ],
     expected: null,
   },
+  {
+    name: 'an invalid request, 400 with terminal_reason api_error (constructed)',
+    lines: [
+      result({ api_error_status: 400, terminal_reason: 'api_error', result: 'Prompt is too long' }),
+    ],
+    expected: null,
+  },
+  {
+    name: 'a synthetic api error message and a 413 result (constructed)',
+    lines: [
+      synthetic(undefined, 'API Error: 413 request too large'),
+      result({ api_error_status: 413, result: '' }),
+    ],
+    expected: null,
+  },
 ]
 
 describe('classifyRefusal', () => {
