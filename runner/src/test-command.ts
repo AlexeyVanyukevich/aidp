@@ -173,16 +173,21 @@ export function unchangedBlockOutput(instruction: string): string {
   return ['the build changed nothing after the test command failed', instruction].join('\n')
 }
 
-/** The lines of a test run's output that say Claude Code was refused, and the kind each means. */
+/**
+ * The lines of a test run's output that say Claude Code was refused, and the kind each means.
+ * The sign-in line is Claude Code's own recorded wording, not the bare "Failed to authenticate"
+ * an application under test may log: a project whose failing tests print that would block on
+ * every Resume instead of going back to Build.
+ */
 const REFUSAL_LINES: readonly { start: string; kind: 'usage_limit' | 'sign_in' }[] = [
   { start: "You've hit your session limit", kind: 'usage_limit' },
   { start: "You've hit your weekly limit", kind: 'usage_limit' },
-  { start: 'Failed to authenticate', kind: 'sign_in' },
+  { start: 'Failed to authenticate: OAuth session expired', kind: 'sign_in' },
 ]
 
 /**
  * The refusal a failed test command's output holds: a line that, ignoring leading whitespace,
- * begins with one of three refusal texts. A line that only contains one is not a refusal.
+ * begins with one of the refusal texts. A line that only contains one is not a refusal.
  */
 export function refusalInTestOutput(output: string): Refusal | null {
   for (const raw of output.split('\n')) {
