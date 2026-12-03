@@ -3636,6 +3636,11 @@ describe('a refusal in the test command’s output (AIDP-14, R8)', () => {
       output: 'Error: Failed to authenticate\n',
       kind: null,
     },
+    {
+      name: 'an application’s own sign-in failure',
+      output: 'Failed to authenticate user: invalid token\n',
+      kind: null,
+    },
   ]
   const noReport = (h: ReturnType<typeof harness>) =>
     existsSync(join(RUN_DIR(h.home), 'test-command-report.md'))

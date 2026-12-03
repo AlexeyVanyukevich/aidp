@@ -13,7 +13,21 @@ const ROWS = [
     output: "\t You've hit your weekly limit\r\n",
     kind: 'usage_limit',
   },
-  { name: 'a failed sign-in line', output: 'Failed to authenticate: x', kind: 'sign_in' },
+  {
+    name: 'Claude Code’s failed sign-in line',
+    output: 'Failed to authenticate: OAuth session expired and could not be refreshed\n',
+    kind: 'sign_in',
+  },
+  {
+    name: 'an application’s own sign-in failure, logged by a failing test (constructed)',
+    output: 'Failed to authenticate user: invalid token\n',
+    kind: null,
+  },
+  {
+    name: 'an application’s sign-in failure with a colon (constructed)',
+    output: 'Failed to authenticate: invalid token\n',
+    kind: null,
+  },
   { name: 'a quoted limit', output: `expected: "You've hit your session limit"`, kind: null },
   { name: 'a mid-line sign-in text', output: 'Error: Failed to authenticate', kind: null },
   { name: 'nothing', output: '', kind: null },
