@@ -1429,9 +1429,10 @@ describe('a Plan-stage resume refreshes the base first', () => {
     },
   )
 
-  // The tests stage fetches by itself (R5); only the refresh fast-forwards.
+  // The tests stage fetches by itself (R5), and so does a resumed Build, to tell it when the
+  // base moved (AIDP-14, R9); only the refresh fast-forwards.
   it.each<[string, Checkpoint, RunWork, string]>([
-    ['Build', checkpoint('build', 1, 'build-phase'), WITH_SETUP, 'phase'],
+    ['Build', checkpoint('build', 1, 'build-phase'), WITH_SETUP, 'fetch'],
     ['tests', checkpoint('tests', 1), WITH_SETUP, 'fetch'],
     ['Verify', checkpoint('verify', 1, 'verify-phase'), WITH_SETUP, 'phase'],
     [
@@ -3652,5 +3653,61 @@ describe('a refusal in the test command’s output (AIDP-14, R8)', () => {
       expect(starts(h).filter((s) => s.startsWith('build') && s !== 'build-1')).toEqual([])
       expect(noReport(h)).toBe(false)
     })
+  })
+})
+
+describe('a Build resumed from a refusal after the base moved (AIDP-14, R9)', () => {
+  const blockedThenResumed = async (script: Script) => {
+    // The resumed process is refused again, so the run stops where the resume left the worktree.
+    const h = harness({ refusals: { 'build-1': [LIMIT, LIMIT] }, ...script })
+    await carryOut(START_RUN, h.deps)
+    const cp = h.checkpoints().at(-1)
+    if (cp === undefined) throw new Error('no checkpoint')
+    const before = await h.deps.git.head('wt')
+    await carryOut(resume(cp, INTERRUPTED) as Extract<Work, { kind: 'resume' }>, h.deps)
+    return { h, before }
+  }
+  const mark = 'resume build-1: '
+
+  it('AC12: starts the message with a note naming both commits, the count and the paths', async () => {
+    const { h, before } = await blockedThenResumed({
+      fetchTo: [ORIGIN],
+      moveTo: { head: 'abc123', commits: 2, paths: ['src/a.ts', 'src/b.ts'] },
+    })
+    const message = h.calls.find((c) => c.startsWith(mark))?.slice(mark.length) ?? ''
+    expect(message.startsWith('The base branch moved')).toBe(true)
+    expect(message).toContain(FORK)
+    expect(message).toContain(ORIGIN)
+    expect(message).toContain('2 commits')
+    expect(message).toContain('src/a.ts\nsrc/b.ts')
+    expect(message).toContain('was not moved')
+    expect(message.endsWith(INTERRUPTED)).toBe(true)
+    expect(await h.deps.git.head('wt')).toBe(before)
+    expect(h.order).not.toContain('ff')
+    expect(h.order).not.toContain('rebase')
+  })
+
+  it('lists at most 100 paths, then says how many more', async () => {
+    const paths = Array.from({ length: 103 }, (_, i) => `p${i}.ts`)
+    const { h } = await blockedThenResumed({
+      fetchTo: [ORIGIN],
+      moveTo: { head: 'x', commits: 1, paths },
+    })
+    const message = h.calls.find((c) => c.startsWith(mark)) ?? ''
+    expect(message).toContain('1 commit later')
+    expect(message).toContain('p99.ts')
+    expect(message).not.toContain('p100.ts')
+    expect(message).toContain('and 3 more')
+  })
+
+  it('AC12: sends the interrupted message alone when the base has not moved', async () => {
+    const { h } = await blockedThenResumed({})
+    expect(h.calls.find((c) => c.startsWith(mark))).toBe(`${mark}${INTERRUPTED}`)
+  })
+
+  it('a failed fetch blocks the run as step_failed', async () => {
+    const { h } = await blockedThenResumed({ fails: 'fetch' })
+    expect(h.of('error').at(-1)?.payload).toMatchObject({ blocks: true, cause: 'step_failed' })
+    expect(h.calls.some((c) => c.startsWith(mark))).toBe(false)
   })
 })

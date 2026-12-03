@@ -113,6 +113,8 @@ const TEST_OUTPUT_FILE = 'test-output.txt'
 const VERIFY_CUTS_FILE = 'verify-cuts.md'
 /** A continuing run's start head: the remote branch's commit its worktree began on. */
 const START_HEAD_FILE = 'start-head'
+/** The commit of `origin/<base>` as the Build's last process began on it. */
+const BUILD_ORIGIN_FILE = 'build-origin.txt'
 
 /**
  * Carries a delivery run out from where it stands (slice 2 spec, §6): from the start, or from a
@@ -783,8 +785,26 @@ export async function carryOut(
         case 'build': {
           if (state.attempt === 1 && readMark(runDir, 'build') === null)
             writeMark(runDir, 'build', await deps.git.mergeBase(worktree, project.base_branch))
+          const base = project.base_branch
+          const originFile = join(runDir, BUILD_ORIGIN_FILE)
           const result = await steps.phaseStep('build', handoffFor('build'), {
-            baseBranch: project.base_branch,
+            baseBranch: base,
+            // A resumed Build is told when the base moved; its branch is not moved here.
+            resumeNote: async () => {
+              await deps.git.fetchBase(project.repo_path, base)
+              const to = await deps.git.revParse(worktree, `origin/${base}`)
+              const from = existsSync(originFile) ? readFileSync(originFile, 'utf8').trim() : null
+              if (from === null || from === to) return null
+              return buildMovedNote({
+                base,
+                from,
+                to,
+                commits: await deps.git.commitCount(worktree, from, to),
+                paths: await deps.git.changedBetween(worktree, from, to),
+              })
+            },
+            processBegins: async () =>
+              writeFileSync(originFile, await deps.git.revParse(worktree, `origin/${base}`)),
           })
           if (!result.ok) await steps.failPhase('build')
           await steps.endPhase(true)
@@ -998,6 +1018,25 @@ export async function carryOut(
       }
     }
   })
+}
+
+/** What a resumed Build is told when the base moved since its last process began. */
+function buildMovedNote(change: {
+  base: string
+  from: string
+  to: string
+  commits: number
+  paths: string[]
+}): string {
+  const listed = change.paths.slice(0, NOTE_PATHS)
+  const more = change.paths.length - listed.length
+  return [
+    `The base branch moved while the run was blocked. Your last process began with origin/${change.base} at ${change.from}; it is now at ${change.to}, ${change.commits} ${change.commits === 1 ? 'commit' : 'commits'} later.`,
+    'Paths changed between them:',
+    ...listed,
+    ...(more > 0 ? [`and ${more} more`] : []),
+    'The branch was not moved. The tests stage rebases it onto the base.',
+  ].join('\n')
 }
 
 /**

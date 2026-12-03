@@ -554,7 +554,15 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
   const phaseStep = async (
     name: PhaseOf,
     handoff: () => Promise<string>,
-    options: { note?: string | null; delivered?: () => void; baseBranch?: string } = {},
+    options: {
+      note?: string | null
+      delivered?: () => void
+      baseBranch?: string
+      /** A note a resumed process is told first; read after the phase is known to resume. */
+      resumeNote?: () => Promise<string | null>
+      /** Called as each process of the phase is about to begin. */
+      processBegins?: () => Promise<void>
+    } = {},
   ): Promise<StepResult> => {
     let result: StepResult
     /** Keeps what a process came to, then leaves for a pause, a cancel, a stop or moved code. */
@@ -603,6 +611,7 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
       const commits = await baseCommits()
       await checkpoint()
       await recordRead()
+      await options.processBegins?.()
       result = await deps.phases.start(
         { runId: run.id, phase: name, attempt: state.attempt, handoff: prompt, ...io },
         phaseDeps,
@@ -611,7 +620,10 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
       )
     } else {
       await recordRead()
-      const message = `${options.note == null ? '' : `${options.note}\n\n`}${state.message ?? INTERRUPTED}`
+      const moved = await options.resumeNote?.()
+      const notes = [options.note, moved].filter((n) => n !== null && n !== undefined)
+      const message = `${notes.map((n) => `${n}\n\n`).join('')}${state.message ?? INTERRUPTED}`
+      await options.processBegins?.()
       result = await deps.phases.resume(state.phase, message, io, phaseDeps, await baseCommits())
       state.message = null
       if (result.sessionGone) {
@@ -619,6 +631,7 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
           throw new End('failed', SESSION_GONE)
         const prompt = await handoff()
         await recordRead()
+        await options.processBegins?.()
         result = await deps.phases.restart(state.phase, prompt, io, phaseDeps, await baseCommits())
       }
     }
