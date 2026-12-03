@@ -23,6 +23,8 @@ import {
   writePendingAnswer,
   type BasePhase,
 } from './phases/run-dir.js'
+import type { Refusal } from './refusal.js'
+import { refusedReason } from './failure-reason.js'
 import { newEvent, type EventSink } from './sink.js'
 import { runTestCommand } from './test-command.js'
 import {
@@ -85,7 +87,25 @@ export interface RunDeps {
   pauseRequested?: () => boolean
   /** The removal log's clock. */
   clock?: () => Date
+  /** Waits before a retry; resolves early when `signal` aborts. A real timer when absent. */
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>
 }
+
+/** The waits before the three in-place retries of a refused process (R3). */
+export const RETRY_WAITS_MS = [60_000, 300_000, 900_000] as const
+const IN_PLACE_KINDS: readonly string[] = ['api_error', 'no_result']
+
+const realSleep = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    if (signal.aborted) return resolve()
+    const done = () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', done)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    signal.addEventListener('abort', done, { once: true })
+  })
 
 /** `released`: paused or blocked — the worktree kept, no `run_end`, the run resumable. */
 export type Outcome = 'review' | 'failed' | 'cancelled' | 'released'
@@ -285,6 +305,27 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
   ): Promise<never> => {
     await checkpoint()
     await send('error', { payload: { blocks: true, cause, stage: state.stage, ...detail } })
+    throw new Release()
+  }
+
+  /**
+   * Blocks the run because something outside it refused a process: the checkpoint names the
+   * phase and its session, and Resume continues that session.
+   */
+  const blockRefused = async (refusal: Refusal, stage: Stage = state.stage): Promise<never> => {
+    await checkpoint()
+    await send('error', {
+      payload: {
+        blocks: true,
+        cause: 'refused',
+        stage,
+        refusal: refusal.kind,
+        message: refusal.message,
+        api_status: refusal.api_status,
+        window: refusal.window,
+        resets_at: refusal.resets_at,
+      },
+    })
     throw new Release()
   }
 
@@ -516,6 +557,19 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
     options: { note?: string | null; delivered?: () => void; baseBranch?: string } = {},
   ): Promise<StepResult> => {
     let result: StepResult
+    /** Keeps what a process came to, then leaves for a pause, a cancel, a stop or moved code. */
+    const settle = async (done: StepResult): Promise<StepResult> => {
+      state.phase = done.record
+      await checkpoint()
+      if (done.stopped === 'cancelled') throw new End('cancelled', 'cancelled by the owner')
+      if (done.stopped === 'shutdown') {
+        if (endsFailed) throw new End('failed', STOPPED)
+        await block('runner_stopped')
+      }
+      if (done.stopped === 'paused' && !endsFailed) throw new Release()
+      if (done.codeMoved === true) throw new StartFailure(CODE_CHECK_COMMAND, CODE_CHECK_OUTPUT)
+      return done
+    }
     /**
      * A Build's base commits, recorded on its `phase_start`: the merge-base of HEAD with the base,
      * then the base's own commit when it differs. A `GitError` blocks the run before the phase call.
@@ -571,15 +625,46 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
     // Whatever the process did, it has had the answer: a pause, a cancel or a stop must not
     // leave it to be sent again.
     options.delivered?.()
-    state.phase = result.record
-    await checkpoint()
-    if (result.stopped === 'cancelled') throw new End('cancelled', 'cancelled by the owner')
-    if (result.stopped === 'shutdown') {
-      if (endsFailed) throw new End('failed', STOPPED)
-      await block('runner_stopped')
+    result = await settle(result)
+    // A refused process: blocked, or retried in place after a wait (R2, R3).
+    let retries = 0
+    while (result.refusal !== undefined) {
+      const { refusal } = result
+      if (endsFailed) throw new End('failed', refusedReason(run.kind, refusal))
+      if (!IN_PLACE_KINDS.includes(refusal.kind) || retries >= RETRY_WAITS_MS.length)
+        return blockRefused(refusal)
+      const wait = RETRY_WAITS_MS[retries] ?? 0
+      retries += 1
+      await runnerEvent({
+        tool: 'refusal_retry',
+        target: `retry ${retries} of ${RETRY_WAITS_MS.length} after ${wait / 60_000} min: ${refusal.kind}`,
+        status: 'error',
+        payload: {
+          refusal: refusal.kind,
+          message: refusal.message,
+          api_status: refusal.api_status,
+          window: refusal.window,
+          resets_at: refusal.resets_at,
+        },
+      })
+      const signals = [deps.signal, ...(deps.shutdown === undefined ? [] : [deps.shutdown])]
+      await (deps.sleep ?? realSleep)(wait, AbortSignal.any(signals))
+      if (deps.signal.aborted) throw new End('cancelled', 'cancelled by the owner')
+      if (deps.shutdown?.aborted === true) await block('runner_stopped')
+      if (state.phase === null) throw new End('failed', 'the refused phase has no session')
+      let next = await deps.phases.resume(
+        state.phase,
+        INTERRUPTED,
+        io,
+        phaseDeps,
+        await baseCommits(),
+      )
+      if (next.sessionGone) {
+        const prompt = await handoff()
+        next = await deps.phases.restart(state.phase, prompt, io, phaseDeps, await baseCommits())
+      }
+      result = await settle(next)
     }
-    if (result.stopped === 'paused' && !endsFailed) throw new Release()
-    if (result.codeMoved === true) throw new StartFailure(CODE_CHECK_COMMAND, CODE_CHECK_OUTPUT)
     return result
   }
 
@@ -675,6 +760,7 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
     state,
     checkpoint,
     block,
+    blockRefused,
     runSetup,
     setupOwed,
     undoUncommitted,

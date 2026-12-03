@@ -21,3 +21,12 @@ export function verifyFailedReason(
     dropped === 0 ? failed : ids.length === 0 ? droppedText : `${failed}; ${droppedText}`
   return `verify failed on attempt ${attempt}, after ${verifyRuns} Verify ${runs}: ${reason}`
 }
+
+/** The reason a title or rephrase run fails with when something outside it refused its process. */
+export function refusedReason(
+  kind: string,
+  refusal: { kind: string; message: string; resets_at: string | null },
+): string {
+  const reset = refusal.resets_at === null ? '' : ` (resets at ${refusal.resets_at})`
+  return `the ${kind} run was refused: ${refusal.kind}: ${refusal.message}${reset}`
+}

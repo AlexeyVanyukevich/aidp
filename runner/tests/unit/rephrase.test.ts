@@ -166,3 +166,28 @@ describe('carrying a rephrase run out', () => {
     expect(h.calls).toEqual([])
   })
 })
+
+describe('a refused rephrase run (AIDP-14)', () => {
+  it('AC13: fails at once, its reason naming the message and the reset time, and never resumes', async () => {
+    const h = harness({
+      refusals: {
+        'rephrase-1': [
+          {
+            kind: 'usage_limit',
+            message: "You've hit your session limit",
+            api_status: 429,
+            window: 'five_hour',
+            resets_at: '2026-10-31T01:30:00.000Z',
+          },
+        ],
+      },
+    })
+    expect(await rephraseDescription(START, h.deps)).toBe('failed')
+    const reason = String(h.runEnd()?.payload.reason)
+    expect(reason).toContain("You've hit your session limit")
+    expect(reason).toContain('2026-10-31T01:30:00.000Z')
+    expect(reason).toContain('usage_limit')
+    expect(h.calls.some((c) => c.startsWith('resume'))).toBe(false)
+    expect(h.sleeps).toEqual([])
+  })
+})
