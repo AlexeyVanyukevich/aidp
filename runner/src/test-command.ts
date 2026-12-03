@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { childEnv } from './child-env.js'
+import type { Refusal } from './refusal.js'
 
 export interface TestRun {
   exitCode: number | null
@@ -170,4 +171,25 @@ export function notPassedBlockOutput(
 /** The `output` of the block for a Build that changed nothing after a failed test command. */
 export function unchangedBlockOutput(instruction: string): string {
   return ['the build changed nothing after the test command failed', instruction].join('\n')
+}
+
+/** The lines of a test run's output that say Claude Code was refused, and the kind each means. */
+const REFUSAL_LINES: readonly { start: string; kind: 'usage_limit' | 'sign_in' }[] = [
+  { start: "You've hit your session limit", kind: 'usage_limit' },
+  { start: "You've hit your weekly limit", kind: 'usage_limit' },
+  { start: 'Failed to authenticate', kind: 'sign_in' },
+]
+
+/**
+ * The refusal a failed test command's output holds: a line that, ignoring leading whitespace,
+ * begins with one of three refusal texts. A line that only contains one is not a refusal.
+ */
+export function refusalInTestOutput(output: string): Refusal | null {
+  for (const raw of output.split('\n')) {
+    const line = raw.trim()
+    const found = REFUSAL_LINES.find((r) => line.startsWith(r.start))
+    if (found !== undefined)
+      return { kind: found.kind, message: line, api_status: null, window: null, resets_at: null }
+  }
+  return null
 }
