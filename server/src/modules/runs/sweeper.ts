@@ -40,6 +40,8 @@ export class Sweeper {
     private readonly clock: () => Date,
     private readonly intervalMs: number,
     private readonly log: { warn(obj: object, msg: string): void },
+    /** `RESUME_AT_RESET`: off, the sweeper resumes no run, whatever its stored block holds. */
+    private readonly options: { resumeAtReset?: boolean } = {},
   ) {}
 
   async tick(): Promise<SweepDecision> {
@@ -74,7 +76,7 @@ export class Sweeper {
     for (const runId of decision.lost) await this.lose(runId, now)
     for (const helpId of decision.lostHelps) await this.loseHelp(helpId, now)
     for (const approvalId of decision.expired) await this.expire(approvalId, now)
-    await this.resumeAtReset(now)
+    if (this.options.resumeAtReset === true) await this.resumeAtReset(now)
     return decision
   }
 
