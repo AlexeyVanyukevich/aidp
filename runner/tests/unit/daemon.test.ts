@@ -5,7 +5,16 @@ import type { BoardApi } from '../../src/api.js'
 import type { RunnerConfig } from '../../src/config.js'
 import type { Work } from '../../src/contract.js'
 import { Daemon } from '../../src/daemon.js'
-import { NOW, RUN, START, checkpoint, harness, resume, withPlan } from './run-harness.js'
+import {
+  NOW,
+  RUN,
+  START,
+  checkpoint,
+  harness,
+  resume,
+  withPlan,
+  type Script,
+} from './run-harness.js'
 
 const START_CODE = 'start-code'
 const MOVED = 'moved-code'
@@ -34,8 +43,17 @@ function setUp(options: {
   titleClaimMs?: number
   /** Every heartbeat is sent, and fails, as one does while the board is down. */
   heartbeatFails?: boolean
+  script?: Script
 }) {
-  const h = withPlan(harness({}))
+  const h = withPlan(harness(options.script ?? {}))
+  /** The fake hold: when it was taken and released, and how many stages had run by then. */
+  const hold: { event: 'take' | 'release'; stages: number }[] = []
+  const keepAwake = {
+    take: () => {
+      hold.push({ event: 'take', stages: h.calls.length })
+      return () => void hold.push({ event: 'release', stages: h.calls.length })
+    },
+  }
   const clock = options.clock ?? (() => options.now ?? NOW)
   const log: string[] = []
   vi.spyOn(console, 'log').mockImplementation((line: string) => void log.push(String(line)))
@@ -81,6 +99,7 @@ function setUp(options: {
       git: h.deps.git,
       phases: h.deps.phases,
       runTests: h.deps.runTests!,
+      keepAwake,
       clock,
       fingerprint: () => {
         read += 1
@@ -93,7 +112,19 @@ function setUp(options: {
       handoffPath,
     },
   )
-  return { h, daemon, log, events, beats, exits, settles, handoffPath, asked, reads: () => read }
+  return {
+    h,
+    daemon,
+    hold,
+    log,
+    events,
+    beats,
+    exits,
+    settles,
+    handoffPath,
+    asked,
+    reads: () => read,
+  }
 }
 
 const never = new AbortController().signal
@@ -390,5 +421,105 @@ describe('the title lane', () => {
     const t = setUp({ fingerprints: [START_CODE, MOVED, MOVED, MOVED], titleClaims: [cleanup] })
     expect(await t.daemon.runTitleOnce(never)).toBe('cleaned')
     expect(t.h.gitCalls).toEqual(['remove'])
+  })
+})
+
+describe('the idle-sleep hold', () => {
+  const kindOf = (kind: 'spec' | 'rephrase'): Work => ({
+    kind: 'start',
+    run: {
+      ...RUN,
+      id: `00000000-0000-4000-8000-0000000000${kind === 'spec' ? 'b1' : 'b2'}`,
+      kind,
+      ...(kind === 'rephrase' ? { spec_version: null, spec: null } : {}),
+    },
+  })
+  const ignore = () => undefined
+  const rows: {
+    name: string
+    held: boolean
+    script?: Script
+    drive: (t: ReturnType<typeof setUp>) => Promise<unknown>
+    setUp: Parameters<typeof setUp>[0]
+  }[] = [
+    {
+      name: 'a spec run',
+      held: true,
+      setUp: { fingerprints: [START_CODE], claims: [kindOf('spec')] },
+      drive: (t) => t.daemon.runOnce(never).catch(ignore),
+    },
+    {
+      name: 'a delivery run that ends done',
+      held: true,
+      setUp: { fingerprints: [START_CODE], claims: [START] },
+      drive: (t) => t.daemon.runOnce(never),
+    },
+    {
+      name: 'a delivery run that blocks',
+      held: true,
+      setUp: {
+        fingerprints: [START_CODE],
+        claims: [START],
+        script: { acts: { 'plan-1': ['fails'] } },
+      },
+      drive: (t) => t.daemon.runOnce(never),
+    },
+    {
+      name: 'a delivery run whose phases throw',
+      held: true,
+      setUp: {
+        fingerprints: [START_CODE],
+        claims: [START],
+        script: { phaseThrows: new Error('boom') },
+      },
+      drive: (t) => t.daemon.runOnce(never).catch(ignore),
+    },
+    {
+      name: 'a delivery run taken over from a handoff file',
+      held: true,
+      setUp: { fingerprints: [START_CODE] },
+      drive: async (t) => {
+        writeFileSync(t.handoffPath, JSON.stringify({ work: START, claimed_at: NOW.toISOString() }))
+        await t.daemon.takeOverClaim(never)
+      },
+    },
+    {
+      name: 'a title run',
+      held: false,
+      setUp: {
+        fingerprints: [START_CODE],
+        titleClaims: [
+          {
+            kind: 'start',
+            run: { ...RUN, id: 'a1', kind: 'title', spec_version: null, spec: null },
+          },
+        ],
+      },
+      drive: (t) => t.daemon.runTitleOnce(never).catch(ignore),
+    },
+    {
+      name: 'a rephrase run',
+      held: false,
+      setUp: { fingerprints: [START_CODE], titleClaims: [kindOf('rephrase')] },
+      drive: (t) => t.daemon.runTitleOnce(never).catch(ignore),
+    },
+    {
+      name: 'a cleanup',
+      held: false,
+      setUp: { fingerprints: [START_CODE], claims: [cleanup] },
+      drive: (t) => t.daemon.runOnce(never),
+    },
+  ]
+  it.each(rows)('for $name', async (row) => {
+    const t = setUp(row.setUp)
+    await row.drive(t)
+    if (!row.held) {
+      expect(t.hold).toEqual([])
+      return
+    }
+    expect(t.hold.map((h) => h.event)).toEqual(['take', 'release'])
+    expect(t.hold[0]?.stages).toBe(0)
+    // The release comes after the run's last stage.
+    expect(t.hold[1]?.stages).toBe(t.h.calls.length)
   })
 })
