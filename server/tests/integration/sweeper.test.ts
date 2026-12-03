@@ -26,6 +26,7 @@ afterAll(async () => {
 
 const db = () => getTestDb()
 const sweeper = () => new Sweeper(db(), () => now, MIN, quiet)
+const resuming = () => new Sweeper(db(), () => now, MIN, quiet, { resumeAtReset: true })
 const state = async (taskId: string) =>
   (
     await db()
@@ -265,7 +266,7 @@ describe('resuming a refused run at its limit’s reset (AIDP-14, R5)', () => {
       status: 'blocked',
       block: { cause: 'refused', resumes_at: new Date(resetsAt.getTime() + 60_000).toISOString() },
     })
-    const sweep = sweeper()
+    const sweep = resuming()
     await sweep.tick() // arms
     now = new Date(resetsAt.getTime() + 59_000)
     await sweep.tick()
@@ -293,6 +294,18 @@ describe('resuming a refused run at its limit’s reset (AIDP-14, R5)', () => {
     expect((await run(runId)).status).toBe('blocked')
   })
 
+  it('resumes nothing once the setting is off, even a block stored while it was on', async () => {
+    const { runId, resetsAt } = await refused(on, 30 * MIN)
+    expect((await run(runId)).block).toHaveProperty('resumes_at')
+    const sweep = new Sweeper(db(), () => now, MIN, quiet, { resumeAtReset: false })
+    await sweep.tick()
+    now = new Date(resetsAt.getTime() + 5 * MIN)
+    await sweep.tick() // re-arms after the gap
+    later(MIN)
+    await sweep.tick()
+    expect((await run(runId)).status).toBe('blocked')
+  })
+
   it('stores no resumes_at for a reset that is not ahead of the clock', async () => {
     const { runId } = await refused(on, -MIN)
     expect((await run(runId)).block).not.toHaveProperty('resumes_at')
@@ -300,7 +313,7 @@ describe('resuming a refused run at its limit’s reset (AIDP-14, R5)', () => {
 
   it('AC8: a run cancelled before the tick is left as cancelled', async () => {
     const { runId, taskId, resetsAt } = await refused(on, 30 * MIN)
-    const sweep = sweeper()
+    const sweep = resuming()
     await sweep.tick()
     const cancelled = await on.inject({
       method: 'POST',
