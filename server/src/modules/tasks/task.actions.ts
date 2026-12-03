@@ -220,41 +220,59 @@ export async function performAction(
     }
 
     if (action === 'resume') {
-      const run = await trx
-        .selectFrom('runs')
-        .select(['id', 'block', 'checkpoint'])
-        .where('task_id', '=', taskId)
-        .where('kind', 'in', ['spec', 'delivery'])
-        .where('status', '=', 'blocked')
-        .orderBy('created_at', 'desc')
-        .executeTakeFirst()
-      await moveTask(trx, taskId, 'resume', await moveFacts(trx, taskId))
-      // An expired question is answered, not resumed past: the agent would decide it itself.
-      if (run === undefined || run.block?.cause === 'approval_expired')
-        throw new ConflictError('This card is waiting on a question; answer it to go on', {
-          reason: 'approval_expired',
-        })
-      if (run.checkpoint === null)
-        throw new ConflictError('This run left no checkpoint to resume from', {
-          reason: 'no_checkpoint',
-        })
-      await trx
-        .updateTable('runs')
-        .set({
-          status: 'queued',
-          pending: 'resume',
-          queued_at: now,
-          resume_message: INTERRUPTED,
-          block: null,
-        })
-        .where('id', '=', run.id)
-        .execute()
-      await publish(trx, { topic: 'run.queued', runId: run.id })
+      await resumeBlocked(trx, taskId, now)
       return
     }
 
     await rerunCard(trx, taskId, rerun.plan, rerun.note, now)
   })
+}
+
+/**
+ * The owner's Resume, and the sweeper's at a refusal's reset: the card moves, and the blocked run
+ * is queued to continue from its checkpoint. With `only`, the run must still be that blocked run,
+ * holding that `resumes_at`; otherwise nothing changes and false is returned.
+ */
+export async function resumeBlocked(
+  trx: Transaction<Database>,
+  taskId: string,
+  now: Date,
+  only?: { runId: string; resumesAt: string },
+): Promise<boolean> {
+  const run = await trx
+    .selectFrom('runs')
+    .select(['id', 'block', 'checkpoint'])
+    .where('task_id', '=', taskId)
+    .where('kind', 'in', ['spec', 'delivery'])
+    .where('status', '=', 'blocked')
+    .orderBy('created_at', 'desc')
+    .forUpdate()
+    .executeTakeFirst()
+  if (only !== undefined && (run?.id !== only.runId || run.block?.resumes_at !== only.resumesAt))
+    return false
+  await moveTask(trx, taskId, 'resume', await moveFacts(trx, taskId))
+  // An expired question is answered, not resumed past: the agent would decide it itself.
+  if (run === undefined || run.block?.cause === 'approval_expired')
+    throw new ConflictError('This card is waiting on a question; answer it to go on', {
+      reason: 'approval_expired',
+    })
+  if (run.checkpoint === null)
+    throw new ConflictError('This run left no checkpoint to resume from', {
+      reason: 'no_checkpoint',
+    })
+  await trx
+    .updateTable('runs')
+    .set({
+      status: 'queued',
+      pending: 'resume',
+      queued_at: now,
+      resume_message: INTERRUPTED,
+      block: null,
+    })
+    .where('id', '=', run.id)
+    .execute()
+  await publish(trx, { topic: 'run.queued', runId: run.id })
+  return true
 }
 
 /** Redraft: the latest version goes back to the spec-writer with the owner's note (§4). */

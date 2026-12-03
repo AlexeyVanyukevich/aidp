@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
-import { buildTestApp, closeTestDb, getTestDb, resetDb } from './helpers.js'
-import { seedProject, seedRunningRun, seedTask, seedTitleRun } from './fixtures.js'
+import { buildTestApp, closeTestDb, getTestDb, resetDb, TEST_RUNNER_KEY } from './helpers.js'
+import { seedProject, seedQueuedRun, seedRunningRun, seedTask, seedTitleRun } from './fixtures.js'
 import { openApproval } from '../../src/modules/approvals/approval.service.js'
 import { Sweeper } from '../../src/modules/runs/sweeper.js'
 
@@ -177,5 +177,140 @@ describe('the sweeper and a title run', () => {
       .executeTakeFirstOrThrow()
     expect(phase.status).toBe('failed')
     expect(await state(task.id)).toBe('spec_draft')
+  })
+})
+
+describe('resuming a refused run at its limit’s reset (AIDP-14, R5)', () => {
+  const auth = { authorization: `Bearer ${TEST_RUNNER_KEY}` }
+  const BETWEEN = {
+    stage: 'build',
+    attempt: 1,
+    phase_id: null,
+    session: null,
+    head: null,
+    plan_artifact_id: null,
+    failing_report_id: null,
+  }
+  let on: FastifyInstance
+  let off: FastifyInstance
+  beforeAll(async () => {
+    on = await buildTestApp({ config: { resumeAtReset: true }, clock: () => now })
+    off = await buildTestApp({ config: { resumeAtReset: false }, clock: () => now })
+  })
+  afterAll(async () => {
+    await on.close()
+    await off.close()
+  })
+
+  const event = (runId: string, type: string, payload: Record<string, unknown>) => ({
+    id: crypto.randomUUID(),
+    run_id: runId,
+    phase_id: null,
+    ts: now.toISOString(),
+    type,
+    agent: null,
+    model: null,
+    tool: null,
+    target: null,
+    status: null,
+    duration_ms: null,
+    usage: { input: 0, output: 0, cache_read: 0, cache_write: 0 },
+    payload,
+  })
+
+  /** A run refused by a usage limit that resets `resetsInMs` from now, as the runner reports it. */
+  async function refused(where: FastifyInstance, resetsInMs: number) {
+    const seeded = await seedQueuedRun(db())
+    await where.inject({
+      method: 'POST',
+      url: '/api/runner/claim',
+      headers: auth,
+      payload: { runner_id: 'r1', wait_ms: 0 },
+    })
+    const token = (
+      await where.inject({
+        method: 'POST',
+        url: `/api/runner/runs/${seeded.runId}/tokens`,
+        headers: auth,
+      })
+    ).json().token as string
+    const resetsAt = new Date(now.getTime() + resetsInMs)
+    const response = await where.inject({
+      method: 'POST',
+      url: '/api/runner/events',
+      headers: { authorization: `Bearer ${token}` },
+      payload: {
+        events: [
+          event(seeded.runId, 'checkpoint', BETWEEN),
+          event(seeded.runId, 'error', {
+            blocks: true,
+            cause: 'refused',
+            stage: 'build',
+            refusal: 'usage_limit',
+            message: "You've hit your session limit",
+            api_status: 429,
+            window: 'five_hour',
+            resets_at: resetsAt.toISOString(),
+          }),
+        ],
+      },
+    })
+    expect(response.statusCode).toBe(200)
+    return { ...seeded, resetsAt }
+  }
+
+  it('AC8: stores resumes_at 60 s after the reset, and resumes at that time as Resume does', async () => {
+    const { runId, taskId, resetsAt } = await refused(on, 30 * MIN)
+    expect(await run(runId)).toMatchObject({
+      status: 'blocked',
+      block: { cause: 'refused', resumes_at: new Date(resetsAt.getTime() + 60_000).toISOString() },
+    })
+    const sweep = sweeper()
+    await sweep.tick() // arms
+    now = new Date(resetsAt.getTime() + 59_000)
+    await sweep.tick()
+    expect((await run(runId)).status).toBe('blocked')
+    expect(await state(taskId)).toBe('blocked')
+
+    now = new Date(resetsAt.getTime() + 60_000)
+    await sweep.tick()
+    expect(await run(runId)).toMatchObject({
+      status: 'queued',
+      pending: 'resume',
+      resume_message: 'You were interrupted. Continue from where you stopped.',
+      block: null,
+    })
+    expect(await state(taskId)).toBe('running')
+  })
+
+  it('AC8: stores no resumes_at and resumes nothing with the setting off', async () => {
+    const { runId, resetsAt } = await refused(off, 30 * MIN)
+    expect((await run(runId)).block).not.toHaveProperty('resumes_at')
+    const sweep = sweeper()
+    await sweep.tick()
+    now = new Date(resetsAt.getTime() + 60 * MIN)
+    await sweep.tick()
+    expect((await run(runId)).status).toBe('blocked')
+  })
+
+  it('stores no resumes_at for a reset that is not ahead of the clock', async () => {
+    const { runId } = await refused(on, -MIN)
+    expect((await run(runId)).block).not.toHaveProperty('resumes_at')
+  })
+
+  it('AC8: a run cancelled before the tick is left as cancelled', async () => {
+    const { runId, taskId, resetsAt } = await refused(on, 30 * MIN)
+    const sweep = sweeper()
+    await sweep.tick()
+    const cancelled = await on.inject({
+      method: 'POST',
+      url: `/api/tasks/${taskId}/actions/cancel`,
+    })
+    expect(cancelled.statusCode).toBe(200)
+    const before = await run(runId)
+    now = new Date(resetsAt.getTime() + 5 * MIN)
+    await sweep.tick()
+    expect(await run(runId)).toEqual(before)
+    expect(await state(taskId)).toBe('failed')
   })
 })

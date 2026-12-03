@@ -4,10 +4,12 @@ import type { Block, Stage } from '../../shared/vocabulary.js'
 import { publish } from '../../shared/bus.js'
 import { HELP_LOST_AFTER_MS } from '../approvals/help-rules.js'
 import { endHelpRun } from '../approvals/help.service.js'
+import { resumeBlocked } from '../tasks/task.actions.js'
 import { moveTask } from '../tasks/task.moves.js'
 import {
   APPROVAL_TTL_MS,
   LOST_AFTER_MS,
+  resumeDue,
   sweepDecisions,
   type SweepDecision,
 } from './sweep-rules.js'
@@ -72,7 +74,40 @@ export class Sweeper {
     for (const runId of decision.lost) await this.lose(runId, now)
     for (const helpId of decision.lostHelps) await this.loseHelp(helpId, now)
     for (const approvalId of decision.expired) await this.expire(approvalId, now)
+    await this.resumeAtReset(now)
     return decision
+  }
+
+  /**
+   * Resumes the runs blocked by a limit once their `resumes_at` has come, as the owner's Resume
+   * would. Each is re-checked in its own transaction: the run may have been cancelled or resumed
+   * since, or blocked again with another `resumes_at`.
+   */
+  private async resumeAtReset(now: Date): Promise<void> {
+    const blocked = await this.db
+      .selectFrom('runs')
+      .select(['id', 'task_id', 'status', 'block'])
+      .where('status', '=', 'blocked')
+      .execute()
+    const due = resumeDue(
+      blocked.map((run) => ({
+        id: run.id,
+        status: run.status,
+        resumesAt: run.block?.resumes_at === undefined ? null : new Date(run.block.resumes_at),
+      })),
+      now,
+    )
+    for (const run of blocked.filter((r) => due.includes(r.id))) {
+      const resumesAt = run.block?.resumes_at
+      if (resumesAt === undefined) continue
+      try {
+        await this.db
+          .transaction()
+          .execute((trx) => resumeBlocked(trx, run.task_id, now, { runId: run.id, resumesAt }))
+      } catch (error) {
+        this.log.warn({ err: error, runId: run.id }, 'the sweeper could not resume a run')
+      }
+    }
   }
 
   private async lose(runId: string, now: Date): Promise<void> {

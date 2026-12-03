@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { sweepDecisions, type SweepInput } from '../../src/modules/runs/sweep-rules.js'
+import { resumeDue, sweepDecisions, type SweepInput } from '../../src/modules/runs/sweep-rules.js'
 
 const now = new Date('2026-10-20T12:00:00Z')
 const ago = (ms: number) => new Date(now.getTime() - ms)
@@ -93,5 +93,27 @@ describe('sweepDecisions', () => {
         ...input,
       }),
     ).toEqual(expected)
+  })
+})
+
+describe('resumeDue', () => {
+  const blocked = (id: string, after: number | null) => ({
+    id,
+    status: 'blocked' as const,
+    resumesAt: after === null ? null : new Date(now.getTime() + after),
+  })
+  it.each([
+    ['a block due in 1 s is not due', [blocked('a', S)], []],
+    ['a block due now is due', [blocked('a', 0)], ['a']],
+    ['a block due 1 h ago is due', [blocked('a', -H)], ['a']],
+    ['a block with no resumes_at is never due', [blocked('a', null)], []],
+    [
+      'a run that is not blocked is never due',
+      [{ ...blocked('a', -H), status: 'running' as const }],
+      [],
+    ],
+    ['only the due ones', [blocked('a', -S), blocked('b', S), blocked('c', 0)], ['a', 'c']],
+  ])('%s', (_name, runs, expected) => {
+    expect(resumeDue(runs, now)).toEqual(expected)
   })
 })

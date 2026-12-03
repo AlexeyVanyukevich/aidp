@@ -48,3 +48,18 @@ export function sweepDecisions(input: SweepInput): SweepDecision {
       .map((approval) => approval.id),
   }
 }
+
+/** Runs the owner would resume by now: blocked, with a `resumes_at` at or before `now`. */
+export function resumeDue(
+  runs: { id: string; status: RunStatus; resumesAt: Date | null }[],
+  now: Date,
+): string[] {
+  return runs
+    .filter(
+      (run) =>
+        run.status === 'blocked' &&
+        run.resumesAt !== null &&
+        run.resumesAt.getTime() <= now.getTime(),
+    )
+    .map((run) => run.id)
+}
