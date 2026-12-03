@@ -5,17 +5,30 @@
 # --max-budget-usd. Re-run when Claude Code's output changes; never edit the fixtures by hand.
 #
 #   record-stream.sh [slice1|pauses|specs|all]     default: all
+#   record-stream.sh limit start|refused|after     one step of the `limit` set; never part of all
 #
 # `slice1` records one plain process and one with a subagent. `pauses` records a session paused
 # and resumed, and processes stopped by a signal with their resumes (slice 2 spec, §3). `specs`
 # records an Opus spec-writer asking a batch, resumed with the answers, and one with nothing to
 # ask (slice 3 spec, §13).
+#
+# `limit` records a session refused by a usage limit. The owner runs it when an account is
+# refused; no test does. Its three steps run at different times, each its own invocation, in one
+# fixed directory under the home directory that holds the session id between them: `start` runs
+# a process with --session-id while requests are allowed, `refused` resumes it while the account
+# is refused, `after` resumes it once the limit has reset. Each writes its own limit-*.ndjson.
 set -euo pipefail
 SET="${1:-all}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="$(cd "$HERE/.." && pwd)/tests/fixtures/stream"
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+if [ "$SET" = limit ]; then
+  # A fixed directory: the steps run hours apart, so nothing here may delete it.
+  WORK="$HOME/.aidp/record-stream-limit"
+  mkdir -p "$WORK"
+else
+  WORK="$(mktemp -d)"
+  trap 'rm -rf "$WORK"' EXIT
+fi
 if [ -n "${ANTHROPIC_API_KEY:-}" ]; then
   echo "ANTHROPIC_API_KEY is set: recordings go through the subscription, not the API" >&2
   exit 1
@@ -35,6 +48,22 @@ record() {
   scrub "$OUT/$name.ndjson"
   echo "recorded $OUT/$name.ndjson ($(wc -l < "$OUT/$name.ndjson") lines)"
 }
+
+if [ "$SET" = limit ]; then
+  STEP="${2:-}"
+  case "$STEP" in
+    start)
+      uuidgen | tr '[:upper:]' '[:lower:]' > "$WORK/session-id"
+      record limit-start "Reply with the single word ready." --session-id "$(cat "$WORK/session-id")" ;;
+    refused | after)
+      [ -f "$WORK/session-id" ] || { echo "run: record-stream.sh limit start first" >&2; exit 1; }
+      record "limit-$STEP" "Reply with the single word ready." --resume "$(cat "$WORK/session-id")" ;;
+    *)
+      echo "usage: record-stream.sh limit start|refused|after" >&2
+      exit 1 ;;
+  esac
+  exit 0
+fi
 
 if [ "$SET" = slice1 ] || [ "$SET" = all ]; then
   record plain "Reply with the single word ready."
