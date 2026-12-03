@@ -1019,7 +1019,7 @@ describe('get_question for a plan review: approval_note', () => {
 describe('save_build_report', () => {
   const NO_CALL = 'no Bash call in this Build phase ran the command'
   const NOT_KEPT =
-    'the command ran in this Build phase, but the output kept from it (the last 64 KiB of a call that succeeded, about the first 10 KB of one that failed) does not contain the quoted failing line'
+    'the command ran in this Build phase, but the output kept from it (the last 64 KiB of a call that succeeded, about the first 10 KB of one that failed) does not contain the quoted failing line; a command that fails keeps only its start, so run a failing command with long output again as `f=$(mktemp); <command> > "$f" 2>&1; s=$?; tail -c 8000 "$f"; rm -f "$f"; exit $s` and save that whole line as the command'
   const LOAD_ONLY =
     'the failing line shows only a load failure; a test is seen failing only once every file and name it imports has loaded, so stub the missing file or name, as your instructions say, and run the test again'
   const NOT_BUILD = 'save_build_report belongs to a delivery run’s Build phase; nothing was saved.'

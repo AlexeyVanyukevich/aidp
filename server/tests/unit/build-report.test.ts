@@ -292,7 +292,7 @@ const TEST_ROWS: { name: string; entry: BuildEntry; calls: BashCall[]; expected:
       entry: failing(FAILING),
       calls: [call('all passed')],
       expected:
-        'the command ran in this Build phase, but the output kept from it (the last 64 KiB of a call that succeeded, about the first 10 KB of one that failed) does not contain the quoted failing line',
+        'the command ran in this Build phase, but the output kept from it (the last 64 KiB of a call that succeeded, about the first 10 KB of one that failed) does not contain the quoted failing line; a command that fails keeps only its start, so run a failing command with long output again as `f=$(mktemp); <command> > "$f" 2>&1; s=$?; tail -c 8000 "$f"; rm -f "$f"; exit $s` and save that whole line as the command',
     },
   ]
 
