@@ -1872,6 +1872,49 @@ Claude Code deleted fails the run, while a session killed before its first messa
 again on a new session in the same phase row. A worktree that is gone is made again (see "A lost
 worktree").
 
+**A refused block.** When something outside the run refuses a `claude` process, the run blocks
+and keeps its worktree, its session and its paid phases instead of failing. The runner classifies
+how each process ended (`runner/src/refusal.ts`); a process it stopped itself (cancel, pause,
+shutdown) and an ok result are never a refusal, nor are `error_max_turns`, `error_max_budget_usd`
+or a gone session. The kinds, in the order they are tried: `usage_limit` (the result's
+`api_error_status` is 429; the window, `five_hour` or `seven_day`, and the reset time come from the
+last `rate_limit_event` whose status was `rejected`, else both are null), `sign_in` ("Failed to
+authenticate", status 401 or an `authentication_failed` error), `billing` (a `billing_error`),
+`api_error` (`terminal_reason` `api_error`, or a synthetic API-error message) and `no_result` (no
+result line at all). In Plan, Build, Verify and Spec, `usage_limit`, `sign_in` and `billing` send a
+checkpoint naming the phase and its session and then a blocking `error` with cause `refused`, the
+stage, `refusal`, `message`, `api_status`, `window` and `resets_at`; the server stores that as
+`runs.block` (the message cut to its last 8,000 characters) and Resume continues the same session
+through the usual path. `api_error` and `no_result` are first retried in place, three times, after
+1, 5 and 15 minutes (each retry is a runner `tool_call` named `refusal_retry`, and a cancel or a
+daemon stop during a wait ends or blocks the run as between steps), and block when the third
+retry is refused too. A title or rephrase run is never blocked: it fails at once, its reason
+naming the kind, the message and any reset time.
+
+`RESUME_AT_RESET` (server `.env`, `true` or `false`, off when unset; anything else is a
+configuration error) makes the board resume a run blocked by a usage limit by itself: the stored
+block then also holds `resumes_at`, 60 seconds after `resets_at`, and the sweeper resumes the run on
+the first tick at or after it, through the same code as the owner's Resume, provided the run is
+still blocked with that same `resumes_at`. `resumes_at` is stored only when `resets_at` is later
+than the server's clock, so a run refused again with a reset already past waits for the owner
+rather than being resumed on every tick. The setting covers only a phase's own refusals: a refusal
+found in the test command's output has no reset time and is never resumed by the board.
+
+**A refusal in the test command's output.** When the test command fails and a line of its output,
+ignoring leading whitespace, begins with "You've hit your session limit", "You've hit your weekly
+limit" (both `usage_limit`) or "Failed to authenticate" (`sign_in`), the run blocks at `tests` as
+`refused`, with that line as the message and a null status, window and reset time. No test-command
+report is written, the attempt does not change and no Build starts; this holds in the tests stage
+and when Verify's handoff runs the command. A line that only contains one of the texts is a
+failure as before.
+
+**A resumed Build is told when the base moved.** A Build that continues its session from a
+checkpoint fetches the base. The runner records the commit of `origin/<base>` each Build process
+starts on (`build-origin.txt` in the run directory); when it differs on resume, the resume message
+begins with a note giving the old and new commits, the number of commits and the changed paths (at
+most 100, then "and N more"), and saying the branch was not moved and that the tests stage rebases
+it. The branch is never moved there, and an in-place retry adds no note.
+
 **The start check.** Before it claims anything, the daemon checks that `CLAUDE_BIN` and `GH_BIN`
 each name an executable. It accepts an absolute path to an existing regular file, symlinks
 followed, that the daemon's user may execute, or a bare name (no `/`) that an absolute entry of
