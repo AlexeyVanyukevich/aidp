@@ -71,6 +71,7 @@ export class StreamNormalizer {
   sessionId: string | null = null
   result: ResultInfo | null = null
   rejected: RejectedLimit | null = null
+  /** The main session's synthetic message, while no ordinary message has followed it. */
   synthetic: SyntheticMessage | null = null
   private current: { model: string; usage: Usage } | undefined
   private readonly attributed = new Map<string, Usage>()
@@ -177,10 +178,16 @@ export class StreamNormalizer {
         return []
       }
       case 'assistant': {
+        // A subagent's refused request is its own; the main session may carry on past it.
+        if (line.parent_tool_use_id !== null && line.parent_tool_use_id !== undefined) return []
         const message = record(line.message)
         const error = typeof line.error === 'string' ? line.error : null
         const apiError = line.is_api_error_message === true || line.isApiErrorMessage === true
-        if (error === null && !apiError && message?.model !== '<synthetic>') return []
+        if (error === null && !apiError && message?.model !== '<synthetic>') {
+          // An ordinary message after a synthetic one: Claude Code recovered from that refusal.
+          this.synthetic = null
+          return []
+        }
         const content = Array.isArray(message?.content) ? message.content : []
         const text = content
           .map(record)
