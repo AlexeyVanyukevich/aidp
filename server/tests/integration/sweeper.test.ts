@@ -306,6 +306,30 @@ describe('resuming a refused run at its limit’s reset (AIDP-14, R5)', () => {
     expect((await run(runId)).status).toBe('blocked')
   })
 
+  it('leaves a due run be, without a warning, when its card is not in Blocked', async () => {
+    const { runId, taskId, resetsAt } = await refused(on, 30 * MIN)
+    // The owner moved the card on before the runner's block arrived.
+    await db().updateTable('tasks').set({ state: 'failed' }).where('id', '=', taskId).execute()
+    const warnings: string[] = []
+    const sweep = new Sweeper(
+      db(),
+      () => now,
+      MIN,
+      { warn: (_obj, msg) => warnings.push(msg) },
+      { resumeAtReset: true },
+    )
+    await sweep.tick()
+    now = new Date(resetsAt.getTime() + 5 * MIN)
+    await sweep.tick() // re-arms after the gap
+    later(MIN)
+    await sweep.tick()
+    later(MIN)
+    await sweep.tick()
+    expect(warnings).toEqual([])
+    expect((await run(runId)).status).toBe('blocked')
+    expect(await state(taskId)).toBe('failed')
+  })
+
   it('stores no resumes_at for a reset that is not ahead of the clock', async () => {
     const { runId } = await refused(on, -MIN)
     expect((await run(runId)).block).not.toHaveProperty('resumes_at')

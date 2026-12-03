@@ -6,6 +6,7 @@ import { stopHelps } from '../approvals/help.service.js'
 import { queueDeliveryRun, queueSpecRun } from '../specs/spec.service.js'
 import { planToKeepFor } from './plan-history.queries.js'
 import { moveFacts, moveTask } from './task.moves.js'
+import { nextState } from './transitions.js'
 import { latestTitleRun } from './task.repository.js'
 import { DESCRIBABLE } from './task.service.js'
 
@@ -250,7 +251,18 @@ export async function resumeBlocked(
     .executeTakeFirst()
   if (only !== undefined && (run?.id !== only.runId || run.block?.resumes_at !== only.resumesAt))
     return false
-  await moveTask(trx, taskId, 'resume', await moveFacts(trx, taskId))
+  const facts = await moveFacts(trx, taskId)
+  // The owner may have moved the card on before the block arrived: the sweeper then leaves the
+  // run be, where the owner's Resume is told why it cannot.
+  if (only !== undefined) {
+    const task = await trx
+      .selectFrom('tasks')
+      .select('state')
+      .where('id', '=', taskId)
+      .executeTakeFirst()
+    if (task === undefined || nextState(task.state, 'resume', facts) === undefined) return false
+  }
+  await moveTask(trx, taskId, 'resume', facts)
   // An expired question is answered, not resumed past: the agent would decide it itself.
   if (run === undefined || run.block?.cause === 'approval_expired')
     throw new ConflictError('This card is waiting on a question; answer it to go on', {
