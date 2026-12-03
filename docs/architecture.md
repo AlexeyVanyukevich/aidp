@@ -866,7 +866,14 @@ deleted before `runTestCommand` resolves (after exit, non-zero exit and timeout 
 removal is ignored). When that directory cannot be made, the command does not run: the result has
 a null exit code, no timeout, and an output saying no temporary `BOARD_HOME` could be created,
 with the error's message, so the setup command blocks the run as `step_failed` and Verify sees
-that output. Everything else the runner's environment holds still reaches them — `SMOKE_*` and
+that output. They also receive the owner's own PATH, not the one `npm run` built: when the
+runner's environment has `npm_lifecycle_event`, the leading entries of `PATH` that end in
+`/node_modules/.bin`, and the one entry right after them that ends in `/node-gyp-bin`, are
+removed; every other entry stays, in order. Every variable starting with lowercase `npm_`, and
+`INIT_CWD`, is removed; uppercase `NPM_*` is kept. `git` and `gh`, which the runner runs through
+`realExec`, get the same environment as the test command, so a project's git hooks see it too.
+`./run dev` starts the daemon with `runner/bin/board-cli daemon`, without npm, so the daemon's own
+PATH is already the owner's. Everything else the runner's environment holds still reaches them — `SMOKE_*` and
 any other variable the owner's shell exports — accepted because the board runs on one owner's
 machine. The runner and server test suites also run with a temporary `BOARD_HOME`, made by their
 globalSetup and removed at the end, so they never touch the owner's `~/.aidp`.
