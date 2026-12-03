@@ -64,7 +64,10 @@ export function classifyRefusal(
   )
     return make('sign_in')
   if (synthetic?.error === 'billing_error') return make('billing')
-  if (result?.terminalReason === 'api_error' || synthetic?.apiError === true)
+  // Only an error that may pass is waited out: a 4xx (an invalid or oversized request) would
+  // be refused the same way on every retry and every Resume, so it fails the phase.
+  const transient = status === null || status >= 500
+  if (transient && (result?.terminalReason === 'api_error' || synthetic?.apiError === true))
     return make('api_error')
   if (result === null) return make('no_result')
   return null
