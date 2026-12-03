@@ -3577,3 +3577,80 @@ describe('a refused phase (AIDP-14)', () => {
     expect(h.runEnd()).toBeUndefined()
   })
 })
+
+describe('a refusal in the test command’s output (AIDP-14, R8)', () => {
+  interface Row {
+    name: string
+    output: string
+    /** The refusal the run blocks with; null when the failure goes back to Build as today. */
+    kind: 'usage_limit' | 'sign_in' | null
+    message?: string
+  }
+  const LINE = "You've hit your session limit · resets 4:10am (Europe/Minsk)"
+  // Rows follow the lines quoted in AIDP-14's description.
+  const ROWS: Row[] = [
+    { name: 'session limit', output: `ok\n${LINE}\n`, kind: 'usage_limit', message: LINE },
+    {
+      name: 'weekly limit, indented',
+      output: "  \tYou've hit your weekly limit · resets Fri\n",
+      kind: 'usage_limit',
+      message: "You've hit your weekly limit · resets Fri",
+    },
+    {
+      name: 'failed to authenticate',
+      output: 'Failed to authenticate: OAuth session expired\n',
+      kind: 'sign_in',
+      message: 'Failed to authenticate: OAuth session expired',
+    },
+    {
+      name: 'the text quoted by a test',
+      output: `expected: "You've hit your session limit"\n`,
+      kind: null,
+    },
+    {
+      name: 'the text in the middle of a line',
+      output: 'Error: Failed to authenticate\n',
+      kind: null,
+    },
+  ]
+  const noReport = (h: ReturnType<typeof harness>) =>
+    existsSync(join(RUN_DIR(h.home), 'test-command-report.md'))
+  const starts = (h: ReturnType<typeof harness>) =>
+    h.calls.filter((c) => c.startsWith('start ')).map((c) => c.slice(6))
+
+  const stages = [
+    { stage: 'the tests stage', work: () => START_RUN, wants: 'plan-1' },
+    {
+      stage: 'the Verify handoff',
+      work: () => resume(checkpoint('verify', 1), INTERRUPTED) as Extract<Work, { kind: 'resume' }>,
+    },
+  ]
+  describe.each(stages)('in $stage', ({ work }) => {
+    it.each(ROWS)('$name', async ({ output, kind, message }) => {
+      const h = withPlan(
+        harness({ testResults: [{ exitCode: 1, output }], buildHeads: [undefined, 'head-2'] }),
+      )
+      const outcome = await carryOut(work(), h.deps)
+      if (kind === null) {
+        expect(outcome).toBe('review')
+        expect(starts(h)).toContain('build-2')
+        expect(noReport(h)).toBe(true)
+        return
+      }
+      expect(outcome).toBe('released')
+      expect(h.of('error').at(-1)?.payload).toEqual({
+        blocks: true,
+        cause: 'refused',
+        stage: 'tests',
+        refusal: kind,
+        message,
+        api_status: null,
+        window: null,
+        resets_at: null,
+      })
+      expect(h.checkpoints().at(-1)).toMatchObject({ stage: 'tests', attempt: 1 })
+      expect(starts(h).filter((s) => s.startsWith('build') && s !== 'build-1')).toEqual([])
+      expect(noReport(h)).toBe(false)
+    })
+  })
+})

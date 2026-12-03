@@ -62,6 +62,7 @@ import {
   failedBlockOutput,
   fixInstruction,
   notPassedBlockOutput,
+  refusalInTestOutput,
   testCommandReport,
   testCommandReportFallback,
   unchangedBlockOutput,
@@ -259,6 +260,9 @@ export async function carryOut(
     if (verdict === 'passed') return true
     state.stage = 'tests'
     const command = project.test_command
+    // Claude Code's own refusal in the output is no failure of the code: no report, no Build.
+    const refusal = verdict === 'failed' ? refusalInTestOutput(result.output) : null
+    if (refusal !== null) return steps.blockRefused(refusal, 'tests')
     if (verdict === 'failed' && state.attempt < MAX_ATTEMPTS) {
       writeFileSync(join(runDir, TEST_COMMAND_REPORT), testCommandReport(command, result))
       nextAttempt(TEST_COMMAND)
