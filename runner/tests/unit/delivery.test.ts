@@ -3703,7 +3703,9 @@ describe('a Build resumed from a refusal after the base moved (AIDP-14, R9)', ()
       moveTo: { head: 'abc123', commits: 2, paths: ['src/a.ts', 'src/b.ts'] },
     })
     const message = h.calls.find((c) => c.startsWith(mark))?.slice(mark.length) ?? ''
-    expect(message.startsWith('The base branch moved')).toBe(true)
+    // Any resume, not only one from a block, so the note does not say why the run stopped.
+    expect(message.startsWith('The base branch moved since your last process began.')).toBe(true)
+    expect(message).not.toContain('blocked')
     expect(message).toContain(FORK)
     expect(message).toContain(ORIGIN)
     expect(message).toContain('2 commits')

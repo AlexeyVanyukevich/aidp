@@ -1031,7 +1031,7 @@ function buildMovedNote(change: {
   const listed = change.paths.slice(0, NOTE_PATHS)
   const more = change.paths.length - listed.length
   return [
-    `The base branch moved while the run was blocked. Your last process began with origin/${change.base} at ${change.from}; it is now at ${change.to}, ${change.commits} ${change.commits === 1 ? 'commit' : 'commits'} later.`,
+    `The base branch moved since your last process began. It began with origin/${change.base} at ${change.from}; it is now at ${change.to}, ${change.commits} ${change.commits === 1 ? 'commit' : 'commits'} later.`,
     'Paths changed between them:',
     ...listed,
     ...(more > 0 ? [`and ${more} more`] : []),
