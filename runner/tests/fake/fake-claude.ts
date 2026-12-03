@@ -156,7 +156,9 @@ for (const step of steps) {
     hook('PostToolUse', { ...input, tool_response: {} })
   } else if ('commit' in step) {
     execFileSync('git', ['add', '-A'])
-    execFileSync('git', ['commit', '-q', '-m', step.commit])
+    // Empty allowed: a call replayed for a second task of the same title (AIDP-195) may change
+    // nothing, and a fake that crashed there would read to the runner as a dropped connection.
+    execFileSync('git', ['commit', '-q', '--allow-empty', '-m', step.commit])
   } else if ('sleep' in step) {
     await new Promise((done) => setTimeout(done, step.sleep))
   } else if ('exit' in step) {
