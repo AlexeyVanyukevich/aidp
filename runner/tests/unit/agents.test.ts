@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AGENTS, PHASES, TEST_KIND_CHECK } from '../../src/phases/agents.js'
+import { AGENTS, LONG_PROOF_FORM, PHASES, TEST_KIND_CHECK } from '../../src/phases/agents.js'
 import { GENERATED_SUFFIXES, LOCKFILES } from '../../src/pr-diff.js'
 
 // The fake claude calls the board's MCP server directly, past Claude Code's tool lists, so the
@@ -523,6 +523,25 @@ const BUILDER_TEST_RULES: { rule: string; clause: string }[] = [
       'A test that cannot fail on the base is saved with a reason instead of a failing run: guards_base, for guards behaviour the base already has, or refactor, for changed only by a refactor, with why it holds.',
   },
   {
+    rule: 'the board keeps the end of a successful command and only the start of a failing one',
+    clause:
+      'The board keeps the last 64 KiB of a command that succeeds, but only about the first 10 KB of one that fails, so a failing line near the end of a long output is lost.',
+  },
+  {
+    rule: 'a proof is run narrowly',
+    clause: 'Run a proof narrowly: one test file, or one test by name.',
+  },
+  {
+    rule: 'a long failing proof runs in the long-proof form with one test command',
+    clause:
+      'When a failing proof’s output may be longer than 8,000 characters, run it in this form, with one test command in place of <command>, optionally after a `cd … &&`, and nothing joined to it by `;`, and save the whole line as the proof’s command:',
+  },
+  {
+    rule: 'a proof’s command is not piped through tail or head',
+    clause:
+      'Never pipe a proof’s command through `tail` or `head` instead, since that hides its exit code.',
+  },
+  {
     rule: 'the builder ends by saving every proof not yet saved',
     clause:
       'Finish by saving with save_build_report every proof and every run on the base not yet saved, then reply with one paragraph.',
@@ -623,6 +642,10 @@ const BUILDER_TEST_RULES: { rule: string; clause: string }[] = [
 describe('the builder’s rules for seeing a test fail', () => {
   it.each(BUILDER_TEST_RULES)('says $rule', ({ clause }) => {
     expect(AGENTS.builder!.prompt).toContain(clause)
+  })
+
+  it('uses the exported long-proof form', () => {
+    expect(AGENTS.builder!.prompt).toContain(LONG_PROOF_FORM)
   })
 
   it('no longer asks for the base-run report in the closing paragraph', () => {
