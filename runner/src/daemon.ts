@@ -12,6 +12,7 @@ import { carryHelp, clearEndedHelps, HELP_SLOTS, helpLeftovers } from './help.js
 import { rephraseDescription } from './rephrase.js'
 import { suggestTitle } from './titling.js'
 import { Git } from './git.js'
+import { realKeepAwake, type KeepAwake } from './keep-awake.js'
 import { continuePhase, endPhase, restartPhase, startPhase } from './phases/phase.js'
 import { EventSink } from './sink.js'
 import { runTestCommand } from './test-command.js'
@@ -61,6 +62,8 @@ export class Daemon {
       git: Git
       phases: Phases
       runTests: typeof runTestCommand
+      /** The idle-sleep hold taken while a spec or delivery run is carried. */
+      keepAwake: KeepAwake
       clock: () => Date
       fingerprint: () => string
       exit: (status: number) => void
@@ -279,6 +282,11 @@ export class Daemon {
         .catch(() => undefined)
     }, this.config.heartbeatMs)
     let token = ''
+    // Only the main lane's runs hold the Mac awake; title and rephrase runs do not.
+    const release =
+      work.run.kind === 'spec' || work.run.kind === 'delivery'
+        ? (this.overrides.keepAwake ?? realKeepAwake()).take()
+        : () => {}
     try {
       const deps = {
         api: this.api,
@@ -315,6 +323,7 @@ export class Daemon {
         : await carryOut(work, { ...deps, runTests: deps.runTests })
     } finally {
       clearInterval(heartbeat)
+      release()
     }
   }
 

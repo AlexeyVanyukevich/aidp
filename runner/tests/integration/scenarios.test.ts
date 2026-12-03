@@ -20,6 +20,7 @@ import { runMigrations } from '../../../server/src/db/migrate.js'
 import type { Database } from '../../../server/src/db/schema.js'
 import { BoardApi } from '../../src/api.js'
 import { Daemon } from '../../src/daemon.js'
+import type { KeepAwake } from '../../src/keep-awake.js'
 import { Sweeper } from '../../../server/src/modules/runs/sweeper.js'
 import { loadRunnerConfig } from '../../src/config.js'
 import { pushToMain, targetRepository, useTestGitIdentity } from './target-repo.js'
@@ -154,6 +155,9 @@ async function approvedTask(title = 'Back off retries'): Promise<string> {
   return task.id
 }
 
+/** No scenario daemon starts a real caffeinate: only the keep-awake test does. */
+const NO_HOLD: KeepAwake = { take: () => () => {} }
+
 function daemon(script: object, overrides: ConstructorParameters<typeof Daemon>[1] = {}): Daemon {
   const dir = mkdtempSync(join(tmpdir(), 'scenario-'))
   const scriptPath = join(dir, 'script.json')
@@ -171,7 +175,7 @@ function daemon(script: object, overrides: ConstructorParameters<typeof Daemon>[
       HEARTBEAT_MS: '200',
       TEST_TIMEOUT_MS: '60000',
     }),
-    overrides,
+    { keepAwake: NO_HOLD, ...overrides },
   )
 }
 
@@ -381,9 +385,9 @@ function fleet(script: object, env: Record<string, string> = {}) {
   const children: ChildProcess[] = []
   return {
     home: join(dir, 'home'),
-    daemon: () => new Daemon(loadRunnerConfig(vars)),
+    daemon: () => new Daemon(loadRunnerConfig(vars), { keepAwake: NO_HOLD }),
     daemonWith: (env: Record<string, string>, overrides: ConstructorParameters<typeof Daemon>[1]) =>
-      new Daemon(loadRunnerConfig({ ...vars, ...env }), overrides),
+      new Daemon(loadRunnerConfig({ ...vars, ...env }), { keepAwake: NO_HOLD, ...overrides }),
     child: () => {
       // Its own process group: board-cli runs the daemon under tsx, as a child process, and a
       // runner dies only when the whole group does.
