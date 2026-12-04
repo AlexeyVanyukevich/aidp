@@ -286,14 +286,69 @@ scenario_stop() {
   if [ "$STOPPED" = 1 ]; then ok "Stopped"; else note "Nothing was running in the background"; fi
 }
 
+# Steps that keep going. `run_step` runs one command, streams its output and records a failure
+# instead of stopping; the scenario that began the steps prints one `Failed steps:` block and
+# returns the first failure's code. A scenario called from another does not own the records.
+steps_begin() {
+  if [ -z "${STEPS_DIR:-}" ]; then
+    STEPS_DIR=$(mktemp -d)
+    STEPS_N=0
+    trap 'rm -r "$STEPS_DIR"' EXIT
+  fi
+}
+
+# <name> <command…>: its exit code is recorded, never returned.
+run_step() {
+  local name=$1 rc
+  shift
+  STEPS_N=$((STEPS_N + 1))
+  set +e
+  "$@" 2>&1 | tee "$STEPS_DIR/$STEPS_N.out"
+  rc=${PIPESTATUS[0]}
+  set -e
+  if [ "$rc" -ne 0 ]; then printf '%s\t%s\t%s\n' "$STEPS_N" "$name" "$rc" >>"$STEPS_DIR/failed"; fi
+  return 0
+}
+
+in_dir() {
+  local dir=$1
+  shift
+  ( cd "$dir" && "$@" )
+}
+
+steps_failed() { [ -s "${STEPS_DIR}/failed" ]; }
+
+# <own>: 1 when this scenario began the steps.
+steps_finish() {
+  local own=$1 rc=0 n name code
+  if [ "$own" != 1 ]; then return 0; fi
+  if steps_failed; then
+    rc=$(head -n 1 "$STEPS_DIR/failed" | cut -f 3)
+    echo
+    echo "Failed steps:"
+    while IFS=$'\t' read -r n name code; do
+      echo "- $name: exit $code"
+      tail -n 30 "$STEPS_DIR/$n.out"
+    done <"$STEPS_DIR/failed"
+  fi
+  trap - EXIT
+  rm -r "$STEPS_DIR"
+  unset STEPS_DIR
+  return "$rc"
+}
+
 scenario_test() {
   need_node; need_deps; need_plugins; need_hooks; need_docker
+  local own=1
+  [ -z "${STEPS_DIR:-}" ] || own=0
+  steps_begin
   step "Server suite"
-  npm run --workspace server test
+  run_step "Server suite" npm run --workspace server test
   step "Runner suite"
-  npm run --workspace runner test
+  run_step "Runner suite" npm run --workspace runner test
   step "Web suite"
-  npm run --workspace web test
+  run_step "Web suite" npm run --workspace web test
+  steps_finish "$own"
 }
 
 scenario_test_ui() {
@@ -303,18 +358,22 @@ scenario_test_ui() {
 }
 
 scenario_check() {
-  need_node; need_deps; need_plugins; need_hooks
+  need_node; need_deps; need_plugins; need_hooks; need_docker
+  local own=1
+  [ -z "${STEPS_DIR:-}" ] || own=0
+  steps_begin
   step "Types"
-  ( cd server && npx tsc --noEmit )
-  ( cd runner && npx tsc --noEmit )
-  ( cd web && npx tsc --noEmit )
+  run_step "Types (server)" in_dir server npx tsc --noEmit
+  run_step "Types (runner)" in_dir runner npx tsc --noEmit
+  run_step "Types (web)" in_dir web npx tsc --noEmit
   step "Lint"
-  ( cd web && npx oxlint --deny-warnings )
+  run_step "Lint" in_dir web npx oxlint --deny-warnings
   step "Formatting"
-  npx prettier --check .
+  run_step "Formatting" npx prettier --check .
   step "Tests"
   scenario_test
-  ok "Everything is clean"
+  if ! steps_failed; then ok "Everything is clean"; fi
+  steps_finish "$own"
 }
 
 # The journeys launch Chromium: without it they all fail, long after the checks have run.
@@ -324,22 +383,20 @@ need_chromium() {
     die "Chromium cannot start." "Install it:  npx playwright install chromium"
 }
 
-# `check`, then the browser journeys with one retry, then the flaky journeys. The journeys' exit
-# code is the scenario's. The flaky block is printed only once the journeys ran: Playwright
-# empties test-results/ when it starts, so before then the report is the previous run's.
+# `check`, then the browser journeys with one retry, then the flaky journeys, whatever the check
+# returned. The flaky block is printed once the journeys ran: Playwright empties test-results/
+# when it starts, so before then the report is the previous run's. The `Failed steps:` block is
+# last, and the exit code is the first failed step's.
 scenario_check_all() {
   need_node; need_deps; need_docker; need_chromium
-  local check_rc=0 journeys_rc=0
-  # Not `|| check_rc=$?`: that would switch errexit off inside scenario_check.
-  set +e
-  ( set -e; scenario_check )
-  check_rc=$?
-  set -e
-  [ "$check_rc" -eq 0 ] || return "$check_rc"
+  local own=1
+  [ -z "${STEPS_DIR:-}" ] || own=0
+  steps_begin
+  scenario_check
   step "The browser journeys against the whole product"
-  npx playwright test --retries=1 || journeys_rc=$?
+  run_step "The browser journeys against the whole product" npx playwright test --retries=1
   npx tsx runner/scripts/flaky-journeys.ts || true
-  return "$journeys_rc"
+  steps_finish "$own"
 }
 
 scenario_migrate() {
@@ -378,10 +435,12 @@ ${BOLD}./run <scenario>${OFF}
   ${BOLD}dev${OFF}        [--bg]  PostgreSQL, migrations, the server, the web app and the runner;
              refuses while a board runs, and reports success once all three are up
   ${BOLD}stop${OFF}       stop what dev started, runner first, up to 30 s for each part
-  ${BOLD}test${OFF}       every workspace's suite
+  ${BOLD}test${OFF}       every workspace's suite, each run whatever the others returned
   ${BOLD}test:ui${OFF}    the browser journeys, with a fake claude
-  ${BOLD}check${OFF}      types, lint, formatting and the suites
-  ${BOLD}check:all${OFF}  check, then the browser journeys (one retry each) and the flaky ones they list
+  ${BOLD}check${OFF}      types, lint, formatting and the suites, each run whatever the earlier ones
+             returned; a failed run ends with a Failed steps block and the first failure's code
+  ${BOLD}check:all${OFF}  check, then, whatever it returned, the browser journeys (one retry each) and
+             the flaky ones they list; the same Failed steps block and exit code
   ${BOLD}migrate${OFF}    apply migrations to the local database
   ${BOLD}smoke${OFF}      one real task against a throwaway repository (spends tokens); --draft: drafted spec
   ${BOLD}price:set${OFF}  record a model's price: <model> <input> <output> <cache_read> <cache_write> [from]

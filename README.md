@@ -39,7 +39,7 @@ before this rule, or from the directory under another name — is yours to end b
 Register a repository on the Projects page (give it a setup command, such as `npm ci`, if the
 repository needs its dependencies installed in each run's fresh checkout). In this repository
 `npm test` runs `./run check:all`, the full check (Types, Lint, Formatting and the suites)
-followed by the browser journeys, so the project's default test command, `npm test`, covers all
+followed by the browser journeys, every step run whatever the earlier ones returned, so the project's default test command, `npm test`, covers all
 of them; `./run check` is the check without the journeys, and `./run test` runs the suites
 alone. A run of this project needs Docker running and Chromium installed
 (`npx playwright install chromium`). A project with a slower suite sets `TEST_TIMEOUT_MS` in
@@ -75,8 +75,8 @@ pauses and blocks have defaults, and can be set in `.env`:
 | `STOP_GRACE_MS`  | 10 000  | How long a stopped `claude` has between SIGTERM and SIGKILL   |
 | `MARKER_POLL_MS` | 500     | How often the runner looks for the paused marker              |
 
-    ./run check          # types, formatting, lint, every suite (needs Docker)
-    ./run check:all      # check, then the browser journeys with one retry (needs Chromium too)
+    ./run check          # types, lint, formatting, every suite, each run whatever the earlier ones returned (needs Docker)
+    ./run check:all      # check, then, whatever it returned, the browser journeys with one retry (needs Chromium too); a failure ends with a Failed steps block
     ./run test:ui        # the browser journeys, with a fake claude
     ./run smoke          # one real task against a throwaway repository; spends tokens
     ./run smoke --draft  # the same, its spec drafted: you answer and approve on the board
