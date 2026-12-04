@@ -1998,6 +1998,24 @@ new HEAD, and `output` on failure). A failed add or setup blocks the run as `ste
 what was left at the path is cleared through the guard (caller `recreate`); the next Resume
 re-creates it again. Uncommitted work in a lost worktree is not recovered.
 
+## The idle-sleep hold
+
+While the daemon carries a spec or delivery run, claimed or taken over from a handoff file, it
+holds an idle-sleep assertion on macOS by running `caffeinate -i -w <the runner's pid>`. That
+covers the agent sessions, setup and tests, so a timeout inside the tests does not count an idle
+sleep. The hold ends when carrying ends, however it ends: done, paused, blocked, failed, cancelled,
+stopped or an error thrown. Title runs, rephrase runs, helps, cleanups and an idle daemon hold
+nothing. The `caffeinate` child stays in the runner's process group, is unref'd, and watches the
+runner's pid, so it ends with the runner even after a SIGKILL or a crash.
+
+Off macOS nothing is spawned and the run goes on. On macOS, when the assertion cannot be taken (no
+`caffeinate`, a spawn that throws, an `error` event from the child), the runner writes one line to
+its log and changes nothing else: the run's outcome is as it would have been, and the card shows
+nothing.
+
+Limits: the assertion stops idle sleep only, so a closed lid still sleeps; and the runner's own
+setup and test timer still counts sleep (AIDP-184).
+
 ## What the runner reports
 
 A Build's `phase_start` (a start, a resume or a restart, both events of a restart) carries
