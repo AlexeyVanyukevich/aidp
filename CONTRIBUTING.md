@@ -43,5 +43,5 @@ when the change is repository-wide.
 ## Before committing
 
 `./run check` — types, formatting, the web app's lint, and every workspace's suite. It needs
-Docker running. A change to the web app also runs `./run test:ui`, the browser journeys; `./run check:all`
-runs both, and is what `npm test` runs.
+Docker running, which it checks first. Every step runs whatever the earlier ones returned, and a failed run ends with a `Failed steps:` block and the first failed step's exit code. A change to the web app also runs `./run test:ui`, the browser journeys; `./run check:all`
+runs both, the journeys whatever the check returned, and is what `npm test` runs.

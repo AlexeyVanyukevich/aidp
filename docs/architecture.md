@@ -740,12 +740,18 @@ the worktree and runs the command again.
 project's default test command. It checks `need_node`, `need_deps` and `need_docker`, then
 that Chromium starts (it launches and closes `chromium` from `@playwright/test`); when it does not,
 the scenario exits non-zero naming `npx playwright install chromium`, before any step, so `Types`
-is never printed. It then runs `./run check` in a subshell and, when that fails, returns check's
-exit code with no journeys and no flaky block: Playwright empties `test-results/` only when it
-starts, so a block printed then would read the previous run's report. When check passes it runs
-`npx playwright test --retries=1` under the step "The browser journeys against the whole
-product", then `runner/scripts/flaky-journeys.ts` as its last command, whatever the journeys'
-exit code was; the scenario exits with the journeys' code. `./run check` and `./run test:ui` run
+is never printed. Every step of `./run test`, `./run check` and `./run check:all` runs whatever the
+earlier ones returned: the three type checks, Lint, Formatting, the three suites and, in
+`check:all`, the journeys, so one round shows every layer that failed. `check` needs Docker
+up front, like `check:all`, and checks it before `Types`. Each step's output still streams as it
+runs and its `→ <step>` line is printed before it. A failed step is recorded with its exit code
+in a temporary directory that the outermost scenario owns and removes when it ends. `check:all`
+runs `npx playwright test --retries=1` under the step "The browser journeys against the whole
+product" whatever check returned, then `runner/scripts/flaky-journeys.ts`, and ends with one
+`Failed steps:` block when any step failed: a `- <name>: exit <code>` line per failed step in
+run order, each followed by the last 30 lines of that step's output. A run that failed ends with
+that block, the last thing printed, so the runner's tail of the output holds it, and exits with
+the first failed step's code; a run where every step passed prints no block and exits 0. `./run check` and `./run test:ui` run
 no retry, and `playwright.config.ts` keeps `retries: 0`. The config adds a `json` reporter beside
 `list`, writing `test-results/report.json`. The script reads it and prints `Flaky journeys:`,
 then one `- <file>:<line> › <title path>` line per test whose outcome is `flaky`, or `No journey
