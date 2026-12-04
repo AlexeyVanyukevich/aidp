@@ -182,8 +182,9 @@ describe('the check scenarios', () => {
     for (const text of order) {
       const hits = lines.flatMap((l, i) => (l === text ? [i] : []))
       expect(hits, text).toHaveLength(1)
-      expect(hits[0]).toBeGreaterThan(last)
-      last = hits[0]
+      const hit = hits[0] ?? -1
+      expect(hit).toBeGreaterThan(last)
+      last = hit
     }
   })
 
