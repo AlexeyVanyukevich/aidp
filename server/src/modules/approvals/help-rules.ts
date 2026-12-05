@@ -8,6 +8,7 @@ import type {
   QuestionHelpMode,
 } from '../../shared/vocabulary.js'
 import { missingLabels, TITLE_LIMIT } from '../proposals/proposal.rules.js'
+import { allowPathReason } from './allow-path-rules.js'
 import { STOPPED_RUN_ACTIONS } from './decision-rules.js'
 import type { ApprovalOption, BatchQuestion, Finding } from './approval-rules.js'
 
@@ -275,6 +276,7 @@ export interface DecisionResultInput {
   left_out?: string | undefined
   why_stopped?: string | undefined
   action?: string | undefined
+  files?: string[] | undefined
   reasoning?: string | undefined
   checked_against?: string | undefined
   produced?: string | undefined
@@ -308,7 +310,7 @@ const DECISION_FIELDS = {
   review: ['findings', 'unsure', 'next_step', 'reasoning'],
   review_plan: ['findings', 'unsure'],
   restate: ['changes', 'requirements', 'left_out'],
-  recommend: ['why_stopped', 'action', 'reasoning', 'unsure'],
+  recommend: ['why_stopped', 'action', 'files', 'reasoning', 'unsure'],
   check: ['checked_against', 'produced', 'unfinished', 'unsure'],
   advise: ['variant', 'reasoning', 'unsure'],
   code_review: ['findings', 'unsure', 'next_step', 'reasoning'],
@@ -324,6 +326,7 @@ const ALL_RESULT_FIELDS = [
   'left_out',
   'why_stopped',
   'action',
+  'files',
   'reasoning',
   'checked_against',
   'produced',
@@ -346,6 +349,8 @@ const NEXT_STEPS = ['merge', 'merge_and_file', 'fix_by_hand', 'rerun_keep', 'rer
 const EVIDENCE_LIMIT = 500
 const CODE_FINDING_KINDS = ['bug', 'breaks', 'duplicate', 'fit', 'test']
 const FILE_LIMIT = 300
+/** The most paths an Allow files action carries. */
+export const ALLOW_FILES_MAX = 50
 export type DecisionResultMode =
   'review' | 'review_plan' | 'restate' | 'recommend' | 'check' | 'advise' | 'code_review'
 const LIST_LIMIT = 30
@@ -372,6 +377,7 @@ export interface DecisionFinding {
     | 'too_few'
     | 'duplicate'
     | 'unknown_choice'
+    | 'invalid_path'
 }
 
 /** What a decision help's saved result must be. Each finding names the field to fix. */
@@ -560,6 +566,14 @@ export function checkDecisionResult(
       findings.push({ field: 'action', code: 'unknown_action' })
     else if (!facts.recommendable.includes(input.action))
       findings.push({ field: 'action', code: 'not_offered' })
+    if (input.action === 'allow_files') {
+      const files = input.files
+      if (files === undefined || files.length === 0)
+        findings.push({ field: 'files', code: 'required' })
+      else if (files.length > ALLOW_FILES_MAX) findings.push({ field: 'files', code: 'too_many' })
+      else if (files.some((path) => allowPathReason(path) !== null))
+        findings.push({ field: 'files', code: 'invalid_path' })
+    } else if (input.files !== undefined) findings.push({ field: 'files', code: 'not_allowed' })
   } else if (mode === 'advise') {
     text('reasoning', true)
     text('unsure', true)
@@ -666,6 +680,9 @@ export function decisionResultOf(
       mode,
       why_stopped: t(input.why_stopped),
       action: t(input.action),
+      ...(input.action === 'allow_files' && input.files !== undefined
+        ? { files: [...new Set(input.files.map((path) => path.trim()))] }
+        : {}),
       reasoning: t(input.reasoning),
       unsure: t(input.unsure),
     }

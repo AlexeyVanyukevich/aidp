@@ -184,6 +184,7 @@ export async function readSubjectFacts(db: Db, taskId: string): Promise<SubjectF
   return {
     taskState: task.state,
     blockCause: block?.cause ?? null,
+    blockStage: block?.stage ?? null,
     planToKeep: kept !== undefined,
     checkpoint: run?.checkpoint !== null && run?.checkpoint !== undefined,
     approvalCurrent:

@@ -906,6 +906,7 @@ describe('events that pause, block and resume', () => {
       stoppedRunActions({
         taskState: 'blocked',
         blockCause: 'refused',
+        blockStage: 'tests',
         planToKeep: false,
         checkpoint: true,
         approvalCurrent: false,

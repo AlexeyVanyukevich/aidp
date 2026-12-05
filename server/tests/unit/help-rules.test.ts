@@ -411,6 +411,95 @@ describe('hasInFlight for the whole batch', () => {
   })
 })
 
+interface AllowFilesRow {
+  name: string
+  action: string
+  files?: string[]
+  recommendable: string[]
+  /** `field:code` of the findings, empty when the result is saved. */
+  expected: string[]
+}
+const OFFERED = ['allow_files', 'cancel']
+const ALLOW_FILES_ROWS: AllowFilesRow[] = [
+  { name: 'no files', action: 'allow_files', recommendable: OFFERED, expected: ['files:required'] },
+  {
+    name: 'a secrets file',
+    action: 'allow_files',
+    files: ['.env'],
+    recommendable: OFFERED,
+    expected: ['files:invalid_path'],
+  },
+  {
+    name: 'a path outside the worktree',
+    action: 'allow_files',
+    files: ['../x'],
+    recommendable: OFFERED,
+    expected: ['files:invalid_path'],
+  },
+  {
+    name: 'the worktree root',
+    action: 'allow_files',
+    files: ['/'],
+    recommendable: OFFERED,
+    expected: ['files:invalid_path'],
+  },
+  {
+    name: '51 files',
+    action: 'allow_files',
+    files: Array.from({ length: 51 }, (_, i) => `a/${i}.ts`),
+    recommendable: OFFERED,
+    expected: ['files:too_many'],
+  },
+  {
+    name: 'a file',
+    action: 'allow_files',
+    files: ['tests/ui/global-setup.ts'],
+    recommendable: OFFERED,
+    expected: [],
+  },
+  {
+    name: 'a card that does not offer it',
+    action: 'allow_files',
+    files: ['tests/ui/global-setup.ts'],
+    recommendable: ['cancel'],
+    expected: ['action:not_offered'],
+  },
+  {
+    name: 'files with another action',
+    action: 'cancel',
+    files: ['a.ts'],
+    recommendable: OFFERED,
+    expected: ['files:not_allowed'],
+  },
+]
+
+describe('checkDecisionResult for a recommend result carrying files', () => {
+  it.each(ALLOW_FILES_ROWS)('$name', ({ action, files, recommendable, expected }) => {
+    const out = checkDecisionResult(
+      'recommend',
+      {
+        why_stopped: 'w',
+        action,
+        reasoning: 'r',
+        unsure: 'u',
+        ...(files === undefined ? {} : { files }),
+      },
+      { recommendable, checkedAgainst: 'latest_spec' },
+    )
+    expect(out.map((f) => `${f.field}:${f.code}`)).toEqual(expected)
+  })
+  it('stores the trimmed list with the result', () => {
+    const stored = decisionResultOf('recommend', {
+      why_stopped: 'w',
+      action: 'allow_files',
+      reasoning: 'r',
+      unsure: 'u',
+      files: [' tests/ui/a.ts '],
+    })
+    expect(stored).toMatchObject({ files: ['tests/ui/a.ts'] })
+  })
+})
+
 describe('suggestRoute', () => {
   const flying = (status: 'queued' | 'running' | 'succeeded') => [
     { question_index: null, mode: 'suggest_all' as const, status },
