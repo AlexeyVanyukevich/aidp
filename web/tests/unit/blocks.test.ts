@@ -184,7 +184,9 @@ const decisionRows = JSON.parse(
 ) as DecisionRow[]
 
 const blockOf = (row: DecisionRow): Block | null =>
-  row.block_cause === null ? null : { cause: row.block_cause, stage: (row.block_stage ?? null) as Block['stage'] }
+  row.block_cause === null
+    ? null
+    : { cause: row.block_cause, stage: (row.block_stage ?? null) as Block['stage'] }
 
 describe('the shared decision table', () => {
   it.each(decisionRows)('$name: decisionsFor', (row) => {
