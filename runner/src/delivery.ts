@@ -15,7 +15,13 @@ import {
 } from './phases/handoff.js'
 import { diffSections, type DiffSection } from './pr-diff.js'
 import { cutLines } from './verify-cuts.js'
-import { formatViolations, newlyChanged, readApprovedCopies, violationsOf } from './files-gate.js'
+import {
+  formatViolations,
+  gateBlockOutput,
+  newlyChanged,
+  readApprovedCopies,
+  violationsOf,
+} from './files-gate.js'
 import {
   BASE_CONFLICT_REPORT,
   GATE_HEAD,
@@ -507,9 +513,9 @@ export async function carryOut(
 
   /**
    * Whether the build changed only what the run allows. A violation writes the report and sends
-   * the run back to Build (or ends it, on the last attempt); the test command does not run.
+   * the run back to Build (or blocks it, on the last attempt); the test command does not run.
    */
-  const gate = async (): Promise<boolean> => {
+  const gate = async (noCommit = false): Promise<boolean> => {
     const changed = await deps.git.changedPaths(worktree, project.base_branch)
     if (readAllowed(runDir) === null) await allowPlanFiles()
     const approved = readApproved(runDir)
@@ -550,13 +556,11 @@ export async function carryOut(
     if (found.length === 0) return true
     writeFileSync(join(runDir, GATE_REPORT), formatViolations(found, changed.mergeBase))
     if (state.attempt >= MAX_ATTEMPTS) {
-      const names = found.map((v) => v.path).sort()
-      const listed = names.slice(0, 20).join(', ')
-      const more = names.length > 20 ? `, and ${names.length - 20} more` : ''
-      throw new End(
-        'failed',
-        `the build changed files the run does not allow, on attempt ${state.attempt}: ${listed}${more}`,
-      )
+      state.stage = 'tests'
+      return steps.block('step_failed', {
+        command: 'files gate',
+        output: gateBlockOutput(found, state.attempt, noCommit),
+      })
     }
     nextAttempt(FILES_GATE)
     return false
@@ -842,7 +846,7 @@ export async function carryOut(
               : (await deps.git.head(worktree)) !== startHead()
           if (!made) {
             // Nothing to test: no undo, setup, rebase or test command; the builder's edits stay.
-            if (!(await gate())) break
+            if (!(await gate(true))) break
             await steps.stopIfShuttingDown()
             if (state.attempt >= MAX_ATTEMPTS)
               throw new End('failed', `the build made no commit on attempt ${state.attempt}`)

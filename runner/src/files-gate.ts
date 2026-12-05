@@ -130,3 +130,28 @@ export function formatViolations(violations: Violation[], mergeBase: string): st
     )
   return lines.join('\n')
 }
+
+/**
+ * The `output` of the block a files-gate violation makes on the last attempts: the first line,
+ * each path with its reason (sorted, the first 20), and what the owner can do about it.
+ */
+export function gateBlockOutput(
+  violations: Violation[],
+  attempt: number,
+  noCommit: boolean,
+): string {
+  const sorted = [...violations].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+  const listed = sorted
+    .slice(0, 20)
+    .map((v) => `${v.path} – ${v.reason} (${v.committed ? 'committed' : 'uncommitted'})`)
+  const more = sorted.length - listed.length
+  return [
+    `the build changed files the run does not allow, on attempt ${attempt}`,
+    ...listed,
+    ...(more > 0 ? [`and ${more} more`] : []),
+    'Allow each path the work needs with Allow files on this card, or undo it in the worktree (restore a committed path to the fork point and commit the undo, delete an uncommitted file), then Resume. A migration cannot be allowed there and must be undone.' +
+      (noCommit
+        ? ' The build made no commit: commit the work in the worktree before Resume, or Resume ends the run failed.'
+        : ''),
+  ].join('\n')
+}
