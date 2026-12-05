@@ -1060,7 +1060,7 @@ result is `{ mode: 'suggest_all', answers }`, in the batch's order, each answer 
 `server/src/modules/approvals/decision-rules.ts`, pure and free of the database; it lists each
 decision, its modes and when it is offered, and `tests/fixtures/decisions.json` is the table that
 the server's rules and the web's `actionsFor` and `decisionsFor` are all tested against.
-`spec_review` (modes `review`, `restate`) is offered in Spec review; `stopped_run` (`recommend`; its actions are `resume`, `cancel`, `rerun_again`, `rerun_keep`,
+`spec_review` (modes `review`, `restate`) is offered in Spec review; `stopped_run` (`recommend`; its actions are `resume`, `allow_files` (only on a block `step_failed` at `tests`), `cancel`, `rerun_again`, `rerun_keep`,
 `mark_done` and `redraft`, `redraft` for every Failed card and never a Blocked one) on a Failed card, or a Blocked one whose cause is not `approval_expired`; `mark_done` (`check`) in
 Backlog, Spec review, Review and Failed; `pull_request` (`code_review`) in Review when the latest
 delivery run has a pull request (`hasPullRequest`, shown to the web as `has_pull_request`). `POST /api/tasks/:id/helps` takes `{ decision, mode }`:
@@ -1125,7 +1125,12 @@ after trimming, with `recommended`, the index of one of them, given together: re
 too many, required, too long, duplicate, not allowed (`recommended` alone) or unknown choice; each
 choice is stored trimmed with its whitespace runs turned into one space),
 `restate` (what changes, what it requires, what it leaves out), `recommend` (why it stopped, an
-action among the recommendable ones, reasoning, unsure) and `check` (what it checked against,
+action among the recommendable ones, reasoning, unsure; the action `allow_files` carries `files`,
+1 to 50 paths each checked by the Allow files path rules except the worktree-dependent one, and no
+other action may carry `files`. The helper recommends it when the failing output shows files
+outside the plan that the branch's change breaks, and a fix on the base, then Resume, when the
+failure also happens there. The card shows the files and Use these files, which adds each path to
+the Allow files field and sends nothing) and `check` (what it checked against,
 which must equal the source for the card's state, what the runs produced, the unfinished items,
 unsure), and `code_review` (findings of at most 30, each a `kind` among
 `bug`, `breaks`, `duplicate`, `fit` and `test`, a `file`, an optional `line` of at least 1, `text`
@@ -1581,6 +1586,24 @@ worktree's root (`/`, `./`, `.`); `request_approval` kind `out_of_plan` refuses 
 `files[i]` and opens nothing. A path that does not exist is taken as a file to be created. The
 plan's rendered text and the message after Allow write a `/` entry as "(every file under it)".
 
+_Allow files._ While a delivery run is blocked as `step_failed` at `tests`, the card shows an Allow
+files form after Command output: a textarea "Files to allow" (one path per line) and a button.
+`POST /api/tasks/:id/actions/allow-files` takes `{ files }` (1 to 50 entries, each trimmed, 1 to
+300 characters, kept once) and answers `409 conflict` for any other card. It refuses a path with
+`400 validation_error` and `details` `{ field: 'files', path, reason }`; the reason is the first of
+`blank`, `worktree_root`, `absolute`, `outside` (a `..` segment), `directory_without_slash` (an
+existing directory of the run's worktree), `env_file` and `migration`, from one function
+(`allowPathReason`) that the `recommend` result check also uses without the worktree. An accepted
+allowance is one `out_of_plan` request on the blocked run, already answered `allow`, with a null
+`phase_id`, the question "Files the owner allowed while the run was blocked at tests" and the
+paths in `files`. The block, the task's state and the checkpoint do not change; the request is
+never current, shows under Answered in Approvals, and `allowedFilesFor` counts it, so every later
+claim of the run, and of a run that continues it, carries the files in `allowed_files`. The runner
+writes them to `allowed-files.json` on resume, so the files gate passes them, committed or not.
+On success the card announces "Allowed <n> file(s) for this run. Commit the fix in the worktree,
+then Resume." and focus moves to Resume; a refusal puts "<path>: <reason>" on the field's error and
+focuses it; an empty field sends nothing and says "Name at least one file".
+
 _The files gate._ The guard checks only the file tools, so a change written through `Bash` (a
 script, `sed -i`) is checked afterwards, on what the worktree holds. In the `tests` stage, after
 the stage's fetch and setup (see "The tests stage on the current base") and before the rebase, the
@@ -1596,11 +1619,23 @@ the failing report `files_gate` in the checkpoint; `handoffFor('build')` reads t
 the file, or uses a fixed text when it is missing. The report wins over a build with no commit,
 and a run resumed at the `tests` stage runs the gate again. It shares the Build attempts, which a
 runner cause may take up to attempt 3 and only a failed Verify on attempt 3 extends to 4 (a
-violation on attempt 3 or 4 ends the run `failed` with `the build changed files the run does not
-allow, on attempt <n>: <paths>` (the first 20 paths, then `and <k> more`)). Each gate run sends a
+violation on attempt 3 or 4 blocks the run, see below). Each gate run sends a
 runner `tool_call` event `files_gate`: `error` with `<n> paths the run does not allow` and the
 `violations` (`path`, `reason`, `committed`) in its payload, or `ok` with `every changed path is
 allowed`. The gate does not write `gate-head.txt`; the tests stage does, once (see below).
+
+A violation on attempt 3 or 4 does not end the run. The gate still writes `files-gate-report.md`
+and sends the `files_gate` event, then blocks the run as `step_failed` at `tests`, attempt
+unchanged, with the command `files gate`. The block's output is the line `the build changed files
+the run does not allow, on attempt <n>`, one line per path with its reason and whether it is
+committed (sorted, the first 20, then `and <k> more`), and an instruction: allow each path the
+work needs with Allow files on the card, or undo it in the worktree (restore a committed path to
+the fork point and commit the undo, delete an uncommitted file), then Resume; a migration cannot be
+allowed there and must be undone. The same holds on the no-commit path, whose instruction also says
+that the build made no commit and that the work must be committed in the worktree before Resume,
+or Resume ends the run failed: a Resume with the gate passed and still no commit ends the run
+`failed` with `the build made no commit on attempt <n>`, as before. Resume runs the `tests` stage
+again from step 1, with the files the owner allowed in its claim.
 
 _Excluded paths._ What the runner's own commands write is not the builder's. `excluded-paths.json`
 holds those paths: right after the setup command in `prepare` (and again in each Plan-stage
@@ -1654,8 +1689,9 @@ kept, at most 65,536 bytes).
 - Failed on attempt 1 or 2: no verifier starts. The runner writes `test-command-report.md` (the
   command, `exit code: <n>`, a line `[output cut to its end]` when the output was cut, the last
   20,000 characters of the output, and the instruction to make the command pass and commit,
-  changing only the plan's files, and to say in the summary, changing nothing, when the failure is
-  not in them), and Build goes round again with the failing report `test_command` in the
+  changing only the plan's files, to ask with `request_approval` kind `out_of_plan` for a failing
+  file outside the plan that the change breaks, and to say in the summary, changing nothing, when
+  the failure is not caused by the change), and Build goes round again with the failing report `test_command` in the
   checkpoint. `handoffFor('build')` reads the file, or a fixed text naming the test command when it
   is missing.
 - Failed on attempt 3 or 4 (attempt 4 is reached only through a failed Verify on attempt 3): the
@@ -1682,21 +1718,25 @@ If the cause was outside the code, for example the machine slept or the disk was
 ```
 
 The instruction that ends each block reads: ``In <worktree>, make `<test command>` pass and
-commit the fix, then Resume. A failure in a file outside the plan is fixed on the base branch
-instead: push the fix to `origin/<base>`, then Resume, and the tests stage rebases the branch onto
-it before the command runs. Only committed work is tested: Resume undoes uncommitted changes first,
-and a path outside the plan committed in the worktree fails the files gate, which ends the run on
-attempt 3 or later.`` Resume runs the `tests` stage again from step 1.
+commit the fix, then Resume. A failing file outside the plan that this branch breaks is first
+allowed with Allow files on this card, then fixed and committed in the worktree, then Resume. Only
+a failure that also happens on the base is fixed on the base branch: push the fix to
+`origin/<base>`, then Resume, and the tests stage rebases the branch onto it before the command
+runs. Only committed work is tested: Resume undoes uncommitted changes first, and a committed path
+the run does not allow blocks the run at the files gate.`` Resume runs the `tests` stage again from step 1.
 
 In a Verify started afresh after a resume, a result other than passed acts the same way from the
 `tests` stage: a fresh verify phase is dropped without a `phase_end`, a recorded phase whose
 session is gone ends as not succeeded (`phase_end` `failed`) and is never restarted, and the
 checkpoint then written names no verify phase.
 
-A failure outside the plan's files costs one Build round, not two: the builder says so and changes
-nothing, and the run blocks with `the build changed nothing after the test command failed`. A run
+A failing file outside the plan costs one Build round, not two. When the branch's change breaks it,
+the builder calls `request_approval` with kind `out_of_plan`, naming that file and any file its
+failure depends on (a fixture, a global setup), and ends its turn. When the change did not cause
+the failure, the builder says so in its summary and changes nothing, and the run blocks with `the
+build changed nothing after the test command failed`. A run
 whose test command already fails on the base, or fails at random, and whose Builds keep
-committing, uses up the Build attempts and then blocks, or ends `failed` at the files gate
+committing, uses up the Build attempts and then blocks, at the tests or at the files gate
 when a Build changed a path outside the plan.
 
 Before every run of the test command, in this stage and in a Verify resumed with no test output,
