@@ -1146,13 +1146,11 @@ describe('the files gate', () => {
       )
       expect(h.calls).toContain('start build-2')
     })
-    it('AC19: ends the run failed on attempt 3', async () => {
+    it('AC19: blocks the run at tests on attempt 3 instead of ending it', async () => {
       const h = withPlan(harness({ initial: { uncommitted: [M] } }))
       writeWorktreeFile(h, 'export const x = 2\n')
-      expect(await carryOut(atTests(3), withGit(h, null))).toBe('failed')
-      expect(h.runEnd()).toMatchObject({
-        payload: { reason: expect.stringContaining(M) },
-      })
+      expect(await carryOut(atTests(3), withGit(h, null))).toBe('released')
+      expect(h.runEnd()).toBeUndefined()
       expect(h.testRuns).toHaveLength(0)
     })
     it('hands every Build session the approved content, a restarted one included', async () => {
@@ -1229,25 +1227,98 @@ describe('the files gate', () => {
   )
 
   const many = Array.from({ length: 22 }, (_, i) => `p${String(i).padStart(2, '0')}.ts`)
-  it('AC15: ends the run on the third refusal, naming up to 20 paths', async () => {
+  const gateBlock = (h: ReturnType<typeof harness>) =>
+    h
+      .of('error')
+      .map(
+        (e) =>
+          e.payload as {
+            blocks?: boolean
+            cause?: string
+            stage?: string
+            command?: string
+            output?: string
+          },
+      )
+      .filter((p) => p.blocks === true)
+  it('AC7: blocks the run on the third refusal, naming up to 20 paths and an instruction', async () => {
     const h = harness({ trees: [EXTRA, EXTRA, { committed: many }] })
-    expect(await carryOut(start, h.deps)).toBe('failed')
+    expect(await carryOut(start, h.deps)).toBe('released')
     expect(h.calls.filter((c) => c.startsWith('start build'))).toHaveLength(3)
+    expect(h.runEnd()).toBeUndefined()
+    expect(h.testRuns).toHaveLength(0)
+    const blocks = gateBlock(h)
+    expect(blocks).toHaveLength(1)
+    const block = blocks[0]
+    expect(block).toMatchObject({ cause: 'step_failed', stage: 'tests', command: 'files gate' })
+    const lines = (block?.output ?? '').split('\n')
+    expect(lines[0]).toBe('the build changed files the run does not allow, on attempt 3')
+    expect(lines[1]).toBe('p00.ts – not in the plan (committed)')
+    expect(lines).toContain('and 2 more')
+    expect(lines.filter((l) => l.endsWith('(committed)'))).toHaveLength(20)
+    expect(block?.output).toContain('Allow files')
+    expect(block?.output).not.toContain('made no commit')
+    expect(h.checkpoints().at(-1)).toMatchObject({ stage: 'tests', attempt: 3 })
+    expect(readFileSync(join(RUN_DIR(h.home), 'files-gate-report.md'), 'utf8')).toContain('p21.ts')
+  })
+
+  it('AC7: the same holds on attempt 4', async () => {
+    const h = withPlan(harness({ initial: EXTRA }))
+    expect(await carryOut(resumeAt(checkpoint('tests', 4)), h.deps)).toBe('released')
+    expect(h.runEnd()).toBeUndefined()
+    expect(h.checkpoints().at(-1)).toMatchObject({ stage: 'tests', attempt: 4 })
+    expect(gateBlock(h)[0]?.output?.split('\n')[0]).toBe(
+      'the build changed files the run does not allow, on attempt 4',
+    )
+  })
+
+  it('AC7: on the no-commit path an uncommitted path blocks, and the instruction warns', async () => {
+    const h = withPlan(harness({ commits: [0], initial: { uncommitted: ['secret.txt'] } }))
+    expect(await carryOut(resumeAt(checkpoint('tests', 3)), h.deps)).toBe('released')
+    expect(h.runEnd()).toBeUndefined()
+    expect(h.testRuns).toHaveLength(0)
+    const output = gateBlock(h)[0]?.output ?? ''
+    expect(output.split('\n')[0]).toBe(
+      'the build changed files the run does not allow, on attempt 3',
+    )
+    expect(output).toContain('secret.txt – not in the plan (uncommitted)')
+    expect(output).toContain('Allow files')
+    expect(output).toContain('made no commit')
+    expect(output).toContain('Resume ends the run failed')
+  })
+
+  it('AC7: a Resume on the no-commit path with the gate passing still ends the run failed', async () => {
+    const h = withPlan(harness({ commits: [0] }))
+    expect(await carryOut(resumeAt(checkpoint('tests', 3)), h.deps)).toBe('failed')
     expect(h.runEnd()).toMatchObject({
-      payload: {
-        reason: `the build changed files the run does not allow, on attempt 3: ${many.slice(0, 20).join(', ')}, and 2 more`,
-      },
+      payload: { reason: 'the build made no commit on attempt 3' },
     })
   })
 
-  it('AC15: names the paths when attempts 1 and 2 failed at Verify', async () => {
-    const h = harness({ trees: [{}, {}, EXTRA], verdicts: ['fail', 'fail'] })
-    expect(await carryOut(start, h.deps)).toBe('failed')
-    expect(h.runEnd()).toMatchObject({
-      payload: {
-        reason: 'the build changed files the run does not allow, on attempt 3: src/extra.ts',
-      },
+  it('AC7: on attempt 2 a committing branch still sends Build round with files_gate', async () => {
+    const h = withPlan(harness({ initial: EXTRA }))
+    await carryOut(resumeAt(checkpoint('tests', 2)), h.deps)
+    expect(h.checkpoints().find((c) => c.stage === 'build' && c.attempt === 3)).toMatchObject({
+      failing_report_id: 'files_gate',
     })
+    expect(gateBlock(h).some((b) => b.output?.includes('on attempt 2'))).toBe(false)
+  })
+
+  it('AC5: a resumed claim that allows the path passes the gate and the test command runs', async () => {
+    const h = withPlan(harness({ initial: EXTRA }))
+    const claim = resumeAt({ ...checkpoint('tests', 3), failing_report_id: 'files_gate' }, [
+      'src/extra.ts',
+    ])
+    expect(await carryOut(claim, h.deps)).toBe('review')
+    expect(
+      h
+        .of('tool_call')
+        .filter((e) => e.tool === 'files_gate')
+        .at(-1),
+    ).toMatchObject({
+      status: 'ok',
+    })
+    expect(h.testRuns).toHaveLength(1)
   })
 
   it('AC16: sends a files_gate event with the violations, and an ok one when there are none', async () => {
@@ -2599,7 +2670,7 @@ describe('the test command’s result', () => {
       )
       .filter((p) => p.blocks === true)
   const instruction = (h: ReturnType<typeof harness>) =>
-    `In ${worktreeOf(h)}, make \`npm test\` pass and commit the fix, then Resume. A failure in a file outside the plan is fixed on the base branch instead: push the fix to \`origin/main\`, then Resume, and the tests stage rebases the branch onto it before the command runs. Only committed work is tested: Resume undoes uncommitted changes first, and a path outside the plan committed in the worktree fails the files gate, which ends the run on attempt 3 or later.`
+    `In ${worktreeOf(h)}, make \`npm test\` pass and commit the fix, then Resume. A failing file outside the plan that this branch breaks is first allowed with Allow files on this card, then fixed and committed in the worktree, then Resume. Only a failure that also happens on the base is fixed on the base branch: push the fix to \`origin/main\`, then Resume, and the tests stage rebases the branch onto it before the command runs. Only committed work is tested: Resume undoes uncommitted changes first, and a committed path the run does not allow blocks the run at the files gate.`
   const OUTSIDE =
     'If the cause was outside the code, for example the machine slept or the disk was full, Resume runs the command again as it is.'
   const resumed = (cp: Checkpoint, message: string | null = null) =>
@@ -2988,7 +3059,7 @@ describe('the fourth attempt, and the reasons a run ends with', () => {
         testResults: [F, F, P],
         trees: [{}, {}, {}, { committed: ['src/extra.ts'] }],
       },
-      reason: 'the build changed files the run does not allow, on attempt 4: src/extra.ts',
+      blocked: { first: 'the build changed files the run does not allow, on attempt 4' },
     },
     {
       name: 'the rebase conflicts on attempt 4',
@@ -3021,14 +3092,14 @@ describe('the fourth attempt, and the reasons a run ends with', () => {
     }
   })
 
-  it('AC7: every block of three failing attempts says attempt 3 and "or later"', async () => {
+  it('AC7: every block of three failing attempts says attempt 3 and the files gate', async () => {
     const { h, done } = go({ testResults: [F, F, F], buildHeads: HEADS })
     expect(await done).toBe('released')
     const out = h.of('error').map((e) => (e.payload as { output?: string }).output ?? '')
     expect(out.length).toBeGreaterThan(0)
     for (const o of out) {
       expect(o.startsWith('the test command failed on attempt 3')).toBe(true)
-      expect(o.endsWith('which ends the run on attempt 3 or later.')).toBe(true)
+      expect(o.endsWith('blocks the run at the files gate.')).toBe(true)
     }
   })
 

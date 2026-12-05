@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { refusalInTestOutput } from '../../src/test-command.js'
+import {
+  fixInstruction,
+  refusalInTestOutput,
+  testCommandReport,
+  testCommandReportFallback,
+} from '../../src/test-command.js'
 
 // Lines follow those quoted in AIDP-14's description.
 const ROWS = [
@@ -36,5 +41,31 @@ const ROWS = [
 describe('refusalInTestOutput', () => {
   it.each(ROWS)('$name', ({ output, kind }) => {
     expect(refusalInTestOutput(output)?.kind ?? null).toBe(kind)
+  })
+})
+
+const REPORTS = [
+  {
+    name: 'testCommandReport',
+    text: () => testCommandReport('npm test', { exitCode: 1, output: 'x', truncated: false }),
+  },
+  { name: 'testCommandReportFallback', text: () => testCommandReportFallback('npm test') },
+]
+
+describe('what the builder is told about a failing file outside the plan', () => {
+  it.each(REPORTS)('$name asks for the file when the branch breaks it', ({ text }) => {
+    const t = text()
+    for (const word of ['request_approval', 'out_of_plan', 'say so', "only the plan's files"])
+      expect(t).toContain(word)
+  })
+})
+
+describe('fixInstruction', () => {
+  const text = fixInstruction({ worktree: '/wt', command: 'npm test', base: 'main' })
+  it.each(['Allow files', 'origin/main', 'also'])('says %s', (word) => {
+    expect(text).toContain(word)
+  })
+  it('no longer says a path outside the plan ends the run', () => {
+    expect(text).not.toContain('ends the run')
   })
 })
