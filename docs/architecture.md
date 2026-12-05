@@ -764,6 +764,24 @@ suite sets it in `.env`. On 2026-11-13, on the commit "test(runner): tidy the fl
 handoff test", `./run check` took 315 s and `./run test:ui` 238 s: 553 s together, below the
 default.
 
+**The affected-tests search, and the builder's journey runs.** The planner, the builder and the
+Review plan helper share one paragraph, `AFFECTED_TESTS_SEARCH` in `runner/src/phases/agents.ts`:
+for each name, field, value, label, visible text, route, selector and Tab or focus order a change
+alters, search every kind of test (unit, integration and browser journeys, with their global
+setup, helpers, fixtures and stubs); a file that asserts, stubs or saves the old behaviour is
+broken by the change and the work must touch it. The planner puts each such file in a step's files
+and adds one line to the plan summary naming the terms searched and the files found, or saying
+none was found. Before it ends an attempt, the builder runs each journey file the plan lists and
+each its own search finds, one file per command (`npx playwright test tests/ui/<file>.spec.ts`)
+with a Bash timeout of 600000 ms, the tool's maximum; a file that still runs past it is run by test
+title. It never runs the whole journey suite or the whole test command in one command, runs a
+journey that fails once again before judging it, and names a file that passes on the retry as
+flaky. It fixes a failing journey whose file the run allows; for one its change breaks and the run
+does not allow, it asks with `out_of_plan`, naming that file and every file the failure depends on
+(a fixture, a global setup), and ends its turn. Its closing paragraph names each journey file run
+with its result and each it could not run, with the reason. The run's `settings.json` still sets
+no `env`, so the Bash limit stays at Claude Code's.
+
 **What the verifier counts as a test having run.** A passing test command is evidence for a test
 inside a suite it runs, once the branch's files show the test exists, whether or not the diff
 changes it; the verifier reads which suites ran from the step lines in the test output
@@ -1183,6 +1201,10 @@ chooses Approve plan and the lines go into the note for the builder ("Goes into 
 builder" group, "Findings put in Note for the builder." announced). Focus moves to the words
 field with the caret at its end. A result of outside findings only offers no Use these findings.
 At the plan gate the lines are fitted by UTF-16 code units, as the board counts an answer's text.
+
+Review plan applies the affected-tests search to the plan: a file the change breaks that no step
+lists is a `missing_file` finding with destination blocker, its evidence the `path:line` where the
+file asserts, stubs or saves the old behaviour.
 
 **Where a next-gate point goes.** At the spec gate with a blocker it joins What to change; with
 no blocker it goes into the Note for the planner (the "Goes into the approval note" group), which
