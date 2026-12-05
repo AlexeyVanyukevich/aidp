@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { AGENTS, LONG_PROOF_FORM, PHASES, TEST_KIND_CHECK } from '../../src/phases/agents.js'
+import {
+  AFFECTED_TESTS_SEARCH,
+  AGENTS,
+  LONG_PROOF_FORM,
+  PHASES,
+  TEST_KIND_CHECK,
+} from '../../src/phases/agents.js'
 import { GENERATED_SUFFIXES, LOCKFILES } from '../../src/pr-diff.js'
 
 // The fake claude calls the board's MCP server directly, past Claude Code's tool lists, so the
@@ -1417,5 +1423,66 @@ describe('the test-kind check', () => {
     ],
   ])('AC5: the review: mode has %s', (_name, clause) => {
     expect(reviewMode()).toContain(clause)
+  })
+})
+
+describe('the affected-tests search', () => {
+  const planMode = (): string =>
+    AGENTS.helper!.prompt.split('\n\n').find((part) => part.startsWith('review_plan:')) ?? ''
+
+  it.each(['browser journeys', 'global setup', 'fixtures', 'stubs', 'Tab'])(
+    'AC1: the paragraph holds %s',
+    (word) => {
+      expect(AFFECTED_TESTS_SEARCH).toContain(word)
+    },
+  )
+  it.each(['tests/ui', 'Playwright', 'playwright'])('AC1: the paragraph names no %s', (word) => {
+    expect(AFFECTED_TESTS_SEARCH).not.toContain(word)
+  })
+  it('AC1: the paragraph is one line', () => {
+    expect(AFFECTED_TESTS_SEARCH).not.toContain('\n')
+  })
+  it.each([
+    ['the planner holds the paragraph', () => AGENTS.planner!.prompt, AFFECTED_TESTS_SEARCH],
+    [
+      'the planner puts each found file in a step',
+      () => AGENTS.planner!.prompt,
+      'put each file the search finds that the change breaks in a step’s files',
+    ],
+    [
+      'the planner names the terms in the summary',
+      () => AGENTS.planner!.prompt,
+      'name the terms searched and the files found',
+    ],
+    ['the builder holds the paragraph', () => AGENTS.builder!.prompt, AFFECTED_TESTS_SEARCH],
+    ['one file per command', () => AGENTS.builder!.prompt, 'one file per command'],
+    ['the command form', () => AGENTS.builder!.prompt, 'npx playwright test'],
+    [
+      'never the whole suite',
+      () => AGENTS.builder!.prompt,
+      'Never run the whole journey suite or the whole test command in one command',
+    ],
+    ['by test title', () => AGENTS.builder!.prompt, 'by test title'],
+    ['the maximum timeout', () => AGENTS.builder!.prompt, '600000'],
+    [
+      'a failing journey is run again',
+      () => AGENTS.builder!.prompt,
+      'A journey that fails once is run again before you judge it',
+    ],
+    ['a flaky file is named', () => AGENTS.builder!.prompt, 'flaky'],
+    [
+      'out_of_plan for a journey file the run does not allow',
+      () => AGENTS.builder!.prompt,
+      'For a failing journey whose file the run does not allow and that your change breaks, call request_approval with kind out_of_plan',
+    ],
+    [
+      'the closing paragraph names each journey file',
+      () => AGENTS.builder!.prompt,
+      'name in your closing paragraph each journey file you ran, with its result',
+    ],
+    ['the review_plan paragraph holds it', planMode, AFFECTED_TESTS_SEARCH],
+    ['a missing_file blocker', planMode, 'a `missing_file` finding with destination blocker'],
+  ])('AC2/AC3/AC5: %s', (_name, get, text) => {
+    expect(get()).toContain(text)
   })
 })
