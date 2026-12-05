@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { keptPlanLine } from '../../src/card/timeline'
 import {
   actionsFor,
+  allowFilesOffered,
   blockText,
   decisionsFor,
   initialTab,
@@ -169,6 +170,7 @@ interface DecisionRow {
   name: string
   state: TaskState
   block_cause: Block['cause'] | null
+  block_stage?: string | null
   plan_to_keep: boolean
   checkpoint: boolean
   approval_current: boolean
@@ -182,7 +184,9 @@ const decisionRows = JSON.parse(
 ) as DecisionRow[]
 
 const blockOf = (row: DecisionRow): Block | null =>
-  row.block_cause === null ? null : { cause: row.block_cause, stage: null }
+  row.block_cause === null
+    ? null
+    : { cause: row.block_cause, stage: (row.block_stage ?? null) as Block['stage'] }
 
 describe('the shared decision table', () => {
   it.each(decisionRows)('$name: decisionsFor', (row) => {
@@ -200,6 +204,7 @@ describe('the shared decision table', () => {
       )
       const found = [
         actions.resume ? 'resume' : null,
+        allowFilesOffered(row.state, blockOf(row)) ? 'allow_files' : null,
         actions.cancel ? 'cancel' : null,
         actions.rerun ? 'rerun_again' : null,
         actions.markDone && row.state === 'failed' ? 'mark_done' : null,

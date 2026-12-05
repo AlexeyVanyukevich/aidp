@@ -291,6 +291,7 @@ export function decisionMode(
 /** The label of the card's own button for each action a stopped run offers. */
 export const ACTION_LABEL: Record<StoppedRunAction, string> = {
   resume: 'Resume',
+  allow_files: 'Allow files',
   cancel: 'Cancel run',
   rerun_again: 'Re-run and plan again',
   rerun_keep: 'Re-run with this plan',
@@ -576,6 +577,7 @@ export function decisionRenderers(
   level: 3 | 4 | 5 = 3,
   onUseInNote?: (result: ReviewResult, picks: FindingPick[]) => void,
   actions?: ReviewActions,
+  onUseFiles?: (files: string[]) => void,
 ): Renderers {
   return {
     review: (result, context) => (
@@ -620,6 +622,23 @@ export function decisionRenderers(
       <>
         <Part title="Why it stopped">{result.why_stopped}</Part>
         <Part title="Suggested action">{ACTION_LABEL[result.action] ?? result.action}</Part>
+        {result.action === 'allow_files' && result.files !== undefined && (
+          <>
+            <p>
+              <strong>Files:</strong>
+            </p>
+            <ul>
+              {result.files.map((file) => (
+                <li key={file}>
+                  <code>{file}</code>
+                </li>
+              ))}
+            </ul>
+            {onUseFiles !== undefined && (
+              <Button onClick={() => onUseFiles(result.files ?? [])}>Use these files</Button>
+            )}
+          </>
+        )}
         <Part title="Why">{result.reasoning}</Part>
         <Part title="Unsure about">{result.unsure}</Part>
       </>

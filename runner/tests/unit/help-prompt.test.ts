@@ -23,6 +23,19 @@ describe('the helper’s instructions for decisions (AC26)', () => {
       name: 'a check says plainly when nothing was produced',
       words: 'saying plainly when nothing was produced',
     },
+    {
+      name: 'a block at tests recommends allow_files for files the change breaks',
+      words:
+        'recommend allow_files, naming those files and the files their failures depend on in files',
+    },
+    {
+      name: 'a block at tests names the files outside the plan that the change breaks',
+      words: 'files outside the plan that the branch’s change breaks',
+    },
+    {
+      name: 'a failure that also happens on the base is fixed on the base',
+      words: 'also happens on the base, recommend a fix on the base, then Resume',
+    },
     { name: 'it reads a decision with get_decision', words: 'Read it with get_decision' },
     { name: 'the question words stay', words: 'Do not change what is asked' },
   ]

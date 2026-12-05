@@ -77,6 +77,50 @@ export function blockText(block: Block, format: TimeFormat = {}): string {
   return 'The question went unanswered for 48 hours. Answer it in Approvals.'
 }
 
+/** Whether the card offers Allow files: a block at the tests stage that a step failed. */
+export function allowFilesOffered(state: TaskState, block: Block | null): boolean {
+  return state === 'blocked' && block?.cause === 'step_failed' && block.stage === 'tests'
+}
+
+/** The reasons the server gives for a refused path, in words. */
+const ALLOW_REASON: Record<string, string> = {
+  blank: 'the path is blank',
+  worktree_root: 'the worktree root is too wide; name a directory ending with /, or the files',
+  absolute: 'the path must be relative to the worktree',
+  outside: 'the path leaves the worktree',
+  directory_without_slash: 'a directory ends with /',
+  env_file: 'a secrets file cannot be allowed',
+  migration: 'a migration cannot be allowed here; undo it in the worktree',
+  too_long: 'the path is longer than 300 characters',
+}
+
+/** The Allow files field's error for a refusal that names `files`. */
+export function allowRefusal(details: Record<string, unknown> | undefined): string | undefined {
+  if (details?.['field'] !== 'files') return undefined
+  const path = typeof details['path'] === 'string' ? details['path'] : ''
+  const reason = typeof details['reason'] === 'string' ? details['reason'] : ''
+  return `${path}: ${ALLOW_REASON[reason] ?? reason.replaceAll('_', ' ')}`
+}
+
+/** The paths in the field: its non-blank lines, trimmed. */
+export const filesOf = (text: string): string[] =>
+  text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '')
+
+/** The sentence that announces an allowance. */
+export const allowedText = (count: number): string =>
+  `Allowed ${count} ${count === 1 ? 'file' : 'files'} for this run. Commit the fix in the worktree, then Resume.`
+
+/** The field's text with each suggested path it does not hold yet added as a line. */
+export function withSuggestedFiles(text: string, files: string[]): string {
+  const held = new Set(filesOf(text))
+  const added = [...new Set(files)].filter((file) => !held.has(file))
+  if (added.length === 0) return text
+  return `${text === '' || text.endsWith('\n') ? text : `${text}\n`}${added.join('\n')}`
+}
+
 /** The state line's actions a card offers besides Move up and Move down. */
 export function actionsFor(
   state: TaskState,

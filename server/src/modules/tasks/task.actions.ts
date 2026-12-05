@@ -2,7 +2,9 @@ import type { Kysely, Transaction } from 'kysely'
 import type { Database } from '../../db/schema.js'
 import { publish } from '../../shared/bus.js'
 import { ConflictError, NotFoundError, ValidationError } from '../../shared/errors.js'
+import { allowPathReason } from '../approvals/allow-path-rules.js'
 import { stopHelps } from '../approvals/help.service.js'
+import { directoriesAmong } from '../mcp/worktree-paths.js'
 import { queueDeliveryRun, queueSpecRun } from '../specs/spec.service.js'
 import { planToKeepFor } from './plan-history.queries.js'
 import { moveFacts, moveTask } from './task.moves.js'
@@ -557,6 +559,82 @@ export async function decideSuggestion(
         .set({ description_md: decision.accept, updated_at: now })
         .where('id', '=', taskId)
         .execute()
+    await publish(trx, { topic: 'task.updated', taskId })
+  })
+}
+
+/** The question an allowance the owner made at a block is recorded under. */
+export const ALLOW_FILES_QUESTION = 'Files the owner allowed while the run was blocked at tests'
+
+/** The longest path an allowance names. */
+const ALLOW_PATH_LIMIT = 300
+
+/**
+ * Allow files: at a delivery block `step_failed` at `tests`, the owner names paths the run may
+ * change. They are recorded as one out-of-plan request, already answered `allow`, so every later
+ * claim of the run carries them. The block, the card and the checkpoint stay as they are.
+ */
+export async function allowFiles(
+  db: Kysely<Database>,
+  taskId: string,
+  files: string[],
+  now: Date,
+): Promise<void> {
+  await db.transaction().execute(async (trx) => {
+    const task = await trx
+      .selectFrom('tasks')
+      .select('state')
+      .where('id', '=', taskId)
+      .forUpdate()
+      .executeTakeFirst()
+    if (task === undefined) throw new NotFoundError('No such task')
+    const run = await trx
+      .selectFrom('runs')
+      .select(['id', 'kind', 'status', 'block', 'worktree_path'])
+      .where('task_id', '=', taskId)
+      .where('kind', 'in', ['spec', 'delivery'])
+      .orderBy('created_at', 'desc')
+      .limit(1)
+      .executeTakeFirst()
+    const block = (run?.block ?? null) as { cause?: string; stage?: string | null } | null
+    if (
+      task.state !== 'blocked' ||
+      run === undefined ||
+      run.kind !== 'delivery' ||
+      run.status !== 'blocked' ||
+      block?.cause !== 'step_failed' ||
+      block.stage !== 'tests'
+    )
+      throw new ConflictError('Files can be allowed only while the run is blocked at tests')
+
+    const entries = [...new Set(files.map((file) => file.trim()))]
+    const directories = directoriesAmong(run.worktree_path, entries)
+    for (const path of entries) {
+      const reason =
+        path.length > ALLOW_PATH_LIMIT
+          ? 'too_long'
+          : allowPathReason(path, (p) => directories.has(p))
+      if (reason !== null)
+        throw new ValidationError(`${path}: ${reason}`, { field: 'files', path, reason })
+    }
+    await trx
+      .insertInto('approval_requests')
+      .values({
+        run_id: run.id,
+        phase_id: null,
+        kind: 'out_of_plan',
+        question: ALLOW_FILES_QUESTION,
+        options: '[]',
+        recommendation: null,
+        context_md: null,
+        status: 'answered',
+        answer: JSON.stringify({ option_id: 'allow' }),
+        checkpoint: null,
+        files: JSON.stringify(entries),
+        created_at: now,
+        answered_at: now,
+      })
+      .execute()
     await publish(trx, { topic: 'task.updated', taskId })
   })
 }

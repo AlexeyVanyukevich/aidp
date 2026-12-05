@@ -18,6 +18,7 @@ interface Row {
   name: string
   state: TaskState
   block_cause: BlockCause | null
+  block_stage?: string
   plan_to_keep: boolean
   checkpoint: boolean
   approval_current: boolean
@@ -34,6 +35,7 @@ const rows = JSON.parse(
 const factsOf = (row: Row): DecisionFacts => ({
   taskState: row.state,
   blockCause: row.block_cause,
+  blockStage: row.block_stage ?? null,
   planToKeep: row.plan_to_keep,
   checkpoint: row.checkpoint,
   approvalCurrent: row.approval_current,
@@ -66,6 +68,7 @@ describe('the decision rules, on the shared table', () => {
 const base: SubjectFacts = {
   taskState: 'spec_review',
   blockCause: null,
+  blockStage: null,
   planToKeep: false,
   checkpoint: false,
   approvalCurrent: false,

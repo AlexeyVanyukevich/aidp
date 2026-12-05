@@ -105,6 +105,11 @@ export function classifyTestRun(run: Pick<TestRun, 'exitCode' | 'timedOut'>): Te
 const REPORT_CHARS = 20_000
 const BLOCK_CHARS = 4_096
 
+const OUT_OF_PLAN_ASK =
+  "If a failing file is outside the plan and your change breaks it, call `request_approval` with kind `out_of_plan`, naming that file and any file its failure depends on (a fixture, a global setup), then end your turn. Without an allowance, change only the plan's files."
+const OUT_OF_PLAN_OTHER =
+  'If the failure is not caused by your change, say so in your summary and change nothing for it.'
+
 /** The report the next Build reads when the test command failed. */
 export function testCommandReport(
   command: string,
@@ -121,19 +126,20 @@ export function testCommandReport(
     run.output.slice(-REPORT_CHARS),
     '',
     "Make the command pass and commit, changing only the plan's files.",
-    "If the failure is not in the plan's files, say so in your summary and change nothing for it.",
+    OUT_OF_PLAN_ASK,
+    OUT_OF_PLAN_OTHER,
     '',
   ].join('\n')
 }
 
 /** The text a Build reads when the report file is missing. */
 export function testCommandReportFallback(command: string): string {
-  return `The test command \`${command}\` failed, so nothing was verified. Make it pass and commit, changing only the plan's files. If the failure is not in the plan's files, say so in your summary and change nothing for it.`
+  return `The test command \`${command}\` failed, so nothing was verified. Make it pass and commit, changing only the plan's files. ${OUT_OF_PLAN_ASK} ${OUT_OF_PLAN_OTHER}`
 }
 
 /** The instruction that ends every block the test command's result makes. */
 export function fixInstruction(o: { worktree: string; command: string; base: string }): string {
-  return `In ${o.worktree}, make \`${o.command}\` pass and commit the fix, then Resume. A failure in a file outside the plan is fixed on the base branch instead: push the fix to \`origin/${o.base}\`, then Resume, and the tests stage rebases the branch onto it before the command runs. Only committed work is tested: Resume undoes uncommitted changes first, and a path outside the plan committed in the worktree fails the files gate, which ends the run on attempt 3 or later.`
+  return `In ${o.worktree}, make \`${o.command}\` pass and commit the fix, then Resume. A failing file outside the plan that this branch breaks is first allowed with Allow files on this card, then fixed and committed in the worktree, then Resume. Only a failure that also happens on the base is fixed on the base branch: push the fix to \`origin/${o.base}\`, then Resume, and the tests stage rebases the branch onto it before the command runs. Only committed work is tested: Resume undoes uncommitted changes first, and a committed path the run does not allow blocks the run at the files gate.`
 }
 
 export const OUTSIDE_CAUSE =

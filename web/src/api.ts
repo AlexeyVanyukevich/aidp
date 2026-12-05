@@ -118,6 +118,9 @@ export const api = {
       | 'rephrase'
       | 'cancel-rephrase',
   ) => request<TaskView>('POST', `/api/tasks/${id}/actions/${action}`),
+  /** Allow files: paths the run may change, while it is blocked at the tests stage. */
+  allowFiles: (id: string, files: string[]) =>
+    request<TaskView>('POST', `/api/tasks/${id}/actions/allow-files`, { files }),
   /** Applies the suggested title, as the owner edited it. */
   acceptTitle: (id: string, title: string) =>
     request<TaskView>('POST', `/api/tasks/${id}/actions/accept-title`, { title }),
