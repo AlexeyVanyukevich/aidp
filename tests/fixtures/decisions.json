@@ -132,6 +132,45 @@
     "has_pull_request": false
   },
   {
+    "name": "Blocked, step failed at tests, checkpoint",
+    "state": "blocked",
+    "block_cause": "step_failed",
+    "block_stage": "tests",
+    "plan_to_keep": false,
+    "checkpoint": true,
+    "approval_current": false,
+    "offered": ["stopped_run"],
+    "stopped_run_actions": ["resume", "allow_files", "cancel"],
+    "recommendable_actions": ["resume", "allow_files", "cancel"],
+    "has_pull_request": false
+  },
+  {
+    "name": "Blocked, step failed at tests, no checkpoint",
+    "state": "blocked",
+    "block_cause": "step_failed",
+    "block_stage": "tests",
+    "plan_to_keep": false,
+    "checkpoint": false,
+    "approval_current": false,
+    "offered": ["stopped_run"],
+    "stopped_run_actions": ["resume", "allow_files", "cancel"],
+    "recommendable_actions": ["allow_files", "cancel"],
+    "has_pull_request": false
+  },
+  {
+    "name": "Blocked, step failed at push",
+    "state": "blocked",
+    "block_cause": "step_failed",
+    "block_stage": "push",
+    "plan_to_keep": false,
+    "checkpoint": true,
+    "approval_current": false,
+    "offered": ["stopped_run"],
+    "stopped_run_actions": ["resume", "cancel"],
+    "recommendable_actions": ["resume", "cancel"],
+    "has_pull_request": false
+  },
+  {
     "name": "Blocked, no checkpoint",
     "state": "blocked",
     "block_cause": "runner_lost",

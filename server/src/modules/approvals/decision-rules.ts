@@ -33,6 +33,7 @@ export type CardDecision = Exclude<Decision, 'question'>
 /** The actions the card offers a stopped run. */
 export const STOPPED_RUN_ACTIONS = [
   'resume',
+  'allow_files',
   'cancel',
   'rerun_again',
   'rerun_keep',
@@ -45,6 +46,8 @@ export type StoppedRunAction = (typeof STOPPED_RUN_ACTIONS)[number]
 export interface DecisionFacts {
   taskState: TaskState
   blockCause: BlockCause | null
+  /** The stage the block is at, null when there is no block. */
+  blockStage: string | null
   /** A plan a Re-run could keep. */
   planToKeep: boolean
   /** Whether the stopped run left a checkpoint to resume from. */
@@ -84,8 +87,13 @@ export function offered(decision: Decision, facts: DecisionFacts): boolean {
 
 /** The actions the card offers a stopped run, in the order of its buttons. */
 export function stoppedRunActions(facts: DecisionFacts): StoppedRunAction[] {
-  if (facts.taskState === 'blocked')
-    return facts.blockCause === 'approval_expired' ? ['cancel'] : ['resume', 'cancel']
+  if (facts.taskState === 'blocked') {
+    if (facts.blockCause === 'approval_expired') return ['cancel']
+    // A file the branch breaks outside the plan can be allowed only at a block at the tests stage.
+    return facts.blockCause === 'step_failed' && facts.blockStage === 'tests'
+      ? ['resume', 'allow_files', 'cancel']
+      : ['resume', 'cancel']
+  }
   if (facts.taskState === 'failed')
     return [
       'rerun_again',
