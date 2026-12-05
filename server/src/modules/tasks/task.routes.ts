@@ -10,6 +10,7 @@ import { ProjectRepository } from '../projects/project.repository.js'
 import { RunRepository } from '../runs/run.repository.js'
 import {
   ACTIONS,
+  allowFiles,
   cancelRephrase,
   decideSuggestion,
   decideTitle,
@@ -32,6 +33,11 @@ import {
   TaskParams,
 } from './task.schemas.js'
 import { TaskService } from './task.service.js'
+
+const AllowFilesBody = Type.Object(
+  { files: Type.Array(Type.String(), { minItems: 1, maxItems: 50 }) },
+  { additionalProperties: false },
+)
 
 const SendBackBody = Type.Object(
   { note: Type.String({ maxLength: 4_000 }), help_id: Type.Optional(Uuid) },
@@ -120,6 +126,15 @@ export function registerTasks(instance: FastifyInstance): void {
       const { note, help_id: helpId } = request.body
       if (note.trim() === '') throw new ValidationError('Say what to change', { field: 'note' })
       await helpActions.sendBack(request.params.id, helpId ?? null, note)
+      return service.get(request.params.id)
+    },
+  )
+
+  app.post(
+    '/api/tasks/:id/actions/allow-files',
+    { schema: { params: TaskParams, body: AllowFilesBody } },
+    async (request) => {
+      await allowFiles(app.db, request.params.id, request.body.files, app.clock())
       return service.get(request.params.id)
     },
   )

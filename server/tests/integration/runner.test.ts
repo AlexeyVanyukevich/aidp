@@ -646,6 +646,51 @@ describe('claiming resumes and cleanups', () => {
     expect((await claim()).json()).toEqual({ work: null })
   })
 
+  it('hands over files the owner allowed while the run was blocked at tests, and a continuing run inherits them', async () => {
+    const run = await seedRunningRun(db(), { projectKey: 'PAY' })
+    await db()
+      .updateTable('runs')
+      .set({
+        status: 'blocked',
+        block: JSON.stringify({ cause: 'step_failed', stage: 'tests' }),
+        checkpoint: JSON.stringify({ ...CHECKPOINT(run.phaseId, run.sessionId), stage: 'tests' }),
+      })
+      .where('id', '=', run.runId)
+      .execute()
+    await db().updateTable('tasks').set({ state: 'blocked' }).where('id', '=', run.taskId).execute()
+    const file = 'tests/ui/global-setup.ts'
+    const allowed = await act(run.taskId, 'allow-files', { files: [file] })
+    expect(allowed.statusCode).toBe(200)
+    expect((await act(run.taskId, 'resume')).statusCode).toBe(200)
+    const work = (await claim()).json().work
+    expect(work).toMatchObject({ kind: 'resume', allowed_files: [file] })
+
+    await db()
+      .updateTable('runs')
+      .set({ status: 'succeeded', queued_at: null })
+      .where('id', '=', run.runId)
+      .execute()
+    await db().updateTable('tasks').set({ state: 'ready' }).where('id', '=', run.taskId).execute()
+    await db()
+      .insertInto('runs')
+      .values({
+        task_id: run.taskId,
+        kind: 'delivery',
+        number: 2,
+        spec_version: 1,
+        status: 'queued',
+        queued_at: at(2),
+        continues_run: 1,
+        branch: 'board/PAY-1',
+        pr_number: 7,
+      })
+      .execute()
+    expect((await claim()).json().work).toMatchObject({
+      kind: 'start',
+      allowed_files: [file],
+    })
+  })
+
   it('hands over the approved migrations, also as allowed files; a refused one is in neither', async () => {
     const { runId, phaseId } = await queuedResume()
     const ask = (path: string, option_id: string, context_md = 'code', answered_at = now) =>
