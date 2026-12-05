@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
 import { buildTestApp, closeTestDb, getTestDb, resetDb, TEST_RUNNER_KEY } from './helpers.js'
@@ -10,6 +13,8 @@ import {
   seedTitleRun,
 } from './fixtures.js'
 import { openApproval } from '../../src/modules/approvals/approval.service.js'
+import { readSubjectFacts } from '../../src/modules/approvals/help.service.js'
+import { stoppedRunActions } from '../../src/modules/approvals/decision-rules.js'
 import type { BlockCause } from '../../src/shared/vocabulary.js'
 
 let app: FastifyInstance
@@ -646,6 +651,111 @@ const titleRuns = (taskId: string) =>
     .execute()
 const task = (taskId: string) =>
   getTestDb().selectFrom('tasks').selectAll().where('id', '=', taskId).executeTakeFirstOrThrow()
+
+describe('Allow files', () => {
+  const FILE = 'tests/ui/global-setup.ts'
+  /** A delivery run blocked `step_failed` at `stage`, whose worktree holds `tests/ui/`. */
+  async function blockedAt(stage: string, state: 'blocked' | 'failed' | 'review' = 'blocked') {
+    const seeded = await seedQueuedRun(db(), { state })
+    const worktree = mkdtempSync(join(tmpdir(), 'aidp-allow-'))
+    mkdirSync(join(worktree, 'tests', 'ui'), { recursive: true })
+    await db()
+      .updateTable('runs')
+      .set({
+        status: state === 'blocked' ? 'blocked' : 'failed',
+        worktree_path: worktree,
+        block: state === 'blocked' ? JSON.stringify({ cause: 'step_failed', stage }) : null,
+      })
+      .where('id', '=', seeded.runId)
+      .execute()
+    return seeded
+  }
+  const requests = (runId: string) =>
+    db().selectFrom('approval_requests').selectAll().where('run_id', '=', runId).execute()
+  const allow = (taskId: string, files: unknown, extra: object = {}) =>
+    post(taskId, 'allow-files', { files, ...extra })
+
+  it('records one answered out_of_plan request, trimmed and deduplicated, and leaves the block', async () => {
+    const { taskId, runId } = await blockedAt('tests')
+    const response = await allow(taskId, [` ${FILE} `, FILE])
+    expect(response.statusCode).toBe(200)
+    expect(await requests(runId)).toMatchObject([
+      {
+        kind: 'out_of_plan',
+        status: 'answered',
+        phase_id: null,
+        files: [FILE],
+        answer: { option_id: 'allow' },
+        question: 'Files the owner allowed while the run was blocked at tests',
+      },
+    ])
+    expect((await taskRow(taskId)).state).toBe('blocked')
+    expect(await run(runId)).toMatchObject({
+      status: 'blocked',
+      block: { cause: 'step_failed', stage: 'tests' },
+    })
+  })
+
+  const BAD_BODIES: [string, unknown][] = [
+    ['an extra field', { files: [FILE], more: 1 }],
+    ['an empty list', { files: [] }],
+    ['51 entries', { files: Array.from({ length: 51 }, (_, i) => `a/${i}.ts`) }],
+  ]
+  it.each(BAD_BODIES)('answers 400 for %s and records nothing', async (_name, payload) => {
+    const { taskId, runId } = await blockedAt('tests')
+    const response = await post(taskId, 'allow-files', payload)
+    expect(response.statusCode).toBe(400)
+    expect(response.json().error).toBe('validation_error')
+    expect(await requests(runId)).toEqual([])
+  })
+
+  it.each([
+    ['a block at push', 'push', 'blocked'],
+    ['a Failed task', 'tests', 'failed'],
+    ['a task in Review', 'tests', 'review'],
+  ] as const)('answers 409 for %s and records nothing', async (_name, stage, state) => {
+    const { taskId, runId } = await blockedAt(stage, state)
+    const response = await allow(taskId, [FILE])
+    expect(response.statusCode).toBe(409)
+    expect(response.json().error).toBe('conflict')
+    expect(await requests(runId)).toEqual([])
+  })
+
+  const PATH_ROWS: { path: string; reason: string | null }[] = [
+    { path: '/etc/passwd', reason: 'absolute' },
+    { path: '../x', reason: 'outside' },
+    { path: '.', reason: 'worktree_root' },
+    { path: '/', reason: 'worktree_root' },
+    { path: 'tests/ui', reason: 'directory_without_slash' },
+    { path: '.env.local', reason: 'env_file' },
+    { path: 'server/src/db/migrations/020_x.ts', reason: 'migration' },
+    { path: '   ', reason: 'blank' },
+    { path: 'server/src/db/migrations/index.ts', reason: null },
+    { path: 'tests/ui/', reason: null },
+  ]
+  it.each(PATH_ROWS)('$path: $reason', async ({ path, reason }) => {
+    const { taskId, runId } = await blockedAt('tests')
+    const response = await allow(taskId, [path])
+    if (reason === null) {
+      expect(response.statusCode).toBe(200)
+      expect(await requests(runId)).toHaveLength(1)
+      return
+    }
+    expect(response.statusCode).toBe(400)
+    expect(response.json()).toMatchObject({
+      error: 'validation_error',
+      details: { field: 'files', reason },
+    })
+    expect(await requests(runId)).toEqual([])
+  })
+
+  it('makes the decision facts of a card blocked at tests offer allow_files', async () => {
+    const { taskId } = await blockedAt('tests')
+    const facts = await readSubjectFacts(db(), taskId)
+    expect(facts.blockStage).toBe('tests')
+    expect(stoppedRunActions(facts)).toContain('allow_files')
+  })
+})
 
 describe('Rephrase title', () => {
   it.each(['backlog', 'spec_review'] as const)(
