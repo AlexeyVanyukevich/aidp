@@ -39,7 +39,19 @@ import {
   type PrReviewResult,
   type RerunPick,
 } from './approvals'
-import { actionsFor, blockText, decisionsFor, initialTab, stateAnnouncement } from './blocks'
+import {
+  actionsFor,
+  allowedText,
+  allowFilesOffered,
+  allowRefusal,
+  blockText,
+  decisionsFor,
+  filesOf,
+  initialTab,
+  stateAnnouncement,
+  withSuggestedFiles,
+} from './blocks'
+import { AllowFilesForm } from './AllowFilesForm'
 import { decisionMode, decisionRenderers, HelpButtons, HelpResults } from './HelpPanel'
 import { CostTab } from './CostTab'
 import { PlanTab } from './PlanTab'
@@ -286,6 +298,55 @@ export function CardDrawer() {
       },
     })
   }
+  // Allow files, at a block at the tests stage: the paths the owner names, one per line.
+  const [allowText, setAllowText] = useState('')
+  const [allowError, setAllowError] = useState<string | undefined>()
+  const allowField = useRef<HTMLTextAreaElement>(null)
+  const resumeButton = useRef<HTMLButtonElement>(null)
+  const allow = useMutation({
+    mutationFn: (files: string[]) => api.allowFiles(taskId, files),
+    onMutate: () => {
+      setProblem(undefined)
+      setAllowError(undefined)
+    },
+    onSuccess: (_task, files) => {
+      setAllowText('')
+      announceAgain(allowedText(files.length))
+      resumeButton.current?.focus()
+    },
+    onError: (error) => {
+      const text =
+        error instanceof ApiError && error.code === 'validation_error'
+          ? allowRefusal(error.details)
+          : undefined
+      if (text === undefined) fail(error)
+      else {
+        setAllowError(text)
+        allowField.current?.focus()
+      }
+    },
+    onSettled: refresh,
+  })
+  const askAllow = () => {
+    const files = filesOf(allowText)
+    if (files.length === 0) {
+      setAllowError('Name at least one file')
+      allowField.current?.focus()
+      return
+    }
+    allow.mutate(files)
+  }
+  /** Use these files: the suggested paths join the field; nothing is sent. */
+  const useSuggestedFiles = (files: string[]) => {
+    const next = withSuggestedFiles(allowText, files)
+    flushSync(() => {
+      setAllowText(next)
+      setAllowError(undefined)
+    })
+    allowField.current?.focus()
+    allowField.current?.setSelectionRange(next.length, next.length)
+    announceAgain('The suggested files are in Files to allow.')
+  }
   const act = useMutation({
     mutationFn: (action: 'cancel' | 'resume') => api.action(taskId, action),
     onMutate: () => setProblem(undefined),
@@ -433,6 +494,19 @@ export function CardDrawer() {
                       <pre>{t.block.output}</pre>
                     </details>
                   )}
+                  {allowFilesOffered(t.state, t.block) && (
+                    <AllowFilesForm
+                      value={allowText}
+                      error={allowError}
+                      field={allowField}
+                      busy={allow.isPending}
+                      onChange={(value) => {
+                        setAllowText(value)
+                        setAllowError(undefined)
+                      }}
+                      onAllow={askAllow}
+                    />
+                  )}
                 </div>
               )}
               {t.draft_failure !== null && (
@@ -455,6 +529,7 @@ export function CardDrawer() {
                 )}
                 {offered.resume && (
                   <Button
+                    ref={resumeButton}
                     variant="primary"
                     busy={act.isPending}
                     onClick={() =>
@@ -549,7 +624,14 @@ export function CardDrawer() {
                       ...(decisions.includes('mark_done') ? [check] : []),
                       ...(decisions.includes('stopped_run') ? [recommend] : []),
                     ]}
-                    renderers={decisionRenderers(check.state.subject?.spec_version ?? null)}
+                    renderers={decisionRenderers(
+                      check.state.subject?.spec_version ?? null,
+                      undefined,
+                      3,
+                      undefined,
+                      undefined,
+                      allowFilesOffered(t.state, t.block) ? useSuggestedFiles : undefined,
+                    )}
                   />
                 </div>
               )}
