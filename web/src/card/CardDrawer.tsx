@@ -777,7 +777,7 @@ function TestCommandChoice({
     <>
       <Field
         label="Test command"
-        hint="Project default follows the project if its default changes; a named command does not. A run that has started keeps the command it started with."
+        hint="Project default follows the project if its default changes; a named command does not. A run that has started keeps the command it started with, unless it stopped because that command does not exist; Resume then takes the command chosen here."
       >
         <Select value={task.test_command_id ?? ''} onChange={(e) => change(e.target.value)}>
           <option value="">{`Project default (${fallback?.name ?? 'tests'})`}</option>

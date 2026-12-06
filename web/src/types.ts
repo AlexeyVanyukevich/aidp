@@ -96,8 +96,11 @@ export type ApprovalKind =
 export type ApprovalStatus = 'open' | 'answered' | 'expired' | 'withdrawn'
 export type Stage = 'prepare' | 'spec' | 'plan' | 'build' | 'tests' | 'verify' | 'push' | 'pr'
 export interface Block {
-  cause: 'runner_lost' | 'step_failed' | 'runner_stopped' | 'approval_expired' | 'refused'
+  cause:
+    'runner_lost' | 'step_failed' | 'runner_stopped' | 'approval_expired' | 'refused' | 'cannot_run'
   stage: Stage | null
+  /** A `cannot_run` block: what the run could not find. */
+  missing?: 'prerequisite' | 'command'
   command?: string
   output?: string
   /** A `refused` block: something outside the run refused it. */

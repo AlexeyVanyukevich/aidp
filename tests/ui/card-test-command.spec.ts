@@ -40,7 +40,7 @@ test('the test command is chosen on the card, saved at once, and offers new comm
   await page.goto(appUrl(`/p/${key}/${task}`))
   const select = page.getByRole('combobox', { name: 'Test command' })
   await expect(select).toHaveAccessibleDescription(
-    'Project default follows the project if its default changes; a named command does not. A run that has started keeps the command it started with.',
+    'Project default follows the project if its default changes; a named command does not. A run that has started keeps the command it started with, unless it stopped because that command does not exist; Resume then takes the command chosen here.',
   )
   await expect(select.locator('option')).toHaveText(['Project default (tests)', 'tests', 'unit'])
 

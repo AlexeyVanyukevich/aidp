@@ -373,3 +373,53 @@ describe('blockText for a refused block', () => {
     ).toBe('PAY-1 is now in Blocked.')
   })
 })
+
+describe('a block for a test command that cannot run', () => {
+  interface Row {
+    name: string
+    missing: 'prerequisite' | 'command'
+    text: string
+  }
+  const ROWS: Row[] = [
+    {
+      name: 'a missing prerequisite',
+      missing: 'prerequisite',
+      text: 'The test command `npm test` could not run during the tests: Docker is not installed. Fix this machine, then Resume.',
+    },
+    {
+      name: 'a missing command',
+      missing: 'command',
+      text: 'The test command `npm test` does not exist in this repository: Docker is not installed. Change the test command, then Resume.',
+    },
+  ]
+  const blockFor = (missing: Row['missing'], stage: Block['stage'] = 'tests'): Block => ({
+    cause: 'cannot_run',
+    stage,
+    missing,
+    command: 'npm test',
+    message: 'Docker is not installed.',
+    output: 'o',
+  })
+
+  it.each(ROWS)('blockText for $name', ({ missing, text }) => {
+    expect(blockText(blockFor(missing))).toBe(text)
+  })
+  it('offers no Allow files, only Resume and Cancel', () => {
+    const block = blockFor('prerequisite')
+    expect(allowFilesOffered('blocked', block)).toBe(false)
+    expect(actionsFor('blocked', block)).toMatchObject({ resume: true, cancel: true })
+  })
+  it.each(ROWS)('announces a move to Blocked for $name with the block’s text', ({ missing }) => {
+    const block = blockFor(missing)
+    expect(
+      stateAnnouncement({
+        key: 'PAY-1',
+        from: 'running',
+        to: 'blocked',
+        latestVersion: null,
+        draftFailure: null,
+        block,
+      }),
+    ).toBe(`PAY-1 is now in Blocked. ${blockText(block)}`)
+  })
+})
