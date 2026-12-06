@@ -208,6 +208,7 @@ export const BLOCK_CAUSES = [
   'runner_stopped',
   'approval_expired',
   'refused',
+  'cannot_run',
 ] as const
 export type BlockCause = (typeof BLOCK_CAUSES)[number]
 
@@ -268,9 +269,15 @@ export const REFUSAL_KINDS = [
 export type RefusalKind = (typeof REFUSAL_KINDS)[number]
 export const REFUSAL_WINDOWS = ['five_hour', 'seven_day'] as const
 
+/** What a `cannot_run` block says is missing: a machine prerequisite, or the test command itself. */
+export const CANNOT_RUN_MISSING = ['prerequisite', 'command'] as const
+export type CannotRunMissing = (typeof CANNOT_RUN_MISSING)[number]
+
 export interface Block {
   cause: BlockCause
   stage: Stage | null
+  /** A `cannot_run` block: what the run could not find. */
+  missing?: CannotRunMissing
   command?: string
   output?: string
   /** A `refused` block: something outside the run refused it. */
