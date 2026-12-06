@@ -300,8 +300,13 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
   }
 
   const block = async (
-    cause: 'step_failed' | 'runner_stopped',
-    detail: { command?: string; output?: string } = {},
+    cause: 'step_failed' | 'runner_stopped' | 'cannot_run',
+    detail: {
+      command?: string
+      output?: string
+      missing?: 'prerequisite' | 'command'
+      message?: string
+    } = {},
   ): Promise<never> => {
     await checkpoint()
     await send('error', { payload: { blocks: true, cause, stage: state.stage, ...detail } })

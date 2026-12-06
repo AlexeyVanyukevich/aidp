@@ -59,6 +59,8 @@ import {
   type RunDeps,
 } from './run-steps.js'
 import { ApiError } from './api.js'
+import { childEnv } from './child-env.js'
+import type { CheckTestCommand } from './command-check.js'
 import { REMINDER_TEXT, verifyFailedReason } from './failure-reason.js'
 import { linkedForHandoff, removeLinked } from './linked.js'
 import { newEvent } from './sink.js'
@@ -68,6 +70,8 @@ import {
   failedBlockOutput,
   fixInstruction,
   notPassedBlockOutput,
+  missingPrerequisite,
+  prerequisiteBlockOutput,
   refusalInTestOutput,
   testCommandReport,
   testCommandReportFallback,
@@ -80,9 +84,12 @@ export { INTERRUPTED, type Outcome, type Phases } from './run-steps.js'
 
 export interface DeliveryDeps extends RunDeps {
   runTests: typeof runTestCommand
+  checkCommand: CheckTestCommand
 }
 
 const MAX_ATTEMPTS = 3
+const CHANGE_COMMAND =
+  "Change this task's test command on its card, or the project's in Settings, then Resume. Resume takes the task's chosen command, else the project's default, and checks it again."
 /** Only a failed Verify on attempt 3 may start attempt 4, and only after a Build the runner started. */
 const RUNNER_CAUSES: readonly string[] = [
   'test_command',
@@ -271,6 +278,15 @@ export async function carryOut(
     // Claude Code's own refusal in the output is no failure of the code: no report, no Build.
     const refusal = verdict === 'failed' ? refusalInTestOutput(result.output) : null
     if (refusal !== null) return steps.blockRefused(refusal, 'tests')
+    // A machine that lacks Docker or Chromium is no failure of the code: no report, no Build.
+    const lacking = verdict === 'failed' ? missingPrerequisite(result.output) : null
+    if (lacking !== null)
+      return steps.block('cannot_run', {
+        missing: 'prerequisite',
+        command,
+        message: lacking,
+        output: prerequisiteBlockOutput(result.output),
+      })
     if (verdict === 'failed' && state.attempt < MAX_ATTEMPTS) {
       writeFileSync(join(runDir, TEST_COMMAND_REPORT), testCommandReport(command, result))
       nextAttempt(TEST_COMMAND)
@@ -695,6 +711,19 @@ export async function carryOut(
           await steps.runSetup(project.setup_command, undefined, project.base_branch)
           // What setup left in the worktree is the runner's doing, not the builder's.
           writeExcluded(runDir, project.setup_command === null ? [] : await uncommitted())
+          // A command that cannot exist is no failure of the code: no Plan, no Build.
+          const missing = await deps.checkCommand(
+            project.test_command,
+            worktree,
+            childEnv(process.env),
+          )
+          if (missing !== null)
+            await steps.block('cannot_run', {
+              missing: 'command',
+              command: project.test_command,
+              message: missing.message,
+              output: [missing.message, CHANGE_COMMAND].join('\n'),
+            })
           state.stage = kept === null ? 'plan' : 'build'
           if (kept !== null) await allowPlanFiles()
           state.attempt = 1

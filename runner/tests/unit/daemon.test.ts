@@ -99,6 +99,7 @@ function setUp(options: {
       git: h.deps.git,
       phases: h.deps.phases,
       runTests: h.deps.runTests!,
+      checkCommand: h.deps.checkCommand!,
       keepAwake,
       clock,
       fingerprint: () => {
