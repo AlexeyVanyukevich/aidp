@@ -291,6 +291,63 @@ describe('Resume', () => {
     },
   )
 
+  describe('a run whose test command was fixed at its first claim', () => {
+    /** A blocked run with `blockJson`, fixed to `npm test`, whose task has chosen `./run check`. */
+    async function fixedAt(block: object) {
+      const seeded = await blocked('step_failed')
+      await db()
+        .updateTable('runs')
+        .set({ block: JSON.stringify(block), test_command: 'npm test' })
+        .where('id', '=', seeded.runId)
+        .execute()
+      const { project_id: projectId } = await db()
+        .selectFrom('tasks')
+        .select('project_id')
+        .where('id', '=', seeded.taskId)
+        .executeTakeFirstOrThrow()
+      const { id } = await db()
+        .insertInto('project_test_commands')
+        .values({ project_id: projectId, name: 'full', command: './run check' })
+        .returning('id')
+        .executeTakeFirstOrThrow()
+      await db()
+        .updateTable('tasks')
+        .set({ test_command_id: id })
+        .where('id', '=', seeded.taskId)
+        .execute()
+      return seeded
+    }
+    const CANNOT = {
+      cause: 'cannot_run',
+      stage: 'prepare',
+      command: 'npm test',
+      message: 'm',
+      output: 'o',
+    }
+
+    it('AC12: Resume of a missing command takes the chosen command, and the claim carries it', async () => {
+      const { taskId, runId } = await fixedAt({ ...CANNOT, missing: 'command' })
+      expect((await act(taskId, 'resume')).statusCode).toBe(200)
+      expect((await run(runId)).test_command).toBe('./run check')
+      const claimed = await app.inject({
+        method: 'POST',
+        url: '/api/runner/claim',
+        headers: { authorization: `Bearer ${TEST_RUNNER_KEY}` },
+        payload: { runner_id: 'r1', wait_ms: 0 },
+      })
+      expect(claimed.json().work.run.project.test_command).toBe('./run check')
+    })
+
+    it.each([
+      ['a failed step', { cause: 'step_failed', stage: 'tests', command: 'npm test', output: 'o' }],
+      ['a missing prerequisite', { ...CANNOT, stage: 'tests', missing: 'prerequisite' }],
+    ])('AC13: Resume of %s leaves the run’s command', async (_name, block) => {
+      const { taskId, runId } = await fixedAt(block)
+      expect((await act(taskId, 'resume')).statusCode).toBe(200)
+      expect((await run(runId)).test_command).toBe('npm test')
+    })
+  })
+
   it('refuses a card blocked by an unanswered question: answering it resumes the run', async () => {
     const { taskId } = await blocked('approval_expired')
     expect((await act(taskId, 'resume')).statusCode).toBe(409)
@@ -746,6 +803,20 @@ describe('Allow files', () => {
       error: 'validation_error',
       details: { field: 'files', reason },
     })
+    expect(await requests(runId)).toEqual([])
+  })
+
+  it('AC14: answers 409 for a cannot_run block at tests and records nothing', async () => {
+    const { taskId, runId } = await blockedAt('tests')
+    await db()
+      .updateTable('runs')
+      .set({
+        block: JSON.stringify({ cause: 'cannot_run', stage: 'tests', missing: 'prerequisite' }),
+      })
+      .where('id', '=', runId)
+      .execute()
+    const response = await allow(taskId, [FILE])
+    expect(response.statusCode).toBe(409)
     expect(await requests(runId)).toEqual([])
   })
 
