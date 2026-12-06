@@ -1,0 +1,110 @@
+import { spawn } from 'node:child_process'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+
+/** What the static check found: the command cannot exist in the worktree. */
+export interface MissingCommand {
+  message: string
+}
+
+export type CheckTestCommand = (
+  command: string,
+  worktree: string,
+  env: NodeJS.ProcessEnv,
+) => Promise<MissingCommand | null>
+
+const RESERVED = new Set([
+  'if',
+  'then',
+  'else',
+  'elif',
+  'fi',
+  'case',
+  'esac',
+  'for',
+  'while',
+  'until',
+  'do',
+  'done',
+  'in',
+  'function',
+  'select',
+  'time',
+  '[[',
+  ']]',
+  '{',
+  '}',
+  '!',
+])
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
+const QUOTING = /['"$`\\]/
+const OPERATORS = /[;&|<>]/
+const WORKSPACE_FLAGS = new Set(['--workspaces', '-ws', '--workspace', '-w', '--prefix', '-C'])
+
+/** A word cut at the first shell operator, so `./check&&echo` is `./check`. */
+const cut = (word: string): string => word.split(OPERATORS)[0] ?? ''
+
+/** True when `command -v` finds the word. The word is an argument, never part of the script. */
+function resolves(word: string, cwd: string, env: NodeJS.ProcessEnv): Promise<boolean> {
+  return new Promise((resolve) => {
+    const child = spawn('sh', ['-c', 'command -v -- "$1"', 'sh', word], {
+      cwd,
+      env,
+      stdio: 'ignore',
+    })
+    child.on('error', () => resolve(false))
+    child.on('close', (code) => resolve(code === 0))
+  })
+}
+
+async function hasScript(worktree: string, name: string): Promise<boolean> {
+  try {
+    const parsed: unknown = JSON.parse(await readFile(join(worktree, 'package.json'), 'utf8'))
+    if (typeof parsed !== 'object' || parsed === null || !('scripts' in parsed)) return false
+    const scripts = parsed.scripts
+    return typeof scripts === 'object' && scripts !== null && Object.hasOwn(scripts, name)
+  } catch {
+    return false
+  }
+}
+
+/** The script an `npm` command names, or null when the command is not one the check reads. */
+function npmScript(words: string[]): string | null {
+  const second = cut(words[1] ?? '')
+  if (second === 'test' || second === 't') return 'test'
+  if (second !== 'run' && second !== 'run-script') return null
+  const third = words[2]
+  if (third === undefined || third.startsWith('-')) return null
+  const name = cut(third)
+  return name === '' ? null : name
+}
+
+/**
+ * Whether the run's test command can exist in the worktree, decided without running it: its
+ * first word must resolve with `command -v`, and an `npm test` or `npm run <name>` must name a
+ * script of the worktree's package.json. A command whose shape the check cannot read passes.
+ */
+export const checkTestCommand: CheckTestCommand = async (command, worktree, env) => {
+  const words = command.trim().split(/\s+/)
+  const first = words[0] ?? ''
+  if (first === '') return null
+  if (ASSIGNMENT.test(first) || /^[({!]/.test(first) || RESERVED.has(first) || QUOTING.test(first))
+    return null
+  const word = cut(first)
+  if (word === '' || RESERVED.has(word)) return null
+  if (!(await resolves(word, worktree, env)))
+    return { message: `No command \`${word}\` resolves in the worktree.` }
+  if (word !== 'npm') return null
+  if (words.some((w) => QUOTING.test(w))) return null
+  if (
+    words.some(
+      (w) => WORKSPACE_FLAGS.has(w) || w.startsWith('--workspace=') || w.startsWith('--prefix='),
+    )
+  )
+    return null
+  const script = npmScript(words)
+  if (script === null) return null
+  return (await hasScript(worktree, script))
+    ? null
+    : { message: `package.json has no script \`${script}\`.` }
+}
