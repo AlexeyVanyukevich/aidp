@@ -63,10 +63,24 @@ export class Git {
     return result.stdout
   }
 
+  /** Fetches the base a run starts from; an origin without it is told in the board's words. */
+  private async fetchRequired(repo: string, base: string): Promise<void> {
+    const command = `git -C ${repo} fetch origin ${base}`
+    const result = await this.exec('git', ['-C', repo, 'fetch', 'origin', base], {})
+    if (result.code === 0) return
+    const output = (result.stderr || result.stdout).trim()
+    if (/couldn't find remote ref/i.test(output))
+      throw new GitError(
+        command,
+        `origin of ${repo} has no branch ${base}: a run starts from origin/${base}, so push a first commit to ${base} on origin, then try again.`,
+      )
+    throw new GitError(command, output)
+  }
+
   /** A new branch from the remote's base, so the run never starts from local, unpushed work. */
   prepareWorktree(repo: string, base: string, branch: string, dir: string): Promise<void> {
     return this.exclusive(repo, async () => {
-      await this.run('git', ['-C', repo, 'fetch', 'origin', base])
+      await this.fetchRequired(repo, base)
       await this.prune(repo)
       await this.run('git', ['-C', repo, 'worktree', 'add', '-b', branch, dir, `origin/${base}`])
     })
@@ -107,7 +121,7 @@ export class Git {
   /** A spec run's checkout: the remote's base, detached, since a draft pushes nothing. */
   prepareDetachedWorktree(repo: string, base: string, dir: string): Promise<void> {
     return this.exclusive(repo, async () => {
-      await this.run('git', ['-C', repo, 'fetch', 'origin', base])
+      await this.fetchRequired(repo, base)
       await this.prune(repo)
       await this.run('git', ['-C', repo, 'worktree', 'add', '--detach', dir, `origin/${base}`])
     })
@@ -226,7 +240,7 @@ export class Git {
 
   /** The remote's current base, fetched into `origin/<base>` of the project's repository. */
   async fetchBase(repo: string, base: string): Promise<void> {
-    await this.exclusive(repo, () => this.run('git', ['-C', repo, 'fetch', 'origin', base]))
+    await this.exclusive(repo, () => this.fetchRequired(repo, base))
   }
 
   /**
