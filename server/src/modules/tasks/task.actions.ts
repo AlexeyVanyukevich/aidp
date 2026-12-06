@@ -1,3 +1,4 @@
+import { chosenCommand } from '../runner/chosen-command.js'
 import type { Kysely, Transaction } from 'kysely'
 import type { Database } from '../../db/schema.js'
 import { publish } from '../../shared/bus.js'
@@ -274,6 +275,11 @@ export async function resumeBlocked(
     throw new ConflictError('This run left no checkpoint to resume from', {
       reason: 'no_checkpoint',
     })
+  // A command that does not exist is the one thing a run's fixed command may change for.
+  const refixed =
+    run.block?.cause === 'cannot_run' && run.block.missing === 'command'
+      ? { test_command: await chosenCommand(trx, taskId) }
+      : {}
   await trx
     .updateTable('runs')
     .set({
@@ -282,6 +288,7 @@ export async function resumeBlocked(
       queued_at: now,
       resume_message: INTERRUPTED,
       block: null,
+      ...refixed,
     })
     .where('id', '=', run.id)
     .execute()

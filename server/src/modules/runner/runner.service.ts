@@ -1,3 +1,4 @@
+import { chosenCommand } from './chosen-command.js'
 import { sql, type Kysely, type Transaction } from 'kysely'
 import type { Database } from '../../db/schema.js'
 import type { Bus } from '../../shared/bus.js'
@@ -238,9 +239,7 @@ export class RunnerService {
         if (run.kind === 'delivery') await moveTask(trx, run.task_id, 'claim')
         // Fixed at the first claim: a later choice, edit or default change does not reach it.
         const fixed =
-          run.kind === 'delivery'
-            ? { test_command: await this.chosenCommand(trx, run.task_id) }
-            : {}
+          run.kind === 'delivery' ? { test_command: await chosenCommand(trx, run.task_id) } : {}
         await trx
           .updateTable('runs')
           .set({ ...claimedRun, ...fixed, started_at: now })
@@ -382,28 +381,6 @@ export class RunnerService {
     )
   }
 
-  /** The text of the task's chosen test command, else of its project's default. */
-  private async chosenCommand(trx: Transaction<Database>, taskId: string): Promise<string> {
-    const row = await trx
-      .selectFrom('tasks')
-      .select((eb) => [
-        eb
-          .selectFrom('project_test_commands as c')
-          .select('c.command')
-          .whereRef('c.id', '=', 'tasks.test_command_id')
-          .as('chosen'),
-        eb
-          .selectFrom('project_test_commands as d')
-          .select('d.command')
-          .whereRef('d.project_id', '=', 'tasks.project_id')
-          .where('d.is_default', '=', true)
-          .as('fallback'),
-      ])
-      .where('tasks.id', '=', taskId)
-      .executeTakeFirstOrThrow()
-    return row.chosen ?? row.fallback ?? 'npm test'
-  }
-
   private async work(trx: Transaction<Database>, runId: string): Promise<RunWork> {
     const row = await trx
       .selectFrom('runs')
@@ -534,7 +511,7 @@ export class RunnerService {
         repo_path: row.repo_path,
         github_repo: row.github_repo,
         base_branch: row.base_branch,
-        test_command: row.run_test_command ?? (await this.chosenCommand(trx, row.task_id)),
+        test_command: row.run_test_command ?? (await chosenCommand(trx, row.task_id)),
         setup_command: row.setup_command,
       },
       links,
