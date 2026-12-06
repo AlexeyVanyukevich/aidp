@@ -740,6 +740,25 @@ One that exits non-zero or times out blocks the run as `step_failed`, carrying t
 the last 4,096 characters of its output; the checkpoint stays in `prepare`, and Resume recreates
 the worktree and runs the command again.
 
+A delivery run then checks its test command statically, still in `prepare` and before Plan or
+Build, with the test command's own environment and the worktree as the working directory
+(`runner/src/command-check.ts`). The command's words are its text split on whitespace. The check
+passes, without looking further, when the first word is a `NAME=value` assignment, begins with
+`(`, `{` or `!`, is a shell reserved word, or holds quoting or expansion (`'`, `"`, `$`, a
+backtick or `\`). Otherwise the first word, cut at the first `;`, `&`, `|`, `<` or `>`, must
+resolve with `command -v`, which runs through `sh` with the word as an argument, never in the
+script's text; the command itself never runs. When that word is `npm`, and its second word is
+`test` or `t`, or `run` or `run-script` followed by a word that does not begin with `-`, the
+worktree's `package.json` must have a `scripts` entry of that name (cut at the same five
+characters). The npm rule is skipped when any word is `--workspaces`, `-ws`, `--workspace`,
+`--workspace=…`, `-w`, `--prefix`, `--prefix=…` or `-C`, or holds quoting or expansion. A command
+that fails the check blocks the run as `cannot_run` with `missing` `command`, stage `prepare`,
+`command` the test command and `message` either ``No command `<word>` resolves in the worktree.``
+or ``package.json has no script `<name>`.``; the `output` is that message and the instruction to
+change the task's test command on its card, or the project's in Settings, then Resume. Resume
+takes the task's chosen command, else the project's default, and checks it again. The `tests`
+stage runs the command as before, with no static check.
+
 **`check:all` and the browser journeys.** `./run check:all` is the root `npm test`, the AIDP
 project's default test command. It checks `need_node`, `need_deps` and `need_docker`, then
 that Chromium starts (it launches and closes `chromium` from `@playwright/test`); when it does not,
@@ -938,7 +957,10 @@ project is `validation_error` naming `test_command_id`, and a task in Done answe
 At the first claim of a delivery run the server stores the chosen command's text, else the
 default's, in `runs.test_command`; every claim of that run, start or resume, carries that text as
 `run.project.test_command`, so a later choice, edit, default change or removal does not reach a
-started run. A spec run's claim carries the task's chosen command, else the default, read at claim
+started run. The one exception is a run blocked as `cannot_run` with `missing` `command` (below):
+its Resume sets `runs.test_command` to the task's chosen command, else the default, in the
+transaction that queues the run, so the resume claim carries the new command. The Test command
+field's hint on the card says so. Resume of any other block leaves `runs.test_command` as it is. A spec run's claim carries the task's chosen command, else the default, read at claim
 and not stored. `GET /api/tasks/:id` carries `test_command_id` and `tested_with`, the
 `test_command` of the task's latest delivery run that has started (a newer run that never started
 does not hide an older one), or null.
@@ -1720,6 +1742,15 @@ kept, at most 65,536 bytes).
   the failure is not caused by the change), and Build goes round again with the failing report `test_command` in the
   checkpoint. `handoffFor('build')` reads the file, or a fixed text naming the test command when it
   is missing.
+- Failed, whatever the attempt, with no Claude Code refusal in the output but a line that
+  `missingPrerequisite` finds: the run is blocked as `cannot_run`, `missing` `prerequisite`, at
+  `tests`, with the attempt unchanged, no `test-command-report.md` and no Build or Verify. A line
+  matches when, with leading whitespace and an optional leading `✗ ` removed, it begins with
+  `Docker is not installed.`, `Docker is installed but not running.` or `Chromium cannot start.`
+  (charter's `need_docker` and the `run` script's `need_chromium`); a line that only contains one
+  is no match. The block's `command` is the test command and its `message` the matched line, as
+  the line has no `✗ `. A refusal in the output blocks as `refused` first. The same applies in a
+  Verify started afresh.
 - Failed on attempt 3 or 4 (attempt 4 is reached only through a failed Verify on attempt 3): the
   run is blocked, not ended, as `step_failed` at `tests`, with the attempt at 3 or 4. The block's command is the test command; its output is the first line below, the line
   `exit code: <n>`, the last 4,096 characters of the output, and the instruction.
@@ -1736,12 +1767,24 @@ The blocks' first lines, and the line on a cause outside the code that only a ti
 command that did not run adds before the instruction:
 
 ```
+the test command could not run: this machine lacks something it needs
 the test command failed on attempt <n>
 the test command was killed after its timeout
 the test command did not run or was killed
 the build changed nothing after the test command failed
 If the cause was outside the code, for example the machine slept or the disk was full, Resume runs the command again as it is.
 ```
+
+The `cannot_run` block for a prerequisite has its own `output`: the first line above, the last
+4,096 characters of the test output, and `Fix this machine as the output says, for example start
+Docker or install Chromium, then Resume. Resume runs the command again as it is.` Its card shows
+`The test command `<command>` could not run during the tests: <message> Fix this machine, then
+Resume.`; a `cannot_run` block with `missing` `command` shows `The test command `<command>` does
+not exist in this repository: <message> Change the test command, then Resume.` Both offer Resume
+and Cancel and no Allow files, show the output in the `Command output` disclosure, and a move to
+Blocked with either is announced as the moved sentence followed by that text, as a refusal is. The
+server's `blockOf` stores the block with the last 8,000 characters of `output` and `message`, and
+refuses one without `missing` (`prerequisite` or `command`), `command`, `message` or `output`.
 
 The instruction that ends each block reads: ``In <worktree>, make `<test command>` pass and
 commit the fix, then Resume. A failing file outside the plan that this branch breaks is first
