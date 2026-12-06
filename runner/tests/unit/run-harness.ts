@@ -1,7 +1,8 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ApiError, type BoardApi } from '../../src/api.js'
+import { checkTestCommand } from '../../src/command-check.js'
 import type {
   ArtifactView,
   Checkpoint,
@@ -92,6 +93,10 @@ export interface Script {
     output?: string
     truncated?: boolean
   }[]
+  /** Files the prepared worktree holds, by path: the directory is made only when this is set. */
+  worktreeFiles?: Record<string, string>
+  /** The static check of the test command: passes by default; `real` runs the module itself. */
+  commandCheck?: 'real' | { missing: string }
   /** The diff each Verify handoff reads, in turn (the last repeats); `+change` when none. */
   diffs?: string[]
   /** The paths the diff's listing returns; the diff's own `diff --git` paths when none. */
@@ -175,6 +180,7 @@ export function harness(script: Script) {
   let conflictsNow: string[] = script.rebasing?.paths ?? []
   /** The commands the runner ran as the project's test command. */
   const testRuns: string[] = []
+  const checks: string[] = []
   const runResult = {
     exitCode: 0,
     timedOut: false,
@@ -348,8 +354,13 @@ export function harness(script: Script) {
   }
 
   const git = {
-    prepareWorktree: async (_r: string, _b: string, branch: string) => {
+    prepareWorktree: async (_r: string, _b: string, branch: string, dir: string) => {
       gitCalls.push(`worktree ${branch}`)
+      if (script.worktreeFiles !== undefined) {
+        mkdirSync(dir, { recursive: true })
+        for (const [path, text] of Object.entries(script.worktreeFiles))
+          writeFileSync(join(dir, path), text)
+      }
     },
     newCommits: async () => script.commits?.[Math.max(builds - 1, 0)] ?? 1,
     diff: async () => {
@@ -492,6 +503,11 @@ export function harness(script: Script) {
       }
       return runResult
     },
+    checkCommand: async (command, worktree, env) => {
+      checks.push(command)
+      if (script.commandCheck === 'real') return checkTestCommand(command, worktree, env)
+      return script.commandCheck === undefined ? null : { message: script.commandCheck.missing }
+    },
     config: {
       boardUrl: 'http://b',
       runnerKey: 'k',
@@ -531,6 +547,7 @@ export function harness(script: Script) {
     sleeps,
     home,
     testRuns,
+    checks,
     changed: () => changedCalls,
     /** The removal log's lines, oldest first. */
     log: (): LogLine[] => {

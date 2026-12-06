@@ -2953,6 +2953,105 @@ describe('the test command’s result', () => {
       expect(h.checkpoints().at(-1)).toMatchObject({ stage: 'tests', attempt: 3, phase_id: null })
     })
   })
+
+  describe('a test command that cannot run', () => {
+    const PREREQUISITE_INSTRUCTION =
+      'Fix this machine as the output says, for example start Docker or install Chromium, then Resume. Resume runs the command again as it is.'
+    const CHANGE_INSTRUCTION =
+      "Change this task's test command on its card, or the project's in Settings, then Resume. Resume takes the task's chosen command, else the project's default, and checks it again."
+    const DOCKER: Result = { exitCode: 1, output: '✗ Docker is installed but not running.\n' }
+    const CHROMIUM: Result = { exitCode: 1, output: 'ok\n✗ Chromium cannot start.\n' }
+    const withBlocks = (h: ReturnType<typeof harness>) => blocks(h) as Record<string, unknown>[]
+
+    it('AC4: the Docker line blocks at tests, with no report and no Build', async () => {
+      const h = harness({ testResults: [DOCKER], buildHeads: HEADS })
+      expect(await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)).toBe('released')
+      expect(starts(h)).toEqual(['plan-1', 'build-1'])
+      expect(h.testRuns).toHaveLength(1)
+      const [block, ...more] = withBlocks(h)
+      expect(more).toEqual([])
+      expect(block).toMatchObject({
+        cause: 'cannot_run',
+        stage: 'tests',
+        missing: 'prerequisite',
+        command: 'npm test',
+        message: 'Docker is installed but not running.',
+      })
+      const output = String(block?.output)
+      expect(
+        output.startsWith(
+          'the test command could not run: this machine lacks something it needs\n',
+        ),
+      ).toBe(true)
+      expect(output.endsWith(PREREQUISITE_INSTRUCTION)).toBe(true)
+      expect(h.checkpoints().at(-1)).toMatchObject({ stage: 'tests', attempt: 1 })
+      expect(existsSync(join(dir(h), 'test-command-report.md'))).toBe(false)
+    })
+
+    it('AC5: a Chromium line on attempt 2 blocks there, and build-3 never starts', async () => {
+      const h = harness({ testResults: [FAIL, CHROMIUM], buildHeads: HEADS })
+      expect(await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)).toBe('released')
+      expect(starts(h)).not.toContain('build-3')
+      expect(withBlocks(h)).toMatchObject([{ cause: 'cannot_run', stage: 'tests' }])
+      expect(h.checkpoints().at(-1)).toMatchObject({ stage: 'tests', attempt: 2 })
+    })
+
+    it('AC6: a refusal line beside the Docker line still blocks as refused', async () => {
+      const h = harness({
+        testResults: [
+          { exitCode: 1, output: "You've hit your session limit\n✗ Docker is not installed.\n" },
+        ],
+        buildHeads: HEADS,
+      })
+      await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)
+      expect(withBlocks(h)).toMatchObject([{ cause: 'refused' }])
+    })
+
+    it('AC7: a Verify started afresh does not start when the command lacks Chromium', async () => {
+      const h = withPlan(harness({ testResults: [CHROMIUM] }))
+      expect(await carryOut(resumed(checkpoint('verify', 1)), h.deps)).toBe('released')
+      expect(starts(h)).toEqual([])
+      expect(withBlocks(h)).toMatchObject([{ cause: 'cannot_run', stage: 'tests' }])
+    })
+
+    it('AC9: a missing script blocks in prepare, with no phase and no test run', async () => {
+      const h = harness({
+        commandCheck: 'real',
+        worktreeFiles: { 'package.json': JSON.stringify({ scripts: { build: 'x' } }) },
+      })
+      expect(await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)).toBe('released')
+      expect(starts(h)).toEqual([])
+      expect(h.testRuns).toEqual([])
+      const [block, ...more] = withBlocks(h)
+      expect(more).toEqual([])
+      expect(block).toMatchObject({
+        cause: 'cannot_run',
+        stage: 'prepare',
+        missing: 'command',
+        command: 'npm test',
+        message: 'package.json has no script `test`.',
+      })
+      expect(String(block?.output).endsWith(CHANGE_INSTRUCTION)).toBe(true)
+      expect(String(block?.output).startsWith('package.json has no script `test`.\n')).toBe(true)
+    })
+
+    it('AC9: the check runs once, with the run’s command', async () => {
+      const h = harness({ testResults: [PASS] })
+      await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)
+      expect(h.checks).toEqual(['npm test'])
+    })
+
+    it('AC10: a command that passes the check and then misses its script goes to Build', async () => {
+      const h = harness({
+        testResults: [{ exitCode: 1, output: 'npm error Missing script: "test"\n' }],
+        buildHeads: HEADS,
+      })
+      await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)
+      const second = h.checkpoints().find((c) => c.stage === 'build' && c.attempt === 2)
+      expect(second?.failing_report_id).toBe(TEST_FAILED)
+      expect(withBlocks(h).filter((b) => b.cause === 'cannot_run')).toEqual([])
+    })
+  })
 })
 
 describe('the fourth attempt, and the reasons a run ends with', () => {

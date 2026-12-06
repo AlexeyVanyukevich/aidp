@@ -15,6 +15,7 @@ import { Git } from './git.js'
 import { realKeepAwake, type KeepAwake } from './keep-awake.js'
 import { continuePhase, endPhase, restartPhase, startPhase } from './phases/phase.js'
 import { EventSink } from './sink.js'
+import { checkTestCommand, type CheckTestCommand } from './command-check.js'
 import { runTestCommand } from './test-command.js'
 
 const BACKOFF_MS = 5_000
@@ -62,6 +63,7 @@ export class Daemon {
       git: Git
       phases: Phases
       runTests: typeof runTestCommand
+      checkCommand: CheckTestCommand
       /** The idle-sleep hold taken while a spec or delivery run is carried. */
       keepAwake: KeepAwake
       clock: () => Date
@@ -301,6 +303,7 @@ export class Daemon {
         },
         phases: this.overrides.phases ?? PHASES,
         runTests: this.overrides.runTests ?? runTestCommand,
+        checkCommand: this.overrides.checkCommand ?? checkTestCommand,
         config: this.config,
         runnerCode: this.startCode,
         currentCode: this.fingerprint,
@@ -320,7 +323,11 @@ export class Daemon {
       }
       return work.run.kind === 'spec'
         ? await draftSpec(work, deps)
-        : await carryOut(work, { ...deps, runTests: deps.runTests })
+        : await carryOut(work, {
+            ...deps,
+            runTests: deps.runTests,
+            checkCommand: deps.checkCommand,
+          })
     } finally {
       clearInterval(heartbeat)
       release()
