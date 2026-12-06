@@ -121,6 +121,8 @@ export interface Script {
   branchGone?: boolean
   /** Adding a worktree again creates the directory, then rejects with a GitError. */
   recreateFails?: boolean
+  /** Origin has no base branch: the run's own detached worktree is refused with the board's sentence. */
+  baseMissing?: boolean
   /** The base's commit after each fetch, in turn; a fetch without an entry leaves it where it was. */
   fetchTo?: (string | undefined)[]
   /** The unmerged paths each rebase leaves, in turn; none (or empty) is a clean rebase. */
@@ -450,6 +452,11 @@ export function harness(script: Script) {
     },
     prepareDetachedWorktree: async (repo: string, base: string, dir: string) => {
       if (script.fails === 'link') throw new GitError(`git -C ${repo} fetch origin ${base}`, 'gone')
+      if (script.baseMissing === true && !dir.includes('-linked'))
+        throw new GitError(
+          `git -C ${repo} fetch origin ${base}`,
+          `origin of ${repo} has no branch ${base}: a run starts from origin/${base}, so push a first commit to ${base} on origin, then try again.`,
+        )
       mkdirSync(dir, { recursive: true })
       if (script.recreateFails === true && !dir.includes('-linked'))
         throw new GitError(`git worktree add --detach ${dir}`, 'fatal: cannot add')
