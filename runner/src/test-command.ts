@@ -204,3 +204,32 @@ export function refusalInTestOutput(output: string): Refusal | null {
   }
   return null
 }
+
+/** The line starts, in charter's and the `run` script's own words, of a machine that lacks a prerequisite. */
+const PREREQUISITE_LINES: readonly string[] = [
+  'Docker is not installed.',
+  'Docker is installed but not running.',
+  'Chromium cannot start.',
+]
+
+/**
+ * The first line of a test run's output that says this machine lacks Docker or Chromium: a line
+ * that, ignoring leading whitespace and an optional `✗ `, begins with one of the texts. A line
+ * that only contains one is not a match.
+ */
+export function missingPrerequisite(output: string): string | null {
+  for (const raw of output.split('\n')) {
+    const line = raw.trim().replace(/^✗ /, '')
+    if (PREREQUISITE_LINES.some((start) => line.startsWith(start))) return line
+  }
+  return null
+}
+
+/** The `output` of the block for a test command that could not run on this machine. */
+export function prerequisiteBlockOutput(output: string): string {
+  return [
+    'the test command could not run: this machine lacks something it needs',
+    output.slice(-BLOCK_CHARS),
+    'Fix this machine as the output says, for example start Docker or install Chromium, then Resume. Resume runs the command again as it is.',
+  ].join('\n')
+}
