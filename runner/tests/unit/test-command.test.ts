@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   fixInstruction,
+  missingPrerequisite,
   refusalInTestOutput,
   testCommandReport,
   testCommandReportFallback,
@@ -67,5 +68,51 @@ describe('fixInstruction', () => {
   })
   it('no longer says a path outside the plan ends the run', () => {
     expect(text).not.toContain('ends the run')
+  })
+})
+
+const PREREQUISITE_ROWS: { name: string; output: string; line: string | null }[] = [
+  {
+    name: 'charter’s Docker not installed line',
+    output: '✗ Docker is not installed.\n',
+    line: 'Docker is not installed.',
+  },
+  {
+    name: 'charter’s Docker not running line',
+    output: 'Formatting ok\n✗ Docker is installed but not running.\n',
+    line: 'Docker is installed but not running.',
+  },
+  {
+    name: 'the Chromium line',
+    output: '✗ Chromium cannot start.\n',
+    line: 'Chromium cannot start.',
+  },
+  {
+    name: 'the Chromium line without the sign',
+    output: 'Chromium cannot start.',
+    line: 'Chromium cannot start.',
+  },
+  {
+    name: 'the Chromium line, indented',
+    output: '  \t✗ Chromium cannot start.  \r\n',
+    line: 'Chromium cannot start.',
+  },
+  {
+    name: 'the Docker line in mid-line',
+    output: 'error: Docker is not installed.\n',
+    line: null,
+  },
+  {
+    name: 'the Chromium line in mid-line',
+    output: 'log: ✗ Chromium cannot start.\n',
+    line: null,
+  },
+  { name: 'a missing npm script', output: 'npm error Missing script: "test"\n', line: null },
+  { name: 'an empty output', output: '', line: null },
+]
+
+describe('missingPrerequisite', () => {
+  it.each(PREREQUISITE_ROWS)('$name', ({ output, line }) => {
+    expect(missingPrerequisite(output)).toBe(line)
   })
 })
