@@ -53,6 +53,22 @@ describe('the decision rules, on the shared table', () => {
   it.each(rows)('$name: recommendable actions', (row) => {
     expect(recommendableActions(factsOf(row))).toEqual(row.recommendable_actions)
   })
+  it.each(['prepare', 'tests'])(
+    'a cannot_run block at %s offers Resume and Cancel, never Allow files',
+    (blockStage) => {
+      const facts: DecisionFacts = {
+        taskState: 'blocked',
+        blockCause: 'cannot_run',
+        blockStage,
+        planToKeep: false,
+        checkpoint: true,
+        approvalCurrent: false,
+        openProposals: [],
+        hasPullRequest: false,
+      }
+      expect(stoppedRunActions(facts)).toEqual(['resume', 'cancel'])
+    },
+  )
   it('lists the six decisions', () => {
     expect(DECISIONS).toEqual([
       'question',

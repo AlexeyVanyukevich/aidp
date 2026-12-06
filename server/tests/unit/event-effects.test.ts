@@ -130,6 +130,26 @@ describe('effectOf', () => {
       { blocks: true, cause: 'runner_stopped', stage: 'verify' },
       { cause: 'runner_stopped', stage: 'verify' },
     ],
+    [
+      'a test command that could not run',
+      {
+        blocks: true,
+        cause: 'cannot_run',
+        stage: 'tests',
+        missing: 'prerequisite',
+        command: 'npm test',
+        message: 'Docker is not installed.',
+        output: 'out',
+      },
+      {
+        cause: 'cannot_run',
+        stage: 'tests',
+        missing: 'prerequisite',
+        command: 'npm test',
+        message: 'Docker is not installed.',
+        output: 'out',
+      },
+    ],
   ])('reads a block for %s', (_name, payload, block) => {
     expect(effectOf(event('error', payload, { phase_id: null }))).toEqual({
       kind: 'block',
@@ -347,6 +367,27 @@ describe('effectOf', () => {
     ['a refusal with an unknown window', event('error', { ...REFUSED_BAD, window: 'monthly' })],
     ['a refusal with a fractional status', event('error', { ...REFUSED_BAD, api_status: 4.5 })],
     ['a refusal with no message', event('error', { ...REFUSED_BAD, message: undefined })],
+    ...(
+      [
+        ['no missing', { missing: undefined }],
+        ['a missing of another kind', { missing: 'other' }],
+        ['no message', { message: undefined }],
+        ['no command', { command: undefined }],
+        ['no output', { output: undefined }],
+      ] as const
+    ).map(([name, change]): [string, ReturnType<typeof event>] => [
+      `a cannot_run block with ${name}`,
+      event('error', {
+        blocks: true,
+        cause: 'cannot_run',
+        stage: 'tests',
+        missing: 'command',
+        command: 'npm test',
+        message: 'm',
+        output: 'o',
+        ...change,
+      }),
+    ]),
     [
       'a failed step with no command',
       event('error', { blocks: true, cause: 'step_failed', stage: 'push' }),

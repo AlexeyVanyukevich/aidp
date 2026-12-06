@@ -961,6 +961,38 @@ describe('events that pause, block and resume', () => {
     ).toEqual(['resume', 'cancel'])
   })
 
+  const CANNOT_RUN = {
+    blocks: true,
+    cause: 'cannot_run',
+    stage: 'tests',
+    missing: 'prerequisite',
+    command: 'npm test',
+    message: 'Docker is not installed.',
+    output: 'the test command could not run',
+  }
+
+  it('AC11: shows a cannot_run block on the card', async () => {
+    const { runId, taskId, token } = await running()
+    expect((await send(token, [event(runId, 'error', CANNOT_RUN)])).statusCode).toBe(200)
+    const { blocks, ...block } = CANNOT_RUN
+    expect(blocks).toBe(true)
+    expect(await runRow(runId)).toMatchObject({ status: 'blocked', block })
+    const card = await app.inject({ method: 'GET', url: `/api/tasks/${taskId}` })
+    expect(card.json().block).toEqual(block)
+  })
+
+  it.each([
+    ['no message', { message: undefined }],
+    ['no missing', { missing: undefined }],
+    ['a missing of another kind', { missing: 'other' }],
+  ])('AC11: refuses a cannot_run block with %s', async (_name, change) => {
+    const { runId, token } = await running()
+    const response = await send(token, [event(runId, 'error', { ...CANNOT_RUN, ...change })])
+    expect(response.statusCode).toBe(400)
+    expect(response.json().error).toBe('validation_error')
+    expect((await runRow(runId)).block).toBeNull()
+  })
+
   it('refuses a refusal with an unknown kind, storing no block', async () => {
     const { runId, token } = await running()
     const response = await send(token, [

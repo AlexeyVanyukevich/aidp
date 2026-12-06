@@ -1,6 +1,7 @@
 import { ValidationError } from '../../shared/errors.js'
 import {
   PHASE_NAMES,
+  CANNOT_RUN_MISSING,
   REFUSAL_KINDS,
   REFUSAL_WINDOWS,
   STAGES,
@@ -149,8 +150,25 @@ function blockOf(event: RunnerEvent): Block {
       resets_at: resets === null ? null : new Date(resets as string).toISOString(),
     }
   }
+  if (p.cause === 'cannot_run') {
+    const missing = CANNOT_RUN_MISSING.find((known) => known === p.missing)
+    const message = text(p.message)
+    const command = text(p.command)
+    const output = text(p.output)
+    if (missing === undefined) bad(event, 'missing must be prerequisite or command')
+    if (message === null || command === null || output === null)
+      bad(event, 'a block for a test command that cannot run needs its message, command and output')
+    return {
+      cause: 'cannot_run',
+      stage,
+      missing,
+      command,
+      message: message.slice(-BLOCK_OUTPUT_LIMIT),
+      output: output.slice(-BLOCK_OUTPUT_LIMIT),
+    }
+  }
   if (p.cause !== 'step_failed')
-    bad(event, 'the runner blocks only for step_failed, runner_stopped or refused')
+    bad(event, 'the runner blocks only for step_failed, runner_stopped, refused or cannot_run')
   const command = text(p.command)
   const output = text(p.output)
   if (command === null || output === null) bad(event, 'a failed step needs its command and output')
