@@ -161,6 +161,22 @@ describe('a spec run resumed at the spec stage', () => {
   })
 })
 
+describe('a spec run whose origin has no base branch', () => {
+  it('AC4: blocks as step_failed at prepare with the board’s sentence', async () => {
+    const h = harness({ baseMissing: true })
+    expect(await draft({ kind: 'start', run: SPEC_RUN }, h)).toBe('released')
+    expect(h.of('error').at(-1)?.payload).toMatchObject({
+      blocks: true,
+      cause: 'step_failed',
+      stage: 'prepare',
+      command: expect.stringMatching(/^git -C .+ fetch origin main$/),
+      output: expect.stringMatching(
+        / has no branch main: .*push a first commit to main on origin, then try again\.$/,
+      ),
+    })
+  })
+})
+
 describe('a spec run queued from Failed (AIDP-55)', () => {
   const FAILED = { run: 3, reason: 'verify failed on attempt 3: AC4 <b>' }
   const withFailed: RunWork = { ...SPEC_RUN, failed_run: FAILED }

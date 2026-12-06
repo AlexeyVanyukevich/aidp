@@ -163,6 +163,44 @@ describe('Git', () => {
     expect(error).toBeInstanceOf(GitError)
     expect((error as GitError).command).toBe('git -C /does/not/exist fetch origin main')
     expect((error as GitError).output).not.toBe('')
+    expect((error as GitError).output).not.toMatch(/has no branch main/)
+  })
+
+  describe('origin without the base branch', () => {
+    const emptyOrigin = (): { repo: string } => {
+      const root = mkdtempSync(join(tmpdir(), 'empty-'))
+      const remote = join(root, 'remote.git')
+      const repo = join(root, 'repo')
+      git(['init', '-q', '--bare', '-b', 'main', remote])
+      git(['clone', '-q', remote, repo])
+      return { repo }
+    }
+    const sentence = (repo: string) =>
+      `origin of ${repo} has no branch main: a run starts from origin/main, so push a first commit to main on origin, then try again.`
+    const calls: [string, (g: Git, repo: string, dir: string) => Promise<unknown>][] = [
+      ['prepareWorktree', (g, repo, dir) => g.prepareWorktree(repo, 'main', 'b', dir)],
+      ['prepareDetachedWorktree', (g, repo, dir) => g.prepareDetachedWorktree(repo, 'main', dir)],
+      ['fetchBase', (g, repo) => g.fetchBase(repo, 'main')],
+    ]
+
+    it.each(calls)('%s tells the owner to push a first commit', async (_name, call) => {
+      const { repo } = emptyOrigin()
+      const dir = join(mkdtempSync(join(tmpdir(), 'wt-')), 'run')
+      const error = await call(new Git(realExec, FAKE_GH), repo, dir).catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(GitError)
+      expect((error as GitError).command).toBe(`git -C ${repo} fetch origin main`)
+      expect((error as GitError).output).toBe(sentence(repo))
+    })
+
+    it('prepares the worktree once a first commit is pushed', async () => {
+      const { repo } = emptyOrigin()
+      const subject = new Git(realExec, FAKE_GH)
+      const dir = join(mkdtempSync(join(tmpdir(), 'wt-')), 'run')
+      await expect(subject.prepareWorktree(repo, 'main', 'b', dir)).rejects.toBeInstanceOf(GitError)
+      pushToMain(repo, { 'a.txt': 'a\n' }, 'first')
+      await subject.prepareWorktree(repo, 'main', 'b', dir)
+      expect(git(['rev-parse', 'HEAD'], dir).trim()).toBe(git(['rev-parse', 'HEAD'], repo).trim())
+    })
   })
 
   describe('fileAtHead', () => {

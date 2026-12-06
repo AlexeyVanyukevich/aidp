@@ -115,6 +115,10 @@ linked) or on `note` (blank, over 500 characters); an unknown `:key` is 404.
 `DELETE /api/projects/:key/links/:target` answers 204, or 404 for a link that does not exist. A
 note is changed by removing the link and adding it again.
 
+`POST /api/projects` checks that `repo_path` is a git repository and that one of its remotes
+points at `github_repo`; it does not check that the base branch exists on origin, so a project
+with nothing pushed can be registered. A run's fetch of the base finds out (see "Blocks").
+
 The Projects page lists each project's links — key, name, note, and a "Remove link to <KEY>"
 button — above an Add a link form: a `Select` of every other project not yet linked, a required
 Note field, and Add link. An empty or too-long note, or a refused target, marks its field invalid
@@ -1945,7 +1949,7 @@ follows a start failure is ignored. Resume continues from the checkpoint with "Y
 interrupted. Continue from where you stopped."; a stage with no session reruns its step. A session
 Claude Code deleted fails the run, while a session killed before its first message is started
 again on a new session in the same phase row. A worktree that is gone is made again (see "A lost
-worktree").
+worktree"). A fetch of the base (`git fetch origin <base>`) that finds no such branch on origin, as in a new project with nothing pushed, blocks as `step_failed` with the same command and, as its output, the board's sentence: `origin of <repo> has no branch <base>: a run starts from origin/<base>, so push a first commit to <base> on origin, then try again.` Resume prepares the run once a commit is on the base branch; any other failed fetch keeps git's own output.
 
 **A refused block.** When something outside the run refuses a `claude` process, the run blocks and
 keeps its worktree, its session and its paid phases instead of failing. The runner classifies how
