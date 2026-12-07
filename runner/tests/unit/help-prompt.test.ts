@@ -69,6 +69,17 @@ const paragraph = (mode: string) => {
   return parts.slice(from, next === -1 ? undefined : next).join('\n\n')
 }
 
+describe('the advise paragraph', () => {
+  it.each([
+    'a finding or an improvement',
+    '`kind`',
+    'An improvement is never related and never carries a workaround',
+    'judge whether the Benefit’s evidence and payoff hold',
+  ])('says %s', (words) => {
+    expect(paragraph('advise')).toContain(words)
+  })
+})
+
 describe('the shared review shape in the helper’s instructions', () => {
   const modes = ['review', 'review_plan', 'code_review']
   const shared: { name: string; words: string }[] = [
