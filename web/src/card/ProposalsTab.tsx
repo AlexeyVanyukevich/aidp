@@ -105,7 +105,7 @@ function ProposalCard({
         {proposal.title}
       </h4>
       <p className="proposal-line">
-        <Badge>{proposal.related ? 'related' : 'unrelated'}</Badge>{' '}
+        <Badge>{proposal.kind}</Badge> <Badge>{proposal.related ? 'related' : 'unrelated'}</Badge>{' '}
         <Badge tone={open ? 'warning' : proposal.outcome === 'dismiss' ? 'neutral' : 'success'}>
           {outcomeText(proposal.outcome)}
         </Badge>{' '}

@@ -12,6 +12,7 @@ const proposal = (overrides: Record<string, unknown>) => ({
   project: 'ASK',
   title: 'Radio cannot be unticked',
   description_md: description,
+  kind: 'finding',
   related: true,
   bearing_md: 'It blocks the form.',
   workaround_md: 'Untick by hand.',
@@ -34,6 +35,8 @@ test('the Proposals tab reads, settles and reports as the spec says', async ({ p
   const settled = proposal({
     title: 'Unrelated, filed earlier',
     number: 2,
+    kind: 'improvement',
+    description_md: '**Where:** a\n**Found:** b\n**Idea:** c\n**Benefit:** d',
     related: false,
     bearing_md: 'Seen in build.',
     workaround_md: null,
@@ -93,6 +96,12 @@ test('the Proposals tab reads, settles and reports as the spec says', async ({ p
   await expect(
     panel.getByRole('heading', { level: 4, name: 'Unrelated, filed earlier' }),
   ).toBeVisible()
+  const findingCard = panel.getByRole('article', { name: open.title })
+  const ideaCard = panel.getByRole('article', { name: 'Unrelated, filed earlier' })
+  await expect(findingCard.getByText('finding', { exact: true })).toBeVisible()
+  await expect(ideaCard.getByText('improvement', { exact: true })).toBeVisible()
+  await expect(findingCard.getByText('improvement', { exact: true })).toHaveCount(0)
+  await expect(ideaCard.getByText('finding', { exact: true })).toHaveCount(0)
   await expect(panel.getByText('How it bears on this task:')).toBeVisible()
   await expect(panel.getByText('Why it came up here:')).toBeVisible()
   for (const name of [
