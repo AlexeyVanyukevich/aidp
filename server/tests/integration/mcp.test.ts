@@ -184,6 +184,24 @@ describe('the board MCP server', () => {
     expect(description).toContain('leaving it costs more over a month than one run to fix it')
   })
 
+  it('describes the improvement kind in the propose_task description', async () => {
+    const { client } = await session()
+    const { tools } = await client.listTools()
+    const description = tools.find((t) => t.name === 'propose_task')?.description ?? ''
+    for (const part of [
+      '`kind`',
+      'finding',
+      'improvement',
+      '**Idea:**',
+      '**Benefit:**',
+      '**Problem:**',
+      '**Impact:**',
+      'improvement test',
+      'always unrelated',
+    ])
+      expect(description).toContain(part)
+  })
+
   it('lists the plan length limit in the save_plan description', async () => {
     const { client } = await session()
     const { tools } = await client.listTools()

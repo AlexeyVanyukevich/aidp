@@ -13,6 +13,13 @@ export const GOOD_DESCRIPTION = [
   '**Impact:** it costs',
 ].join('\n')
 
+export const IMPROVEMENT_DESCRIPTION = [
+  '**Where:** server/src/x.ts',
+  '**Found:** 2026-11-12, while building',
+  '**Idea:** do it once',
+  '**Benefit:** saves 3 s a run, measured',
+].join('\n')
+
 export type Call = (
   name: string,
   args?: Record<string, unknown>,
@@ -84,6 +91,7 @@ export const propose = (w: World, overrides: Record<string, unknown> = {}) =>
   w.call('propose_task', {
     project: 'aidp',
     title: 'A finding',
+    kind: 'finding',
     description_md: GOOD_DESCRIPTION,
     related: false,
     ...overrides,

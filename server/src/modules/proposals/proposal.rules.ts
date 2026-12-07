@@ -1,3 +1,4 @@
+import type { ProposalKind } from '../../db/schema.js'
 import type { ProposalOutcome } from '../../shared/vocabulary.js'
 
 export const TITLE_LIMIT = 200
@@ -6,9 +7,19 @@ export const BEARING_LIMIT = 2_000
 export const WORKAROUND_LIMIT = 10_000
 export const PROPOSAL_CAP = 10
 
-export const LABELS = ['Where', 'Found', 'Problem', 'Impact'] as const
+export const PROPOSAL_KINDS: readonly ProposalKind[] = ['finding', 'improvement']
 
-export const LABEL_FORM = LABELS.map((label) => `**${label}:** …`).join(', ')
+export const LABELS = ['Where', 'Found', 'Problem', 'Impact'] as const
+export const IMPROVEMENT_LABELS = ['Where', 'Found', 'Idea', 'Benefit'] as const
+
+/** The labels a proposal of this kind carries. */
+export const labelsOf = (kind: ProposalKind): readonly string[] =>
+  kind === 'improvement' ? IMPROVEMENT_LABELS : LABELS
+
+const formOf = (labels: readonly string[]): string =>
+  labels.map((label) => `**${label}:** …`).join(', ')
+
+export const LABEL_FORM = formOf(LABELS)
 
 /** The title trimmed, or the reason it is refused. */
 export function checkTitle(raw: string): { title: string } | { error: string } {
@@ -21,15 +32,15 @@ export function checkTitle(raw: string): { title: string } | { error: string } {
 }
 
 /** The labels a description lacks. A label stands at a line start, after one optional list marker. */
-export function missingLabels(description: string): string[] {
-  return LABELS.filter((label) => {
+export function missingLabels(description: string, kind: ProposalKind = 'finding'): string[] {
+  return labelsOf(kind).filter((label) => {
     const pattern = new RegExp(`(^|\\n)(?:[-*+] )?\\*\\*${label}(?::\\*\\*|\\*\\*:)`)
     return !pattern.test(description)
   })
 }
 
-export function labelsError(missing: string[]): string {
-  return `description_md lacks ${missing.join(', ')}. Write it as ${LABEL_FORM}, each at the start of a line.`
+export function labelsError(missing: string[], kind: ProposalKind = 'finding'): string {
+  return `description_md lacks ${missing.join(', ')}. Write a ${kind} as ${formOf(labelsOf(kind))}, each at the start of a line.`
 }
 
 export const sameTitle = (a: string, b: string): boolean =>
@@ -42,11 +53,13 @@ export const runLabel = (kind: string, number: number): string =>
 export function proposedByLine(input: {
   taskKey: string
   kind: string
+  proposalKind: ProposalKind
   runNumber: number
   phase: string
   outcome: 'file' | 'workaround'
 }): string {
-  const head = `Proposed by ${input.taskKey}, ${runLabel(input.kind, input.runNumber)}, ${input.phase}; filed by the owner`
+  const lead = input.proposalKind === 'improvement' ? 'Improvement proposed by' : 'Proposed by'
+  const head = `${lead} ${input.taskKey}, ${runLabel(input.kind, input.runNumber)}, ${input.phase}; filed by the owner`
   return input.outcome === 'workaround'
     ? `${head}, and ${input.taskKey} goes on with a workaround.`
     : `${head}.`
@@ -60,10 +73,18 @@ export function filedDescription(description: string, line: string): string {
 /** Characters the saved description will have, the proposed-by line included. */
 export function descriptionLength(
   description: string,
-  input: { taskKey: string; kind: string; runNumber: number; phase: string },
+  input: {
+    taskKey: string
+    kind: string
+    proposalKind: ProposalKind
+    runNumber: number
+    phase: string
+  },
 ): number {
-  // The longer form of the line is the bound, so a refused proposal can never overflow later.
-  return filedDescription(description, proposedByLine({ ...input, outcome: 'workaround' })).length
+  // The longest line that can be written is the bound, so a refused proposal can never overflow
+  // later. An improvement is never related, so it is never filed with a workaround.
+  const outcome = input.proposalKind === 'improvement' ? 'file' : 'workaround'
+  return filedDescription(description, proposedByLine({ ...input, outcome })).length
 }
 
 /** The outcomes the owner may choose for an open proposal. `wait` is never offered yet. */

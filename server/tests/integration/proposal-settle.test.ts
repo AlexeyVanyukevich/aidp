@@ -4,7 +4,7 @@ import { sql } from 'kysely'
 import { ProposalService } from '../../src/modules/proposals/proposal.service.js'
 import { Sweeper } from '../../src/modules/runs/sweeper.js'
 import { buildTestApp, closeTestDb, getTestDb, resetDb } from './helpers.js'
-import { addTask, propose, relatedWorld, world } from './proposal-world.js'
+import { IMPROVEMENT_DESCRIPTION, addTask, propose, relatedWorld, world } from './proposal-world.js'
 
 let app: FastifyInstance
 beforeAll(async () => {
@@ -48,6 +48,45 @@ async function unrelated(title = 'Radio cannot be unticked') {
     .executeTakeFirstOrThrow()
   return { ...w, proposalId: row.id }
 }
+
+describe('filing an improvement', () => {
+  const rows: { name: string; options: Parameters<typeof world>[0]; line: string }[] = [
+    {
+      name: 'of a delivery run',
+      options: {},
+      line: 'Improvement proposed by AIDP-95, Run 2, build; filed by the owner.',
+    },
+    {
+      name: 'of a spec run',
+      options: { phase: 'spec', kind: 'spec' },
+      line: 'Improvement proposed by AIDP-95, Draft 2, spec; filed by the owner.',
+    },
+  ]
+  it.each(rows)('ends with the improvement line $name (AC7)', async ({ options, line }) => {
+    const w = await world(options)
+    const out = await propose(w, {
+      title: 'An idea',
+      kind: 'improvement',
+      description_md: IMPROVEMENT_DESCRIPTION,
+    })
+    expect(out.isError).toBe(false)
+    const row = await db()
+      .selectFrom('proposals')
+      .select(['id', 'kind'])
+      .where('run_id', '=', w.runId)
+      .executeTakeFirstOrThrow()
+    expect(row.kind).toBe('improvement')
+    expect((await settle(w.taskId, row.id, { variant: 'file' })).statusCode).toBe(200)
+    const filed = await db()
+      .selectFrom('tasks')
+      .selectAll()
+      .where('title', '=', 'An idea')
+      .executeTakeFirstOrThrow()
+    expect(filed.description_md).toContain('**Idea:** do it once')
+    expect(filed.description_md).toContain('**Benefit:** saves 3 s a run, measured')
+    expect(filed.description_md.endsWith(`\n\n${line}`)).toBe(true)
+  })
+})
 
 describe('settling an unrelated proposal', () => {
   it('files a task at the bottom of Backlog, after the commit (AC17)', async () => {
