@@ -5,6 +5,7 @@ import { seedRunningRun } from './fixtures.js'
 import { buildTestApp, closeTestDb, getTestDb, resetDb } from './helpers.js'
 import {
   GOOD_DESCRIPTION,
+  IMPROVEMENT_DESCRIPTION,
   addTask,
   propose,
   toolsFor,
@@ -52,6 +53,126 @@ describe('propose_task', () => {
     const [event] = await events(w.runId)
     expect(event).toMatchObject({ agent: 'builder' })
     expect(event?.payload).toMatchObject({ declared: true, summary: 'Proposed: A finding' })
+  })
+
+  it('saves an improvement and a finding with their kinds (AC1)', async () => {
+    const w = await world()
+    const idea = await propose(w, {
+      title: 'An idea',
+      kind: 'improvement',
+      description_md: IMPROVEMENT_DESCRIPTION,
+    })
+    expect(idea.isError).toBe(false)
+    expect((await propose(w, { title: 'A defect' })).isError).toBe(false)
+    const phase = await db()
+      .selectFrom('phases')
+      .select('status')
+      .where('id', '=', w.phaseId)
+      .executeTakeFirstOrThrow()
+    expect(phase.status).toBe('running')
+    const listed = JSON.parse((await w.call('list_proposals')).text) as {
+      title: string
+      kind: string
+    }[]
+    expect(listed.map((p) => [p.title, p.kind])).toEqual([
+      ['An idea', 'improvement'],
+      ['A defect', 'finding'],
+    ])
+  })
+
+  const badKinds: { name: string; args: Record<string, unknown> }[] = [
+    { name: 'no kind', args: { kind: undefined } },
+    { name: 'kind idea', args: { kind: 'idea' } },
+  ]
+  it.each(badKinds)('refuses $name, naming both kinds (AC2)', async ({ args }) => {
+    const w = await world()
+    const out = await propose(w, args)
+    expect(out.isError).toBe(true)
+    expect(out.text).toContain('finding')
+    expect(out.text).toContain('improvement')
+    expect(await proposals(w.runId)).toHaveLength(0)
+  })
+
+  it('refuses an improvement lacking its labels, naming the form (AC3)', async () => {
+    const w = await world()
+    const out = await propose(w, { kind: 'improvement' })
+    expect(out.isError).toBe(true)
+    expect(out.text).toContain('Idea, Benefit')
+    expect(out.text).toContain('**Where:** …, **Found:** …, **Idea:** …, **Benefit:** …')
+    const reverse = await propose(w, { description_md: IMPROVEMENT_DESCRIPTION })
+    expect(reverse.isError).toBe(true)
+    expect(reverse.text).toContain('Problem, Impact')
+    expect(await proposals(w.runId)).toHaveLength(0)
+  })
+
+  const phases: { phase: 'spec' | 'plan' | 'build' | 'verify'; kind?: 'spec' }[] = [
+    { phase: 'spec', kind: 'spec' },
+    { phase: 'plan' },
+    { phase: 'build' },
+    { phase: 'verify' },
+  ]
+  it.each(phases)('refuses a related improvement in $phase (AC4)', async ({ phase, kind }) => {
+    const w = await world({ phase, ...(kind === undefined ? {} : { kind }) })
+    const out = await propose(w, {
+      kind: 'improvement',
+      description_md: IMPROVEMENT_DESCRIPTION,
+      related: true,
+      bearing_md: 'it blocks',
+    })
+    expect(out.isError).toBe(true)
+    expect(out.text).toContain('always unrelated')
+    expect(await proposals(w.runId)).toHaveLength(0)
+    expect(await db().selectFrom('approval_requests').select('id').execute()).toHaveLength(0)
+    const run = await db()
+      .selectFrom('runs')
+      .select('status')
+      .where('id', '=', w.runId)
+      .executeTakeFirstOrThrow()
+    expect(run.status).toBe('running')
+  })
+
+  it('refuses an improvement with a workaround', async () => {
+    const w = await world()
+    const out = await propose(w, {
+      kind: 'improvement',
+      description_md: IMPROVEMENT_DESCRIPTION,
+      workaround_md: 'w',
+    })
+    expect(out.isError).toBe(true)
+    expect(await proposals(w.runId)).toHaveLength(0)
+  })
+
+  it('shares the cap of ten between the kinds (AC6)', async () => {
+    const w = await world()
+    for (let i = 1; i <= 10; i++)
+      await db()
+        .insertInto('proposals')
+        .values({
+          run_id: w.runId,
+          phase_id: w.phaseId,
+          task_id: w.taskId,
+          project_id: w.projectId,
+          number: i,
+          title: `T${i}`,
+          description_md: 'd',
+          related: false,
+          kind: i === 10 ? 'improvement' : 'finding',
+        })
+        .execute()
+    for (const args of [
+      { title: 'Eleventh finding' },
+      {
+        title: 'Eleventh idea',
+        kind: 'improvement',
+        description_md: IMPROVEMENT_DESCRIPTION,
+      },
+    ]) {
+      const out = await propose(w, args)
+      expect(out.isError).toBe(true)
+      expect(out.text).toContain('cap of 10')
+      expect(out.text).toContain('findings and improvements')
+    }
+    expect(await proposals(w.runId)).toHaveLength(10)
   })
 
   const projects: { project: string; ok: boolean }[] = [
@@ -303,7 +424,7 @@ describe('propose_task', () => {
     const out = await propose(w, { title: 'Eleventh' })
     expect(out.isError).toBe(true)
     expect(out.text).toContain('cap of 10')
-    expect(out.text).toContain('report or summary')
+    expect(out.text).toContain('findings and improvements')
     expect(await proposals(w.runId)).toHaveLength(10)
   })
 
@@ -403,7 +524,11 @@ describe('list_proposals', () => {
 describe('the advise helper (AC30)', () => {
   it('reads the proposal and saves an offered variant', async () => {
     const w = await world()
-    await propose(w, { title: 'Radio cannot be unticked' })
+    await propose(w, {
+      title: 'Radio cannot be unticked',
+      kind: 'improvement',
+      description_md: IMPROVEMENT_DESCRIPTION,
+    })
     const proposal = await db()
       .selectFrom('proposals')
       .select('id')
@@ -438,6 +563,7 @@ describe('the advise helper (AC30)', () => {
     const decision = JSON.parse((await call('get_decision')).text)
     expect(decision.proposal).toMatchObject({
       title: 'Radio cannot be unticked',
+      kind: 'improvement',
       offered: ['file', 'dismiss'],
     })
     expect(decision.offered).toEqual(['file', 'dismiss'])

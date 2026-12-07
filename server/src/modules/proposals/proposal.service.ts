@@ -1,5 +1,5 @@
 import type { Kysely, Transaction } from 'kysely'
-import type { Database } from '../../db/schema.js'
+import type { Database, ProposalKind } from '../../db/schema.js'
 import { publish } from '../../shared/bus.js'
 import { ConflictError, NotFoundError } from '../../shared/errors.js'
 import type { ProposalOutcome } from '../../shared/vocabulary.js'
@@ -44,6 +44,7 @@ export interface ProposeInput {
   agent: string | null
   targetProjectId: string
   title: string
+  proposalKind: ProposalKind
   description_md: string
   related: boolean
   bearing_md: string | null
@@ -165,7 +166,7 @@ export class ProposalService {
       const made = Number(count)
       if (made >= PROPOSAL_CAP)
         throw new ProposalRefused(
-          `A run can make at most ${PROPOSAL_CAP} proposals and this one has reached the cap of ${PROPOSAL_CAP}. List your remaining findings in your report or summary instead.`,
+          `A run can make at most ${PROPOSAL_CAP} proposals and this one has reached the cap of ${PROPOSAL_CAP}. List your remaining findings and improvements in your report or summary instead.`,
         )
 
       const where = await trx
@@ -180,6 +181,7 @@ export class ProposalService {
       const length = descriptionLength(input.description_md, {
         taskKey,
         kind: where.kind,
+        proposalKind: input.proposalKind,
         runNumber: where.run_number,
         phase: phase.name,
       })
@@ -225,6 +227,7 @@ export class ProposalService {
           number: made + 1,
           title: input.title,
           description_md: input.description_md,
+          kind: input.proposalKind,
           related: input.related,
           bearing_md: input.bearing_md,
           workaround_md: input.workaround_md,
@@ -367,6 +370,7 @@ export class ProposalService {
         const line = proposedByLine({
           taskKey: originKey,
           kind: origin.kind,
+          proposalKind: proposal.kind,
           runNumber: origin.run_number,
           phase: phase.name,
           outcome: variant,

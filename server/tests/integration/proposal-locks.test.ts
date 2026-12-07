@@ -81,6 +81,7 @@ describe('the lock order', () => {
       agent: 'planner',
       targetProjectId: w.projectId,
       title: 'Another',
+      proposalKind: 'finding',
       description_md: '**Where:** a\n**Found:** b\n**Problem:** c\n**Impact:** d',
       related: true,
       bearing_md: 'b',

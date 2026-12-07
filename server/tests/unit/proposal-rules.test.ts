@@ -5,14 +5,17 @@ import {
   filedDescription,
   missingLabels,
   offeredVariants,
+  labelsError,
   proposedByLine,
   resumeText,
   sameTitle,
   settledSummary,
 } from '../../src/modules/proposals/proposal.rules.js'
 
-const full = (open: (l: string) => string) =>
-  ['Where', 'Found', 'Problem', 'Impact'].map((l) => `${open(l)} x`).join('\n')
+const FINDING = ['Where', 'Found', 'Problem', 'Impact']
+const IMPROVEMENT = ['Where', 'Found', 'Idea', 'Benefit']
+const full = (open: (l: string) => string, labels: string[] = FINDING) =>
+  labels.map((l) => `${open(l)} x`).join('\n')
 
 describe('checkTitle', () => {
   const rows: { name: string; raw: string; expected: string | 'error' }[] = [
@@ -31,7 +34,12 @@ describe('checkTitle', () => {
 })
 
 describe('missingLabels', () => {
-  const rows: { name: string; text: string; missing: string[] }[] = [
+  const rows: {
+    name: string
+    text: string
+    missing: string[]
+    kind?: 'finding' | 'improvement'
+  }[] = [
     { name: 'colon inside', text: full((l) => `**${l}:**`), missing: [] },
     { name: 'colon outside', text: full((l) => `**${l}**:`), missing: [] },
     {
@@ -58,9 +66,39 @@ describe('missingLabels', () => {
       missing: ['Where'],
     },
     { name: 'empty', text: '', missing: ['Where', 'Found', 'Problem', 'Impact'] },
+    {
+      name: 'an improvement with the finding labels',
+      text: full((l) => `**${l}:**`),
+      kind: 'improvement',
+      missing: ['Idea', 'Benefit'],
+    },
+    {
+      name: 'a finding with the improvement labels',
+      text: full((l) => `**${l}:**`, IMPROVEMENT),
+      kind: 'finding',
+      missing: ['Problem', 'Impact'],
+    },
+    {
+      name: 'a complete improvement',
+      text: full((l) => `**${l}:**`, IMPROVEMENT),
+      kind: 'improvement',
+      missing: [],
+    },
+    {
+      name: 'a complete finding, kind given',
+      text: full((l) => `**${l}:**`),
+      kind: 'finding',
+      missing: [],
+    },
+    {
+      name: 'an empty improvement',
+      text: '',
+      kind: 'improvement',
+      missing: ['Where', 'Found', 'Idea', 'Benefit'],
+    },
   ]
-  it.each(rows)('$name', ({ text, missing }) => {
-    expect(missingLabels(text)).toEqual(missing)
+  it.each(rows)('$name', ({ text, missing, kind }) => {
+    expect(missingLabels(text, kind)).toEqual(missing)
   })
 })
 
@@ -124,16 +162,41 @@ describe('offeredVariants', () => {
 
 describe('texts', () => {
   it('builds the proposed-by line', () => {
-    const input = { taskKey: 'AIDP-95', kind: 'delivery', runNumber: 2, phase: 'build' }
+    const input = {
+      taskKey: 'AIDP-95',
+      kind: 'delivery',
+      proposalKind: 'finding' as const,
+      runNumber: 2,
+      phase: 'build',
+    }
     expect(proposedByLine({ ...input, outcome: 'file' })).toBe(
       'Proposed by AIDP-95, Run 2, build; filed by the owner.',
     )
     expect(proposedByLine({ ...input, outcome: 'workaround' })).toBe(
       'Proposed by AIDP-95, Run 2, build; filed by the owner, and AIDP-95 goes on with a workaround.',
     )
+    const idea = { ...input, proposalKind: 'improvement' as const }
+    expect(proposedByLine({ ...idea, outcome: 'file' })).toBe(
+      'Improvement proposed by AIDP-95, Run 2, build; filed by the owner.',
+    )
+    expect(proposedByLine({ ...idea, kind: 'spec', outcome: 'file' })).toBe(
+      'Improvement proposed by AIDP-95, Draft 2, build; filed by the owner.',
+    )
+    expect(descriptionLength('x', idea)).toBe(
+      `x\n\n${proposedByLine({ ...idea, outcome: 'file' })}`.length,
+    )
     expect(filedDescription('body  \n', 'L')).toBe('body\n\nL')
     expect(descriptionLength('x', input)).toBe(
       `x\n\n${proposedByLine({ ...input, outcome: 'workaround' })}`.length,
+    )
+  })
+
+  it('names the form of each kind in a refusal', () => {
+    expect(labelsError(['Idea'], 'improvement')).toContain(
+      '**Where:** …, **Found:** …, **Idea:** …, **Benefit:** …',
+    )
+    expect(labelsError(['Impact'])).toContain(
+      '**Where:** …, **Found:** …, **Problem:** …, **Impact:** …',
     )
   })
 

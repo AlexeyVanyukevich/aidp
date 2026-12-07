@@ -35,6 +35,7 @@ import { proposalsOf } from '../proposals/proposal.repository.js'
 import { ProposalRefused, ProposalService } from '../proposals/proposal.service.js'
 import {
   BEARING_LIMIT,
+  PROPOSAL_KINDS,
   WORKAROUND_LIMIT,
   checkTitle,
   labelsError,
@@ -1502,10 +1503,11 @@ function registerProposalTools(server: McpServer, ctx: ToolContext): void {
     'propose_task',
     {
       description:
-        'Propose a task for a finding outside your task: a bug noticed on the way, a document that has drifted. Propose only a finding that passes the filing test: it does harm now, and you can show it (a run that failed or was sent back, a decision that went wrong, a command and its output line, or a measured time or amount, named in its Impact), and leaving it costs more over a month than one run to fix it. It never creates a task; the owner settles each proposal on the card, by filing it, filing it with your workaround, or dismissing it. `project` is the task’s own project or one in your linked projects. `description_md` has the labels **Where:**, **Found:**, **Problem:** and **Impact:**, each at the start of a line. `related` says whether the finding bears on this task. A related proposal needs `bearing_md` (how it bears on this task), may carry `workaround_md`, and pauses the run until the owner settles it; build and verify propose unrelated findings only. An unrelated one may carry `bearing_md` (why it came up here) and never `workaround_md`. Search with list_tasks and list_proposals first. A run makes at most 10 proposals.',
+        'Propose a task for a finding or an improvement outside your task. `kind` is required: `finding` for something wrong, a bug noticed on the way or a document that has drifted, or `improvement` for something that is not wrong but could be better, such as a simpler design, a missing capability or a cheaper way to run. Propose only a finding that passes the filing test: it does harm now, and you can show it (a run that failed or was sent back, a decision that went wrong, a command and its output line, or a measured time or amount, named in its Impact), and leaving it costs more over a month than one run to fix it. Propose only an improvement that passes the improvement test: its gain can be shown (a measured time or amount, or a run or decision the change would have altered, named in its Benefit), and the gain over a month is more than one run to make the change. It never creates a task; the owner settles each proposal on the card, by filing it, filing it with your workaround, or dismissing it. `project` is the task’s own project or one in your linked projects. `description_md` of a finding has the labels **Where:**, **Found:**, **Problem:** and **Impact:**; that of an improvement has **Where:**, **Found:**, **Idea:** and **Benefit:**; each at the start of a line. `related` says whether a finding bears on this task. A related finding needs `bearing_md` (how it bears on this task), may carry `workaround_md`, and pauses the run until the owner settles it; build and verify propose unrelated findings only. An improvement is always unrelated: `related` is false in every phase. An unrelated proposal may carry `bearing_md` (why it came up here) and never `workaround_md`. Search with list_tasks and list_proposals first. A run makes at most 10 proposals, findings and improvements together.',
       inputSchema: {
         project: z.string(),
         title: z.string(),
+        kind: z.string().optional(),
         description_md: z.string(),
         related: z.boolean(),
         bearing_md: z.string().optional(),
@@ -1530,6 +1532,14 @@ function registerProposalTools(server: McpServer, ctx: ToolContext): void {
         return reply(`A ${kind} run proposes no tasks; nothing was saved.`, true)
       if (!PROPOSING_PHASES.includes(phase.name))
         return reply(`The ${phase.name} phase proposes no tasks; nothing was saved.`, true)
+      const proposalKind = PROPOSAL_KINDS.find((candidate) => candidate === input.kind)
+      if (proposalKind === undefined)
+        return reply(`kind must be one of ${PROPOSAL_KINDS.join(' or ')}; nothing was saved.`, true)
+      if (proposalKind === 'improvement' && input.related)
+        return reply(
+          'An improvement is always unrelated: set related to false. A blocker of the task goes through request_approval.',
+          true,
+        )
       if (input.related && (phase.name === 'build' || phase.name === 'verify'))
         return reply(
           'related must be false in build and verify: every finding proposed there is unrelated, and a blocker of the task goes through request_approval.',
@@ -1557,8 +1567,8 @@ function registerProposalTools(server: McpServer, ctx: ToolContext): void {
 
       const titled = checkTitle(input.title)
       if ('error' in titled) return reply(titled.error, true)
-      const missing = missingLabels(input.description_md)
-      if (missing.length > 0) return reply(labelsError(missing), true)
+      const missing = missingLabels(input.description_md, proposalKind)
+      if (missing.length > 0) return reply(labelsError(missing, proposalKind), true)
 
       const allowed = await proposable(ctx)
       const key = foldKey(input.project)
@@ -1576,6 +1586,7 @@ function registerProposalTools(server: McpServer, ctx: ToolContext): void {
           agent: phase.agent,
           targetProjectId: target.id,
           title: titled.title,
+          proposalKind,
           description_md: input.description_md,
           related: input.related,
           bearing_md: bearing === '' ? null : bearing,
@@ -1596,7 +1607,7 @@ function registerProposalTools(server: McpServer, ctx: ToolContext): void {
     'list_proposals',
     {
       description:
-        'List every proposal of this task’s spec and delivery runs, newest run first, then by number: title, target project, whether it is related, its outcome (null while open) and the task it filed.',
+        'List every proposal of this task’s spec and delivery runs, newest run first, then by number: title, target project, its kind (finding or improvement), whether it is related, its outcome (null while open) and the task it filed.',
     },
     async () => json(await proposalsOf(ctx.db, ctx.taskId)),
   )
