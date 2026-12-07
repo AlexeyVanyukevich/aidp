@@ -17,6 +17,7 @@ import * as reviewShape from './015_review_shape.js'
 import * as approvalNote from './016_approval_note.js'
 import * as buildReports from './017_build_reports.js'
 import * as runsContinuesRun from './018_runs_continues_run.js'
+import * as proposalsKind from './019_proposals_kind.js'
 
 /**
  * Listed rather than discovered from disk: a file provider imports at runtime, which fails
@@ -42,4 +43,5 @@ export const migrations: Record<string, Migration> = {
   '016_approval_note': approvalNote,
   '017_build_reports': buildReports,
   '018_runs_continues_run': runsContinuesRun,
+  '019_proposals_kind': proposalsKind,
 }
