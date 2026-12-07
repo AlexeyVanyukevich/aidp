@@ -141,6 +141,9 @@ export interface RunTokensTable {
   help_id: ColumnType<string | null, string | null | undefined, string | null>
 }
 
+/** A finding is something wrong; an improvement is something that could be better. */
+export type ProposalKind = 'finding' | 'improvement'
+
 export interface ProposalsTable {
   id: Generated<string>
   run_id: string
@@ -150,6 +153,7 @@ export interface ProposalsTable {
   number: number
   title: string
   description_md: string
+  kind: ColumnType<ProposalKind, ProposalKind | undefined, ProposalKind>
   related: boolean
   bearing_md: string | null
   workaround_md: string | null
