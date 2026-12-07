@@ -14,32 +14,36 @@ someone, and a task is placed by comparing it with its neighbours.
 ## The order of the Backlog
 
 The AIDP Backlog runs in groups, by what a task costs the owner while it stays undone. The order
-of the groups is the owner's; it was read off the board on 2026-11-16, and the first group was
-added on 2026-11-20. Top to bottom:
+of the groups is the owner's. The owner reset it on 2026-12-07, after most of 158 done tasks
+had gone into the board checking its own agents: each tighter check on agent output refused
+honest work or let bad work through, and that became the next task, while nothing the board
+does for a project improved. So a task that makes the board deliver more now ranks above one
+that makes it check more. Top to bottom:
 
-1. **A gate the owner has to leave the board to decide or act on**: a review that does not say
-   how to proceed, a next step with no control, a finding that cannot be filed from the card, a
-   change to a reviewed branch that only a separate session can make. The owner asked for these
-   first on 2026-11-20: until they are done, using the board takes a second Claude session
-   beside it.
-2. **A decision the owner cannot make well**: a gate that hides what is needed to decide, or
-   Verify judging the work wrongly.
-3. **A run stopped or misled by something outside the code**: a test command failing for its
-   environment, output cut short.
-4. **An agent going past what the owner allowed**, and a failure that does not say why.
-5. **The board getting in the owner's way**: cards, columns and layout as the board grows.
-6. **A run doing the wrong thing in a corner case**: the guard missing a path, commits,
-   migrations, handoffs, stopping and timeouts.
-7. **Runs costing more than they need**: money, tokens and time — models, context, the prompt
-   cache, budgets, test time.
-8. **A gap in the owner's flow that has a workaround**: no way to go back to the spec, add a note
-   to an approval, or redo in one step.
-9. **Races, lock order and duplicated logic** that let fixes drift apart.
-10. **Test hygiene**: flaky tests, test code nothing checks.
-11. **Accessibility and small interface defects.**
-12. **New capabilities nobody is blocked without**: search, deletion, imports, attachments,
-    parallel runs.
-13. **Tidy-ups**: naming, wording, leftover copies.
+1. **The board finding and offering work worth doing**: agents proposing improvements, the
+   owner asking for ideas, starting a project from nothing.
+2. **A run whose right work is lost, or that acts beyond what the owner allowed**: verified work
+   stranded, a guard refusing a path the plan lists, a flaky test failing a correct branch, an
+   agent editing or publishing what nobody allowed.
+3. **A failure that does not say why.**
+4. **The owner's time per run**: test time, spec redrafts, a run that cannot pause, an idle run
+   slot.
+5. **Running the board on projects other than itself**: registration, base branches, a run
+   leaving the board in another project.
+6. **Runs costing more than they need**: models, context, the prompt cache, budgets, prices.
+7. **A gap in the owner's flow that has a workaround**: no way to go back to the spec, add a note
+   to a batch, find or delete a task.
+8. **The board getting in the owner's way**: cards, columns and layout as the board grows.
+9. **New capabilities nobody is blocked without**: autopilot, releases, upgrades, other agent
+   harnesses, imports, attachments.
+10. **More checks on agent output, and run corner cases**: Verify, handoffs, build reports,
+    commit checks, helper independence, migrations, stopping, rare races in the runner. A task
+    here moves up only once it has cost a real run, and its fix should remove or loosen a
+    check where it can, not add one.
+11. **Races, lock order and duplicated logic** that let fixes drift apart.
+12. **Test hygiene**: flaky tests that have not yet failed a run, test code nothing checks.
+13. **Accessibility and small interface defects.**
+14. **Tidy-ups**: naming, wording, leftover copies.
 
 The groups are a guide, not fences: their edges move as tasks are added and done. When the owner
 moves tasks in a way these groups do not explain, ask why and update this list in the same
