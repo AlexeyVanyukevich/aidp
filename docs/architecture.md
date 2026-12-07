@@ -302,12 +302,20 @@ leaving it costs more over a month than one run to fix it. A finding that fails 
 "Not proposed" where the agent names its proposals. Nothing on the board checks the test; it is
 prompt text only.
 
-- `propose_task` takes `project`, `title`, `description_md`, `related`, and optionally
+A proposal has a **kind**: a `finding` (something wrong) or an `improvement` (something outside
+the task that is not wrong but could be better, such as a simpler design, a missing capability or a
+cheaper way to run). An improvement passes its own **improvement test** (`IMPROVEMENT_TEST` in
+`runner/src/phases/agents.ts`, repeated in `propose_task`'s description): its gain can be shown,
+with the evidence in its Benefit, and the gain over a month is more than one run to make the change.
+One that fails is listed under "Not proposed". Like the filing test it is prompt text only.
+
+- `propose_task` takes `project`, `title`, `kind` (required: `finding` or `improvement`; any other
+  value or none is refused, the reply naming both, and nothing is saved), `description_md`, `related`, and optionally
   `bearing_md` and `workaround_md`. `project` is the task's own project or one it links to in
   `project_links`, read when the call is made, with case folded as `list_tasks` folds it; any other
   key is an error reply naming the upper-cased key and the allowed keys, ordered by key. The title
-  is trimmed and must then be 1–200 characters. The description must carry the labels Where, Found,
-  Problem and Impact, either `**Where:**` or `**Where**:`, case-sensitive, each at the start of the
+  is trimmed and must then be 1–200 characters. The description of a finding must carry the labels
+  Where, Found, Problem and Impact, and that of an improvement Where, Found, Idea and Benefit, either `**Where:**` or `**Where**:`, case-sensitive, each at the start of the
   description or of a line after at most one list marker; the reply names each missing label and
   the expected form. With the proposed-by line added the description may not pass 100,000
   characters. A title equal (trimmed, case-insensitive) to a task of the target project in any
@@ -322,11 +330,19 @@ prompt text only.
   `related` is refused in build and verify: every finding proposed there is unrelated, and a
   blocker goes through `request_approval`. A delivery run never waits on a filed task once Plan
   has ended. A run makes at most 10 proposals, counted whatever their outcome; the 11th is refused
-  with a reply that tells the agent to list the remaining findings in its report or summary.
+  with a reply that tells the agent to list the remaining findings and improvements in its report
+  or summary. Findings and improvements share the cap and one numbering. An improvement is always
+  unrelated: `related: true` with `kind: improvement` is refused in every phase, before the phase
+  check, with a reply saying so; it carries no `workaround_md`.
 - `list_proposals` takes no input and returns the task's proposals as the HTTP route gives them
   (below), for every spec and delivery run of the task, whatever the state of the run's phases.
 
-**Two kinds.** An _unrelated_ proposal leaves the run running and holds nothing back: Approve,
+**Storage.** `proposals.kind` (migration 019) is text, not null, with every earlier row set to
+`finding`; one check allows only `finding` and `improvement`, another that an improvement is not
+related. Its down step refuses while an improvement exists. `ProposalView`, the HTTP route,
+`list_proposals` and the proposal decision's `get_decision` carry `kind`.
+
+**Two sorts of proposal, by pause.** An _unrelated_ proposal leaves the run running and holds nothing back: Approve,
 Approve plan, the pull request, Mark done and the drag to Done behave as they do without it, and it
 can be settled in any task state, Done included, after its run has ended. A _related_ proposal is
 opened through `openApproval`, in the same transaction, as an approval of kind `proposal` whose
@@ -353,7 +369,8 @@ settling of the proposal's helps. Its notices (`task.updated` for the new and th
 task, `run.event`, `run.queued`, `help.updated`) go out at commit, never after a rollback. The
 filed task's description is the proposal's text, a blank line and `Proposed by <task key>, <run
 label>, <phase>; filed by the owner.` (for `workaround` the line ends `filed by the owner, and
-<task key> goes on with a workaround.`). The resume message tells the agent what was filed
+<task key> goes on with a workaround.`). An improvement's line reads `Improvement proposed by
+<task key>, <run label>, <phase>; filed by the owner.` The resume message tells the agent what was filed
 (`The owner filed KEY-n: <title>. Go on with the task unchanged, and name KEY-n in your
 summary.`), what was filed with the workaround to carry into the spec or plan, or that the
 proposal was dismissed. Proposing and settling each write a declared `message` event on the
@@ -387,12 +404,14 @@ to file; to search with `list_tasks` and read `list_proposals` first; to use `pr
 than the HTTP API, the `curl` line in the repository's Findings rule being for sessions outside a
 run; to name each proposal in the summary or report; and to list the remaining findings there once
 the cap refuses one. The spec writer and planner are told a related proposal pauses the run and to
-give a workaround when there is one. The builder and verifier are told every finding is unrelated.
+give a workaround when there is one. The builder and verifier are told every finding is unrelated. All four are told an improvement is
+always unrelated and given the improvement test; the advise helper reads the proposal's `kind` and
+judges an improvement's Benefit evidence and payoff.
 A fix that must land first is the owner's to arrange: cancel the run and use Re-run and plan again,
 whose Plan starts from the current base.
 
 **The card.** The Proposals tab follows Approvals. It lists one `h3` per run (`Draft n` or `Run n`)
-and under it a card per proposal labelled by its `h4`: a `related` or `unrelated` badge, an outcome
+and under it a card per proposal labelled by its `h4`: a `finding` or `improvement` badge, a `related` or `unrelated` badge, an outcome
 badge (`open`, `filed`, `filed with workaround`, `dismissed`), `To <KEY> · proposed in <phase>`, a
 link to the filed card, `How it bears on this task:` (related) or `Why it came up here:`
 (unrelated) with the text, a `Description` and a `Proposed workaround` disclosure, and for an open
