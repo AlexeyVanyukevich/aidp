@@ -29,6 +29,7 @@ const proposal = (overrides: Partial<ProposalView> = {}): ProposalView => ({
   project: 'AIDP',
   title: 'Radio cannot be unticked',
   description_md: 'd',
+  kind: 'finding',
   related: false,
   bearing_md: null,
   workaround_md: null,

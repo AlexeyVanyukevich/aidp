@@ -417,7 +417,7 @@ export interface PrFile {
 /** How the owner settles a proposal. `wait` is never offered in this release. */
 export type ProposalOutcome = 'file' | 'workaround' | 'wait' | 'dismiss'
 
-/** One finding an agent proposed, as `GET /api/tasks/:id/proposals` gives it. */
+/** One finding or improvement an agent proposed, as `GET /api/tasks/:id/proposals` gives it. */
 export interface ProposalView {
   id: string
   run: { kind: 'spec' | 'delivery'; number: number }
@@ -426,6 +426,7 @@ export interface ProposalView {
   project: string
   title: string
   description_md: string
+  kind: 'finding' | 'improvement'
   related: boolean
   bearing_md: string | null
   workaround_md: string | null
