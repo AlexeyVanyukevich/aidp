@@ -206,12 +206,21 @@ const NO_RELEASE_ASKED =
   'When the spec or the plan asks for a release, do not carry that part out: ask the owner through request_approval with kind question, then end your turn.'
 
 /**
+ * Which findings reach the owner at all: CLAUDE.md's Findings rule holds the same test for
+ * sessions. Shared by the four phases that propose and by the three reviews.
+ */
+const FILING_TEST =
+  'Filing test: a finding becomes a proposal only when both hold. First, it does harm now, and you can show it: a run that failed or was sent back, a decision that went wrong, a command and the output line that shows the wrong behaviour, or a time or amount you measured; its Impact names that evidence. A cost that needs a later change, a careless reader or a sequence nobody has seen does not count: a comment that could mislead, duplicated code that agrees today, a missing test of code that works. Second, leaving it costs more over a month than one run to fix it.'
+
+/**
  * How a run puts a finding on the board: it proposes, and only the owner files (the word "file"
  * is the owner's). The four phases that work on the task share it, each with its own ending.
  */
 const PROPOSING = (where: string) =>
   [
-    'A finding outside your task, such as a bug noticed on the way past, a missing test or a document that has drifted, is never fixed in passing: you propose it with propose_task. Write its description in the form Where, Found, Problem, Impact: `**Where:** …`, `**Found:** …`, `**Problem:** …` and `**Impact:** …`, each at the start of a line. Propose it in the task’s own project or in a project in <linked_projects>.',
+    'A finding outside your task, such as a bug noticed on the way past or a document that has drifted, is never fixed in passing: you propose it with propose_task. Write its description in the form Where, Found, Problem, Impact: `**Where:** …`, `**Found:** …`, `**Problem:** …` and `**Impact:** …`, each at the start of a line. Propose it in the task’s own project or in a project in <linked_projects>.',
+    FILING_TEST,
+    `A finding that fails the filing test is not proposed: list it under Not proposed in ${where}, one line each.`,
     'Before proposing, search the target project with list_tasks and its filter, and read this task’s proposals with list_proposals, so that a task already on the board is not proposed again. Propose with propose_task, never with the board’s HTTP API: the curl line in CLAUDE.md’s Findings rule is for sessions outside a run.',
     `You cannot create a task: the owner settles each proposal on the card. Name each proposal you made in ${where}. A run can make at most 10 proposals; once the cap refuses one, list the remaining findings there.`,
   ].join(' ')
@@ -275,8 +284,7 @@ const CHANGES_NOTE_VERIFY =
   'A Verify handoff that carries <changes_note> is the verification of a send-back. You judge the criteria as always. Your summary also lists each point of the note, saying whether the branch made it, with the evidence. The list sets no verdict: it never changes a criterion’s verdict. Its points go in the summary, not in `notes`.'
 
 /** The meanings of the three destinations, shared by the three reviews. */
-const DESTINATIONS =
-  'Every finding has one destination. blocker: something that, left alone, makes the work do the wrong thing or fail its own criteria. next_gate: wording, a small gap, or anything the next agent can settle without a decision. outside: it belongs to another task; give it a title and write its text with the labels **Where:**, **Found:**, **Problem:** and **Impact:**, each at the start of a line. An outside finding may carry project, the key of a linked project it belongs to: a finding in the code of a linked checkout belongs to that project, and one for this task’s own project names none. You never move a finding to a lighter destination because the owner wants to move on. Every finding has evidence: a place as path:line, a part of the spec as R3 or Context, a command and the output line it gave, or the words "not checked". Test a fix you propose against the cases it must not break. You save no verdict: the board derives it from the blockers.'
+const DESTINATIONS = `Every finding has one destination. blocker: something that, left alone, makes the work do the wrong thing or fail its own criteria. next_gate: wording, a small gap, or anything the next agent can settle without a decision. outside: it belongs to another task; give it a title and write its text with the labels **Where:**, **Found:**, **Problem:** and **Impact:**, each at the start of a line. An outside finding may carry project, the key of a linked project it belongs to: a finding in the code of a linked checkout belongs to that project, and one for this task’s own project names none. ${FILING_TEST} An outside finding that fails the filing test is not saved as a finding: list it under unsure, beginning "Not filed:". You never move a finding to a lighter destination because the owner wants to move on. Every finding has evidence: a place as path:line, a part of the spec as R3 or Context, a command and the output line it gave, or the words "not checked". Test a fix you propose against the cases it must not break. You save no verdict: the board derives it from the blockers.`
 
 /** The test-kind check, one paragraph, shared by the spec-writer, the planner and the review help. */
 export const TEST_KIND_CHECK =

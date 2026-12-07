@@ -78,6 +78,15 @@ describe('the shared review shape in the helper’s instructions', () => {
     { name: 'no lighter destination', words: 'never move a finding to a lighter destination' },
     { name: 'evidence', words: '"not checked"' },
     { name: 'a tested fix', words: 'the cases it must not break' },
+    {
+      name: 'the filing test',
+      words: 'Filing test: a finding becomes a proposal only when both hold',
+    },
+    {
+      name: 'an outside point that fails it',
+      words:
+        'An outside finding that fails the filing test is not saved as a finding: list it under unsure, beginning "Not filed:"',
+    },
   ]
   const rows = modes.flatMap((mode) => shared.map((row) => ({ mode, ...row })))
   it.each(rows)('$mode defines $name', ({ mode, words }) => {

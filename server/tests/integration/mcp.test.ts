@@ -176,6 +176,14 @@ describe('the board MCP server', () => {
     return { ...base, checks: [{ criterion: 'AC1', how: 'x'.repeat(length - bare + 1) }] }
   }
 
+  it('gives the filing test in the propose_task description', async () => {
+    const { client } = await session()
+    const { tools } = await client.listTools()
+    const description = tools.find((t) => t.name === 'propose_task')?.description ?? ''
+    expect(description).toContain('it does harm now, and you can show it')
+    expect(description).toContain('leaving it costs more over a month than one run to fix it')
+  })
+
   it('lists the plan length limit in the save_plan description', async () => {
     const { client } = await session()
     const { tools } = await client.listTools()

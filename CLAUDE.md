@@ -46,10 +46,24 @@ there is none.
 
 ## Findings
 
-**Anything found and not fixed becomes a task on the board, in the AIDP project** — a bug
-noticed on the way past, a missing test, a document that has drifted, a shortcut taken on
-purpose. Not a file, not the chat, not the commit message, not a bare `TODO`. The board must be
-running (`./run dev`):
+**A finding not fixed that passes the filing test becomes a task on the board, in the AIDP
+project** — a bug noticed on the way past, a document that has drifted, a shortcut taken on
+purpose. Not a file, not the chat, not the commit message, not a bare `TODO`.
+
+**The filing test** is two questions, and a finding is filed only when both answers are yes:
+
+1. **Does it do harm now, and can you show it?** A run that failed or was sent back, a decision
+   that went wrong, a command and the output line that shows the wrong behaviour, or a time or
+   amount you measured. The Impact names that evidence. A cost that needs a later change, a
+   careless reader or a sequence nobody has seen does not count: a comment that could mislead,
+   duplicated code that agrees today, a missing test of code that works.
+2. **Does leaving it cost more over a month than one run to fix it?** A run of a done AIDP task
+   cost $2–20 (2026-12-07).
+
+A finding that fails goes in the session's review under **Not filed**, one line each, and
+nowhere else. Run agents and the gate reviews are given the same test in their prompts.
+
+To file one, the board must be running (`./run dev`):
 
     curl -s -X POST http://127.0.0.1:4100/api/projects/AIDP/tasks \
       -H 'content-type: application/json' --data @finding.json

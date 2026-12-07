@@ -295,6 +295,13 @@ the card, and only then does a task exist. The spec writer, planner, builder and
 tools for it, registered for run tokens only (never for a helper's, the title writer's or the
 rephraser's).
 
+Their prompts, and `propose_task`'s description, give the **filing test** (`FILING_TEST` in
+`runner/src/phases/agents.ts`, the same test as `CLAUDE.md`'s Findings rule): a finding is
+proposed only when it does harm now that the agent can show, with the evidence in its Impact, and
+leaving it costs more over a month than one run to fix it. A finding that fails is listed under
+"Not proposed" where the agent names its proposals. Nothing on the board checks the test; it is
+prompt text only.
+
 - `propose_task` takes `project`, `title`, `description_md`, `related`, and optionally
   `bearing_md` and `workaround_md`. `project` is the task's own project or one it links to in
   `project_links`, read when the call is made, with case folded as `list_tasks` folds it; any other
@@ -1199,7 +1206,9 @@ agent can settle without a decision) or `outside` (it belongs to another task), 
 refuses a `verdict` as `not_allowed`; the board stores `verdict` (`ready` with no blocker,
 otherwise `changes`) and `blockers`. An `outside` finding has a `title` of 1 to 200 characters and
 a `text` in the labels Where, Found, Problem and Impact (the labels `propose_task` checks); no
-other destination takes a `title`. A Review spec `next_gate` finding has a `where`; `edit` is refused on every finding, in every
+other destination takes a `title`. The three reviews are given the filing test (see Proposing a
+finding): an outside finding that fails it is not saved, but listed under `unsure`, beginning
+"Not filed:". A Review spec `next_gate` finding has a `where`; `edit` is refused on every finding, in every
 mode, as `not_allowed` (a result stored before this holds one and still renders, without it).
 `code_review` refuses `next_gate`, as no gate follows the pull request. On the card a result opens
 with "Ready" or "Changes needed: N blocker(s)", then Blockers, the next-gate group and Outside the

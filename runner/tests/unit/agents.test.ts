@@ -1033,6 +1033,10 @@ describe('proposing a finding', () => {
       'the curl line in CLAUDE.md’s Findings rule is for sessions outside a run',
       `Name each proposal you made in ${ends}`,
       'once the cap refuses one, list the remaining findings there',
+      'Filing test: a finding becomes a proposal only when both hold',
+      'it does harm now, and you can show it',
+      'leaving it costs more over a month than one run to fix it',
+      `A finding that fails the filing test is not proposed: list it under Not proposed in ${ends}`,
     ])('says %s', (words) => {
       expect(prompt).toContain(words)
     })
