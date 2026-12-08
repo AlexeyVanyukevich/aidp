@@ -17,6 +17,19 @@ which drive the whole product, at the root in `tests/ui/`.
 scenario tests in `runner/tests/integration/` run the runner against the real server, and they
 are what catches the two drifting apart. Change both in the same commit.
 
+## The runner suite's test files run in parallel
+
+- The test files run in parallel, at most half the cores at once (`maxWorkers: '50%'` in each
+  project of `runner/vitest.config.ts`).
+- A test file makes its own temporary directories and listens on port 0, never on a fixed port.
+- A test file gets its own `BOARD_HOME` from the setup file, `runner/tests/setup-board-home.ts`:
+  a new directory inside the suite's temporary home. Never read or write `~/.aidp`.
+- A scenario file, in `runner/tests/integration/scenarios/`, takes its database from the shared
+  harness there: `useScenarioBoard` copies it from a migrated template in the one Postgres
+  container the global setup starts. A new scenario group is a new file, never a second group in
+  an existing one.
+- Only a run that includes a scenario file needs Docker, so one unit file runs without it.
+
 ## Reviewing at the board's gates
 
 `.claude/skills/gate-review/` says how a session reviews a task waiting at a gate (a spec, a
