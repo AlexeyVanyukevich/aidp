@@ -1473,7 +1473,7 @@ describe('the affected-tests search', () => {
     [
       'never the whole suite',
       () => AGENTS.builder!.prompt,
-      'Never run the whole journey suite or the whole test command in one command',
+      'Never run the whole journey suite, or a test command that includes the browser journeys, in one command',
     ],
     ['by test title', () => AGENTS.builder!.prompt, 'by test title'],
     ['the maximum timeout', () => AGENTS.builder!.prompt, '600000'],
@@ -1497,5 +1497,64 @@ describe('the affected-tests search', () => {
     ['a missing_file blocker', planMode, 'a `missing_file` finding with destination blocker'],
   ])('AC2/AC3/AC5: %s', (_name, get, text) => {
     expect(get()).toContain(text)
+  })
+})
+
+describe('the builder’s targeted checks', () => {
+  const prompt = (): string => AGENTS.builder!.prompt
+  const checks = (): string =>
+    prompt()
+      .split('\n\n')
+      .find((part) => part.includes('run the type check and lint of each workspace you changed')) ??
+    ''
+
+  it.each([
+    [
+      'AC1: test files, one per command',
+      'run each test file the branch adds or changes, and each test file your affected-tests search finds depending on what you changed, one file per command',
+    ],
+    [
+      'AC1: type check and lint, importing workspaces',
+      'run the type check and lint of each workspace you changed, where the workspace has them. A workspace that imports code from a changed workspace counts as changed',
+    ],
+    [
+      'AC1: formatting of added and modified files',
+      'run the formatting check of the files the branch adds or modifies, and leave out a file it deleted',
+    ],
+    ['AC1: never a whole suite', 'Never run a whole suite of a workspace'],
+    [
+      'AC2: shared files',
+      'A shared file is one every workspace depends on, such as the root package manifest, the lockfile, the repository’s own check or run script, or a compiler, lint or formatting configuration',
+    ],
+    [
+      'AC2: whole check without journeys',
+      'When you changed a shared file, run the repository’s whole check without its browser journeys, in one command, in the foreground, with a Bash timeout of 600000 ms, even when that check is also the project’s test command',
+    ],
+    [
+      'AC3: reworded journey sentence',
+      'Never run the whole journey suite, or a test command that includes the browser journeys, in one command',
+    ],
+    [
+      'AC4: the test stage stands in',
+      'The runner runs the project’s whole test command after every Build, so during a run that test stage stands in for a repository’s rule to run its whole check before committing',
+    ],
+    [
+      'AC6: closing paragraph names each check',
+      'name in your closing paragraph each check you ran, with its command and result, and the shared file that called for it whenever you ran the whole check',
+    ],
+  ])('%s', (_name, text) => {
+    expect(prompt()).toContain(text)
+  })
+
+  it('AC3: the AIDP-211 wording is gone', () => {
+    expect(prompt()).not.toContain('the whole test command in one command')
+  })
+
+  it.each([
+    'A failure in a file the run allows is fixed',
+    'call request_approval with kind out_of_plan',
+    'A failure your change did not cause is named in your closing paragraph, and you change nothing for it',
+  ])('AC5: the checks paragraph holds %s', (text) => {
+    expect(checks()).toContain(text)
   })
 })

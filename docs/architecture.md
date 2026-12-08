@@ -820,10 +820,21 @@ alters, search every kind of test (unit, integration and browser journeys, with 
 setup, helpers, fixtures and stubs); a file that asserts, stubs or saves the old behaviour is
 broken by the change and the work must touch it. The planner puts each such file in a step's files
 and adds one line to the plan summary naming the terms searched and the files found, or saying
-none was found. Before it ends an attempt, the builder runs each journey file the plan lists and
+none was found. Before it ends an attempt, the builder runs targeted checks: each test file the
+branch adds or changes and each its search finds, one file per command; the type check and lint of
+each workspace it changed (a workspace importing a changed one counts as changed); and the
+formatting check of the files the branch adds or modifies, never a deleted one. It never runs a
+whole suite of a workspace. When it changed a shared file (the root package manifest, the lockfile,
+the repository's check or run script, a compiler, lint or formatting configuration), it runs the
+repository's whole check without the browser journeys, in one command, even when that check is also
+the test command; the test stage that follows every Build stands in for a repository's rule to run
+the whole check before committing. A failure in a file the run allows is fixed, one its change
+breaks in a file the run does not allow goes to `out_of_plan`, and one it did not cause is named in
+the closing paragraph. That paragraph lists each check run with its command and result, and the
+shared file whenever the whole check ran. It also runs each journey file the plan lists and
 each its own search finds, one file per command (`npx playwright test tests/ui/<file>.spec.ts`)
 with a Bash timeout of 600000 ms, the tool's maximum; a file that still runs past it is run by test
-title. It never runs the whole journey suite or the whole test command in one command, runs a
+title. It never runs the whole journey suite, or a test command that includes the journeys, in one command, runs a
 journey that fails once again before judging it, and names a file that passes on the retry as
 flaky. It fixes a failing journey whose file the run allows; for one its change breaks and the run
 does not allow, it asks with `out_of_plan`, naming that file and every file the failure depends on
