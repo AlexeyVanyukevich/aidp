@@ -1,0 +1,387 @@
+// `./run`'s logic: the board's parts started, found and stopped, and the scenarios. The `run` entry
+// loads this file with plain Node, through type stripping, before any install has run: so it is
+// erasable syntax only, with no relative imports, and it takes `@board/platform` by the package's
+// own name. Everything it touches outside its own files comes in as a `Machine`, so its datasets
+// run on any OS.
+import type { SpawnSyncOptions } from 'node:child_process'
+import type { EventEmitter } from 'node:events'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import {
+  boardHome,
+  describeProcess,
+  portHolders,
+  STOP_REQUEST,
+  type ProcessHost,
+} from '@board/platform'
+
+/**
+ * What `./run` takes from charter's Node core, `charter/core/lib`. Declared here because charter
+ * 3.7.0 ships no type declarations for it (CHR-18), and injected, so a dataset can stub `die` to
+ * throw and `run`, `ask` and `startOf` to record.
+ */
+export interface Core {
+  BOLD: string
+  DIM: string
+  RED: string
+  GREEN: string
+  YELLOW: string
+  OFF: string
+  step(text: string): void
+  ok(text: string): void
+  note(text: string): void
+  die(message: string, hint?: string): never
+  findProgram(name: string): string | null
+  startOf(name: string, args?: string[]): { file: string; args: string[]; viaCmd: boolean } | null
+  ask(
+    name: string,
+    args?: string[],
+    options?: SpawnSyncOptions,
+  ): { status: number | null; stdout: string; stderr: string } | null
+  run(name: string, args?: string[], options?: SpawnSyncOptions): number
+  loadEnvFile(): void
+  needEnv(): boolean
+  needDocker(): void
+  needNode(): void
+  needDeps(): void
+  needPlugins(): void
+  needHooks(): void
+}
+
+/** Everything `./run` touches outside its own files. `nodeMachine` is this machine's. */
+export interface Machine {
+  core: Core
+  platform: NodeJS.Platform
+  env: NodeJS.ProcessEnv
+  homedir: string
+  /** Where the parts' pid files and logs are: `.run` in the checkout. */
+  runDir: string
+  host: ProcessHost
+  /** Starts a part's launcher, detached and hidden, appending to `logFile`: its pid, or null. */
+  spawnPart(part: Part, logFile: string): number | null
+  /** `@board/platform`'s `endTree`. */
+  endTree(pid: number, graceMs: number): Promise<void>
+  /** The status a GET answers with, or null for none within `timeoutMs`. */
+  get(url: string, timeoutMs: number): Promise<number | null>
+  /** Whether a connection to the port, on 127.0.0.1 or ::1, is answered. */
+  listening(port: number): Promise<boolean>
+  sleep(ms: number): Promise<void>
+  now(): Date
+  /** Emits SIGINT, SIGTERM, SIGHUP and SIGBREAK as this process receives them. */
+  signals: EventEmitter
+  /** To standard output. */
+  write(text: string): void
+  /** To standard error. */
+  error(text: string): void
+}
+
+export type Part = 'server' | 'web' | 'runner'
+
+/** The order the parts start in. */
+export const START_ORDER: Part[] = ['server', 'web', 'runner']
+/** The order `stop` takes: the runner first, so it can block its run while the server still answers. */
+export const STOP_ORDER: Part[] = ['runner', 'server', 'web']
+
+export const WEB_PORT = 5174
+
+/** The server's port: `PORT`, else 4100. */
+export const serverPort = (env: NodeJS.ProcessEnv) => Number(env.PORT || 4100)
+
+// ── the parts' records ───────────────────────────────────────────────────────
+
+/**
+ * A part's pid file. `./run` writes `{"pid":<n>,"startedAt":"<ISO 8601>"}`, the start time being
+ * the OS's own (null when the part died at its start). Digits alone were written by the bash
+ * `./run`, a process-group id. Anything else is broken.
+ */
+export type PartRecord =
+  | { kind: 'run'; pid: number; startedAt: Date | null }
+  | { kind: 'bash'; pid: number }
+  | { kind: 'missing' }
+  | { kind: 'broken' }
+
+/** A record that names a process. */
+type LiveRecord = Extract<PartRecord, { pid: number }>
+
+export const pidFile = (m: Machine, part: Part) => join(m.runDir, `${part}.pid`)
+
+/** A usable pid: 0 and 1 never are, as a signal to group 1 goes to every process the owner has. */
+const usable = (pid: unknown): pid is number => Number.isInteger(pid) && (pid as number) > 1
+
+export function readRecord(file: string): PartRecord {
+  let text: string
+  try {
+    text = readFileSync(file, 'utf8')
+  } catch {
+    return { kind: 'missing' }
+  }
+  if (/^\s*\d+\s*$/.test(text)) {
+    const pid = Number(text.trim())
+    return usable(pid) ? { kind: 'bash', pid } : { kind: 'broken' }
+  }
+  try {
+    const parsed: unknown = JSON.parse(text)
+    if (typeof parsed !== 'object' || parsed === null) return { kind: 'broken' }
+    const { pid, startedAt } = parsed as { pid?: unknown; startedAt?: unknown }
+    if (!usable(pid)) return { kind: 'broken' }
+    if (startedAt === null) return { kind: 'run', pid, startedAt: null }
+    const when = typeof startedAt === 'string' ? new Date(startedAt) : null
+    if (when === null || Number.isNaN(when.getTime())) return { kind: 'broken' }
+    return { kind: 'run', pid, startedAt: when }
+  } catch {
+    return { kind: 'broken' }
+  }
+}
+
+export function writeRecord(m: Machine, part: Part, pid: number, startedAt: Date | null): void {
+  mkdirSync(m.runDir, { recursive: true })
+  writeFileSync(pidFile(m, part), `${JSON.stringify({ pid, startedAt })}\n`)
+}
+
+// ── what a part is ───────────────────────────────────────────────────────────
+
+/** How far apart two start times of one process may be: `ps` gives them to the second. */
+const START_WINDOW_MS = 2_000
+
+/** The title npm gives itself from its positional arguments, as the bash `./run` started it. */
+const NPM_TITLE: Record<Part, string> = {
+  server: 'npm run dev',
+  web: 'npm run dev',
+  runner: 'npm run daemon',
+}
+
+/** The launcher's command line on macOS and Ubuntu, whatever Node and checkout it runs from. */
+const launcherLine = (part: Part) => new RegExp(String.raw`(^|[\\/ ])run-part\.ts ` + part + '$')
+
+type Described = { command: string; startedAt: Date } | null
+
+/**
+ * Whether a process is the part a record names. `./run`'s record: the launcher for that part (its
+ * command line on macOS and Ubuntu, `node.exe` on Windows, which names only the program), started
+ * within 2 s of the recorded time. A bash record: npm's title for the part, on macOS and Ubuntu.
+ */
+export function isPartProgram(
+  part: Part,
+  record: LiveRecord,
+  described: Described,
+  platform: NodeJS.Platform,
+): boolean {
+  if (described === null) return false
+  if (record.kind === 'bash') return platform !== 'win32' && described.command === NPM_TITLE[part]
+  if (record.startedAt === null) return false
+  if (Math.abs(described.startedAt.getTime() - record.startedAt.getTime()) > START_WINDOW_MS)
+    return false
+  return platform === 'win32'
+    ? described.command.toLowerCase() === 'node.exe'
+    : launcherLine(part).test(described.command)
+}
+
+const lookAt = (m: Machine, pid: number): Described =>
+  describeProcess(pid, { platform: m.platform, host: m.host })
+
+/** Whether a record names its part, alive now. A bash record on Windows never does. */
+function matches(m: Machine, part: Part, record: LiveRecord): boolean {
+  if (record.kind === 'bash') {
+    if (m.platform === 'win32' || !m.host.kill(-record.pid, 0)) return false
+  }
+  return isPartProgram(part, record, lookAt(m, record.pid), m.platform)
+}
+
+/**
+ * Whether a part found running is running still. On macOS and Ubuntu, its group is alive. On
+ * Windows, the pid is still the part's program, started when it was: a pid is reused once its
+ * process has gone, and `taskkill` would end whatever holds it.
+ */
+function stillThePart(m: Machine, part: Part, record: LiveRecord): boolean {
+  if (m.platform !== 'win32') return m.host.kill(-record.pid, 0)
+  return isPartProgram(part, record, lookAt(m, record.pid), m.platform)
+}
+
+// ── finding a running board ──────────────────────────────────────────────────
+
+interface PortCheck {
+  port: number
+  /** The part that listens there. */
+  part: Part
+  holders: number[] | null
+  answers: boolean
+}
+
+async function checkPorts(m: Machine): Promise<PortCheck[]> {
+  const ports: [number, Part][] = [
+    [serverPort(m.env), 'server'],
+    [WEB_PORT, 'web'],
+  ]
+  return Promise.all(
+    ports.map(async ([port, part]) => ({
+      port,
+      part,
+      holders: portHolders(port, { platform: m.platform, host: m.host, env: m.env }),
+      answers: await m.listening(port),
+    })),
+  )
+}
+
+/**
+ * What means a board is running: a pid and how it was found, or a port that answers while the OS
+ * names nobody. `recorded` says whether `./run stop` reaches it: a recorded part, or what holds
+ * the port of a part found recorded.
+ */
+export type Sighting =
+  { pid: number; how: string[]; recorded: boolean } | { pid: null; port: number; recorded: boolean }
+
+export async function findBoard(m: Machine): Promise<Sighting[]> {
+  const byPid = new Map<number, { how: string[]; recorded: boolean }>()
+  const add = (pid: number, how: string, recorded: boolean) => {
+    const seen = byPid.get(pid) ?? { how: [], recorded: false }
+    seen.how.push(how)
+    seen.recorded ||= recorded
+    byPid.set(pid, seen)
+  }
+  const found = new Set<Part>()
+  for (const part of STOP_ORDER) {
+    const record = readRecord(pidFile(m, part))
+    if ((record.kind === 'run' || record.kind === 'bash') && matches(m, part, record)) {
+      add(record.pid, `recorded ${part}`, true)
+      found.add(part)
+    }
+  }
+  const unnamed: Sighting[] = []
+  for (const { port, part, holders, answers } of await checkPorts(m)) {
+    if (holders !== null && holders.length > 0)
+      for (const pid of holders) add(pid, `port ${port}`, found.has(part))
+    else if (answers) unnamed.push({ pid: null, port, recorded: found.has(part) })
+  }
+  const named = [...byPid.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([pid, seen]): Sighting => ({ pid, ...seen }))
+  return [...named, ...unnamed]
+}
+
+/** How the owner ends processes by hand, on this OS. */
+const endCommand = (platform: NodeJS.Platform, pids: number[]) =>
+  platform === 'win32'
+    ? `taskkill /T /F ${pids.map((pid) => `/PID ${pid}`).join(' ')}`
+    : `kill ${pids.join(' ')}`
+
+/** Refuses to start beside a running board, naming what was found. Stops nothing it finds. */
+export function refusal(m: Machine, sightings: Sighting[]): void {
+  if (sightings.length === 0) return
+  const { RED, OFF } = m.core
+  m.error(`${RED}✗ A board is already running here, or its ports are taken:${OFF}\n`)
+  for (const s of sightings) {
+    if (s.pid === null) m.error(`  port ${s.port}  (the OS does not say which process holds it)\n`)
+    else
+      m.error(`  ${s.pid}  (${s.how.join(', ')})\n    ${lookAt(m, s.pid)?.command ?? '(gone)'}\n`)
+  }
+  const recorded = sightings.some((s) => s.pid !== null && s.recorded)
+  const unrecorded = sightings.flatMap((s) => (s.pid !== null && !s.recorded ? [s.pid] : []))
+  const free = sightings.flatMap((s) => (s.pid === null && !s.recorded ? [s.port] : []))
+  const hints: string[] = []
+  if (unrecorded.length === 0 && recorded) hints.push('Stop the running one first:  ./run stop')
+  else if (unrecorded.length > 0 && !recorded)
+    hints.push(
+      `./run stop knows none of these. End them, if you mean to:  ${endCommand(m.platform, unrecorded)}`,
+    )
+  else if (unrecorded.length > 0)
+    hints.push(
+      `Run ./run stop, then end the rest, if you mean to:  ${endCommand(m.platform, unrecorded)}`,
+    )
+  for (const port of free) hints.push(`Free port ${port}, then run this again.`)
+  m.core.die('Not starting a second board.', hints.join('\n  '))
+}
+
+// ── stopping ─────────────────────────────────────────────────────────────────
+
+/** Waits while `still` holds, up to `ms`; true when it held to the end. */
+async function waitWhile(m: Machine, still: () => boolean, ms: number): Promise<boolean> {
+  // Each look on Windows starts PowerShell.
+  const pollMs = m.platform === 'win32' ? 1_000 : 200
+  const deadline = m.now().getTime() + ms
+  while (still()) {
+    if (m.now().getTime() >= deadline) return true
+    await m.sleep(pollMs)
+  }
+  return false
+}
+
+/** How long the runner has to stop by itself once asked, as its claim poll waits at most. */
+const RUNNER_WAIT_MS = 30_000
+
+async function endPart(m: Machine, part: Part, record: LiveRecord): Promise<void> {
+  const still = () => stillThePart(m, part, record)
+  if (part === 'runner') {
+    const home = boardHome(m.env, m.homedir)
+    mkdirSync(home, { recursive: true })
+    writeFileSync(join(home, STOP_REQUEST), '')
+    if (!(await waitWhile(m, still, RUNNER_WAIT_MS))) return
+  }
+  if (!still()) return
+  await m.endTree(record.pid, part === 'runner' ? 5_000 : 30_000)
+  if (!(await waitWhile(m, still, 5_000))) return
+  if (m.platform === 'win32')
+    m.core.die(
+      `The ${part}'s processes (${record.pid}) outlived taskkill.`,
+      `Look:  tasklist /FI "PID eq ${record.pid}"   — .run/${part}.pid is kept.`,
+    )
+  m.core.die(
+    `The ${part}'s processes (group ${record.pid}) outlived SIGKILL.`,
+    `Look:  ps -g ${record.pid}   — .run/${part}.pid is kept.`,
+  )
+}
+
+/** The note `stop` gives on Windows for the bash `./run`'s pid files, which it removed. */
+async function noteBashRecords(m: Machine, files: string[]): Promise<void> {
+  const one = files.length === 1
+  const named = one ? files[0] : `${files.slice(0, -1).join(', ')} and ${files.at(-1) ?? ''}`
+  m.core.note(
+    `${named} ${one ? 'was' : 'were'} written by the bash ./run: ${one ? 'its number is not a Windows process' : 'their numbers are not Windows processes'}, so nothing was ended for ${one ? 'it' : 'them'}. The board that script started may still be running:`,
+  )
+  const ports = await checkPorts(m)
+  const lines = ports.flatMap(({ port, holders, answers }) => {
+    if (holders !== null && holders.length > 0)
+      return holders.map((pid) => `port ${port}: ${pid} ${lookAt(m, pid)?.command ?? '(gone)'}`)
+    return answers ? [`port ${port}: taken (the OS does not say which process holds it)`] : []
+  })
+  if (lines.length === 0) lines.push(`nothing holds port ${ports.map((p) => p.port).join(' or ')}`)
+  for (const line of lines) m.core.note(line)
+  m.core.note('./run did not end it.')
+}
+
+/**
+ * Stops every recorded part, runner first, and removes each pid file once its part is gone. A
+ * record that no longer names its part is removed and nothing is ended for it. True when any part
+ * was running.
+ */
+export async function stopBoard(m: Machine): Promise<boolean> {
+  let stopped = false
+  const bashOnWindows: string[] = []
+  for (const part of STOP_ORDER) {
+    const file = pidFile(m, part)
+    const record = readRecord(file)
+    if (record.kind === 'missing') continue
+    if (record.kind === 'bash' && m.platform === 'win32') bashOnWindows.push(`.run/${part}.pid`)
+    else if (record.kind !== 'broken' && matches(m, part, record)) {
+      stopped = true
+      await endPart(m, part, record)
+    }
+    rmSync(file, { force: true })
+  }
+  if (bashOnWindows.length > 0) await noteBashRecords(m, bashOnWindows)
+  return stopped
+}
+
+// ── logs ─────────────────────────────────────────────────────────────────────
+
+/**
+ * Keeps the five earlier logs of a part: `<part>.log.4` becomes `.5`, … `<part>.log` becomes `.1`,
+ * the old `.5` is deleted, and a new `<part>.log` holds one line naming the start.
+ */
+export function rotateLog(dir: string, part: Part, started: string): void {
+  const log = join(dir, `${part}.log`)
+  rmSync(`${log}.5`, { force: true })
+  for (const n of [4, 3, 2, 1])
+    if (existsSync(`${log}.${n}`)) renameSync(`${log}.${n}`, `${log}.${n + 1}`)
+  if (existsSync(log)) renameSync(log, `${log}.1`)
+  writeFileSync(log, `── ./run dev started ${started} ──\n`)
+}
