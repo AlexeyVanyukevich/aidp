@@ -473,6 +473,51 @@ export function describeProcess(
   }
 }
 
+/** Each real pid once, in order. */
+function unique(pids: number[]): number[] {
+  return [...new Set(pids.filter((pid) => Number.isInteger(pid) && pid > 0))]
+}
+
+/** The pids in `text` that `pattern`'s first group captures, each once, in order. */
+function pidsIn(text: string, pattern: RegExp): number[] {
+  return unique([...text.matchAll(pattern)].map((found) => Number(found[1])))
+}
+
+/**
+ * The pids listening on a TCP port, as the OS names them; `[]` for none, null when the OS did not
+ * say. On Windows `netstat -ano` for TCP and TCPv6, whose listening rows are told by their remote
+ * address (`0.0.0.0:0`, `[::]:0`) and not by their state word, which Windows translates. On macOS
+ * `lsof`; on Ubuntu `lsof`, else `ss` when `lsof` is not installed.
+ */
+export function portHolders(
+  port: number,
+  options: { platform: NodeJS.Platform; host: ProcessHost; env?: NodeJS.ProcessEnv },
+): number[] | null {
+  const { platform, host } = options
+  if (platform === 'win32') {
+    const root = (options.env ?? process.env).SystemRoot || 'C:\\Windows'
+    const netstat = win32.join(root, 'System32', 'netstat.exe')
+    const pids: number[] = []
+    for (const family of ['TCP', 'TCPv6']) {
+      const { status, stdout } = host.run(netstat, ['-ano', '-p', family])
+      if (status !== 0) return null
+      for (const line of stdout.split(/\r?\n/)) {
+        const [proto, local, remote, , pid, ...rest] = line.trim().split(/\s+/)
+        if (proto !== 'TCP' || rest.length > 0 || pid === undefined) continue
+        if (remote !== '0.0.0.0:0' && remote !== '[::]:0') continue
+        if (!local?.endsWith(`:${port}`)) continue
+        pids.push(Number(pid))
+      }
+    }
+    return unique(pids)
+  }
+  const lsof = host.run('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t'])
+  if (lsof.status === 0 || lsof.status === 1) return pidsIn(lsof.stdout, /^\s*(\d+)\s*$/gm)
+  if (platform !== 'linux' || lsof.status !== null) return null
+  const ss = host.run('ss', ['-Hltnp', `sport = :${port}`])
+  return ss.status === 0 ? pidsIn(ss.stdout, /pid=(\d+)/g) : null
+}
+
 /** The runner's home: `BOARD_HOME`, trimmed, when it is set and not empty; else `~/.aidp`. */
 export function boardHome(env: NodeJS.ProcessEnv, homedir: string): string {
   return env.BOARD_HOME?.trim() || join(homedir, '.aidp')

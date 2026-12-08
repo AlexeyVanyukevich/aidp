@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { boardHome, describeProcess, endTree, isAlive, type ProcessHost } from '../../src/index.js'
+import {
+  boardHome,
+  describeProcess,
+  endTree,
+  isAlive,
+  portHolders,
+  type ProcessHost,
+} from '../../src/index.js'
 
 /** A host whose processes are a table: what each pid answers, and every call made. */
 function fakeHost(
@@ -141,6 +148,188 @@ describe('describeProcess', () => {
     describeProcess(9, { platform: 'win32', host })
     expect(runs[0]?.command).toBe('powershell.exe')
     expect(runs[0]?.args.join(' ')).toContain('ProcessId=9')
+  })
+})
+
+describe('portHolders', () => {
+  // Each tool's output as recorded on 2026-12-08: netstat on Windows 11 with the board's server on
+  // 4100, lsof and ss in WSL Ubuntu with a Node listening on 127.0.0.1 and ::1. macOS's lsof -t
+  // prints the same one pid a line. The German state word and the 41000 row are written by hand.
+  const HEAD =
+    '\r\nActive Connections\r\n\r\n  Proto  Local Address          Foreign Address        State           PID\r\n'
+  const v4 = (...rows: string[]) => ({
+    status: 0,
+    stdout: HEAD + rows.map((r) => `${r}\r\n`).join(''),
+  })
+  const LISTEN_4100 = '  TCP    127.0.0.1:4100         0.0.0.0:0              LISTENING       47836'
+  const LISTEN_135 = '  TCP    0.0.0.0:135            0.0.0.0:0              LISTENING       1968'
+  const LISTEN_41000 = '  TCP    0.0.0.0:41000          0.0.0.0:0              LISTENING       5555'
+  const WAIT_TO_4100 = '  TCP    127.0.0.1:63525        127.0.0.1:4100         TIME_WAIT       0'
+  const WAIT_ON_4100 = '  TCP    127.0.0.1:4100         127.0.0.1:63530        TIME_WAIT       0'
+  const SEEN_4100 = '  TCP    127.0.0.1:4100         127.0.0.1:63531        ESTABLISHED     47836'
+  const ABHOEREN_4100 =
+    '  TCP    127.0.0.1:4100         0.0.0.0:0              ABHÖREN         47836'
+  const V6_4100 = '  TCP    [::1]:4100             [::]:0                 LISTENING       39360'
+  const V6_ANY_4100 = '  TCP    [::]:4100              [::]:0                 LISTENING       47836'
+  const SS = (pid: number) =>
+    `LISTEN 0      511    127.0.0.1:4199 0.0.0.0:* users:(("MainThread",pid=${pid},fd=23))\n` +
+    `LISTEN 0      511        [::1]:4199    [::]:* users:(("MainThread",pid=${pid},fd=24))\n`
+
+  type Answer = { status: number | null; stdout: string }
+  interface Row {
+    name: string
+    platform: NodeJS.Platform
+    port: number
+    /** What each tool answers: `netstat TCP`, `netstat TCPv6`, `lsof`, `ss`. A tool not named is not installed. */
+    tools: Record<string, Answer>
+    is: number[] | null
+  }
+  const ROWS: Row[] = [
+    {
+      name: 'Windows: an IPv4 listener',
+      platform: 'win32',
+      port: 4100,
+      tools: { 'netstat TCP': v4(LISTEN_135, LISTEN_4100, WAIT_TO_4100), 'netstat TCPv6': v4() },
+      is: [47836],
+    },
+    {
+      name: 'Windows: an IPv6 listener',
+      platform: 'win32',
+      port: 4100,
+      tools: { 'netstat TCP': v4(LISTEN_135), 'netstat TCPv6': v4(V6_4100) },
+      is: [39360],
+    },
+    {
+      name: 'Windows: one pid on both families is named once',
+      platform: 'win32',
+      port: 4100,
+      tools: { 'netstat TCP': v4(LISTEN_4100), 'netstat TCPv6': v4(V6_ANY_4100) },
+      is: [47836],
+    },
+    {
+      name: 'Windows: TIME_WAIT and established rows on the port are not listeners',
+      platform: 'win32',
+      port: 4100,
+      tools: { 'netstat TCP': v4(WAIT_TO_4100, WAIT_ON_4100, SEEN_4100), 'netstat TCPv6': v4() },
+      is: [],
+    },
+    {
+      name: 'Windows: port 41000 is not port 4100',
+      platform: 'win32',
+      port: 4100,
+      tools: { 'netstat TCP': v4(LISTEN_41000), 'netstat TCPv6': v4() },
+      is: [],
+    },
+    {
+      name: 'Windows: a translated state word, found by its remote address',
+      platform: 'win32',
+      port: 4100,
+      tools: { 'netstat TCP': v4(ABHOEREN_4100), 'netstat TCPv6': v4() },
+      is: [47836],
+    },
+    {
+      name: 'Windows: netstat does not start',
+      platform: 'win32',
+      port: 4100,
+      tools: {},
+      is: null,
+    },
+    {
+      name: 'macOS: lsof names the pid',
+      platform: 'darwin',
+      port: 4100,
+      tools: { lsof: { status: 0, stdout: '118173\n' } },
+      is: [118173],
+    },
+    {
+      name: 'macOS: lsof finds nothing',
+      platform: 'darwin',
+      port: 4100,
+      tools: { lsof: { status: 1, stdout: '' } },
+      is: [],
+    },
+    {
+      name: 'macOS: no lsof',
+      platform: 'darwin',
+      port: 4100,
+      tools: { ss: { status: 0, stdout: SS(1) } },
+      is: null,
+    },
+    {
+      name: 'Ubuntu: lsof names two pids',
+      platform: 'linux',
+      port: 4199,
+      tools: { lsof: { status: 0, stdout: '118173\n118180\n' } },
+      is: [118173, 118180],
+    },
+    {
+      name: 'Ubuntu: lsof finds nothing',
+      platform: 'linux',
+      port: 4199,
+      tools: { lsof: { status: 1, stdout: '' }, ss: { status: 0, stdout: SS(1) } },
+      is: [],
+    },
+    {
+      name: "Ubuntu: no lsof, so ss's pid fields, named once",
+      platform: 'linux',
+      port: 4199,
+      tools: { ss: { status: 0, stdout: SS(118173) } },
+      is: [118173],
+    },
+    {
+      name: 'Ubuntu: no lsof, and ss finds nothing',
+      platform: 'linux',
+      port: 4199,
+      tools: { ss: { status: 0, stdout: '' } },
+      is: [],
+    },
+    {
+      name: 'Ubuntu: neither tool',
+      platform: 'linux',
+      port: 4199,
+      tools: {},
+      is: null,
+    },
+  ]
+
+  /** Which tool a run is, as the rows name it. */
+  function tool(command: string, args: string[]): string {
+    const name = command.split(/[\\/]/).pop() ?? command
+    if (name === 'netstat.exe') return `netstat ${args.at(-1) ?? ''}`
+    return name
+  }
+
+  it.each(ROWS)('$name', ({ platform, port, tools, is }) => {
+    const { host } = fakeHost(
+      (command, args) => tools[tool(command, args)] ?? { status: null, stdout: '' },
+    )
+    expect(portHolders(port, { platform, host, env: { SystemRoot: 'C:\\Win' } })).toEqual(is)
+  })
+
+  it('asks netstat from the system directory, for TCP and TCPv6, with pids', () => {
+    const { host, runs } = fakeHost(() => v4())
+    portHolders(4100, { platform: 'win32', host, env: { SystemRoot: 'C:\\Win' } })
+    expect(runs.map((r) => [r.command, ...r.args])).toEqual([
+      ['C:\\Win\\System32\\netstat.exe', '-ano', '-p', 'TCP'],
+      ['C:\\Win\\System32\\netstat.exe', '-ano', '-p', 'TCPv6'],
+    ])
+  })
+
+  it.each([
+    { platform: 'darwin' as const, args: ['-nP', '-iTCP:4100', '-sTCP:LISTEN', '-t'] },
+    { platform: 'linux' as const, args: ['-nP', '-iTCP:4100', '-sTCP:LISTEN', '-t'] },
+  ])('asks lsof on $platform for listeners on the port alone', ({ platform, args }) => {
+    const { host, runs } = fakeHost(() => ({ status: 1, stdout: '' }))
+    portHolders(4100, { platform, host })
+    expect(runs).toEqual([{ command: 'lsof', args }])
+  })
+
+  it("falls back to ss on Ubuntu with the port's filter", () => {
+    const { host, runs } = fakeHost((command) =>
+      command === 'ss' ? { status: 0, stdout: '' } : { status: null, stdout: '' },
+    )
+    portHolders(4100, { platform: 'linux', host })
+    expect(runs[1]).toEqual({ command: 'ss', args: ['-Hltnp', 'sport = :4100'] })
   })
 })
 
