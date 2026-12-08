@@ -1,7 +1,7 @@
 // A machine for `./run`'s logic whose processes, ports and clock are a table, and whose core
 // throws where the real one exits. Shared by the run-*.test.ts datasets.
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdtempSync } from 'node:fs'
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ProcessHost } from '@board/platform'
@@ -49,7 +49,21 @@ export interface WorldOptions {
   env?: NodeJS.ProcessEnv
   /** Called after every sleep, with the clock's milliseconds since the start. */
   tick?: (world: World, elapsedMs: number) => void
+  /** The status each command the core runs or asks gives, by `commandLine`; 0 when not named. */
+  statuses?: Record<string, number>
+  /** The programs on PATH, for `findProgram`. */
+  programs?: string[]
+  /** Whether the core's `needEnv` created `.env`. */
+  envCreated?: boolean
+  /** What `runNode` gives, Chromium's probe; 0 when not set. */
+  node?: number
+  /** The status every GET answers with; none when not set. */
+  health?: number
 }
+
+/** A command as a row names it: `<cwd>: <name> <args>`, the cwd only when one is given. */
+export const commandLine = (name: string, args: string[] = [], cwd?: unknown) =>
+  `${typeof cwd === 'string' ? `${cwd}: ` : ''}${[name, ...args].join(' ')}`
 
 export class World {
   readonly platform: NodeJS.Platform
@@ -74,9 +88,16 @@ export class World {
   readonly notes: string[] = []
   readonly signals = new EventEmitter()
   readonly env: NodeJS.ProcessEnv
+  /** Each command the core ran, and the `DATABASE_URL` it was given, if any. */
+  readonly commands: { line: string; database?: string }[] = []
+  /** Each command the core asked. */
+  readonly asked: string[] = []
+  readonly envFile = join(this.dir, '.env')
   private readonly tick: WorldOptions['tick']
+  private readonly o: WorldOptions
 
   constructor(o: WorldOptions) {
+    this.o = o
     this.platform = o.platform
     for (const p of o.procs ?? []) this.procs.set(p.pid, p)
     for (const g of o.groups ?? []) this.groups.add(g)
@@ -85,6 +106,8 @@ export class World {
     this.sticky = new Set(o.sticky ?? [])
     this.env = { BOARD_HOME: this.home, ...o.env }
     this.tick = o.tick
+    // What the core's needEnv leaves: a .env, here an empty one.
+    writeFileSync(this.envFile, '')
   }
 
   now(): Date {
@@ -159,12 +182,21 @@ export class World {
     die: (message, hint) => {
       throw new Died(message, hint)
     },
-    findProgram: () => null,
+    findProgram: (name) => (this.o.programs?.includes(name) ? `/usr/bin/${name}` : null),
     startOf: () => null,
-    ask: () => null,
-    run: () => 0,
+    ask: (name, args, options) => {
+      const line = commandLine(name, args, options?.cwd)
+      this.asked.push(line)
+      return { status: this.o.statuses?.[line] ?? 0, stdout: '', stderr: '' }
+    },
+    run: (name, args, options) => {
+      const line = commandLine(name, args, options?.cwd)
+      const database = options?.env?.DATABASE_URL
+      this.commands.push(database === undefined ? { line } : { line, database })
+      return this.o.statuses?.[line] ?? 0
+    },
     loadEnvFile: () => {},
-    needEnv: () => false,
+    needEnv: () => this.o.envCreated ?? false,
     needDocker: () => {},
     needNode: () => {},
     needDeps: () => {},
@@ -179,14 +211,16 @@ export class World {
       env: this.env,
       homedir: this.dir,
       runDir: this.runDir,
+      envFile: this.envFile,
       host: this.host,
+      runNode: () => this.o.node ?? 0,
       spawnPart: () => null,
       endTree: async (pid, graceMs) => {
         this.ends.push({ pid, graceMs, requested: existsSync(this.stopRequest) })
         this.endedAt.push(this.elapsed)
         if (!this.sticky.has(pid)) this.end(pid)
       },
-      get: async () => null,
+      get: async () => this.o.health ?? null,
       listening: async (port) => this.answering.has(port),
       sleep: async (ms) => {
         this.elapsed += ms

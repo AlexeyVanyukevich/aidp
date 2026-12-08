@@ -3,7 +3,8 @@
 // erasable syntax only, with no relative imports, and it takes `@board/platform` by the package's
 // own name. Everything it touches outside its own files comes in as a `Machine`, so its datasets
 // run on any OS.
-import { spawn, type SpawnOptions, type SpawnSyncOptions } from 'node:child_process'
+import { spawn, spawnSync, type SpawnOptions, type SpawnSyncOptions } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import {
   closeSync,
@@ -70,7 +71,11 @@ export interface Machine {
   homedir: string
   /** Where the parts' pid files and logs are: `.run` in the checkout. */
   runDir: string
+  /** The checkout's `.env`. */
+  envFile: string
   host: ProcessHost
+  /** Runs this Node with `args`, its output ignored: its status, or null when it did not start. */
+  runNode(args: string[]): number | null
   /** Starts a part's launcher, detached and hidden, appending to `logFile`: its pid, or null. */
   spawnPart(part: Part, logFile: string): number | null
   /** `@board/platform`'s `endTree`. */
@@ -608,6 +613,278 @@ export async function foreground(m: Machine): Promise<number> {
   }
 }
 
+// ── the scenarios ────────────────────────────────────────────────────────────
+
+const DB_HOST_PORT = 5435
+const COMPOSE_DB_URL = `postgres://postgres:postgres@localhost:${DB_HOST_PORT}/board`
+const JOURNEYS = 'The browser journeys against the whole product'
+
+/** What most scenarios check first. */
+function prepare(m: Machine): void {
+  m.core.needNode()
+  m.core.needDeps()
+  m.core.needPlugins()
+  m.core.needHooks()
+}
+
+/**
+ * `.env`, created from `.env.example` when there is none, with a runner key: the secret both
+ * processes read. Generated here rather than left for the owner to invent, because a blank one
+ * stops the server at start with a message about a value nobody has been told to choose. A CRLF
+ * file keeps its line ends.
+ */
+export function needLocalEnv(m: Machine): void {
+  if (m.core.needEnv()) m.core.note('Created .env from .env.example')
+  const text = readFileSync(m.envFile, 'utf8')
+  const blank = /^RUNNER_KEY=(\r?)$/m
+  if (blank.test(text)) {
+    const key = randomBytes(32).toString('hex')
+    writeFileSync(
+      m.envFile,
+      text.replace(blank, (_, cr: string) => `RUNNER_KEY=${key}${cr}`),
+    )
+    m.core.note('Generated RUNNER_KEY in .env')
+  }
+  m.core.loadEnvFile()
+}
+
+/** The environment with `DATABASE_URL` defaulted to the compose database. */
+const withDatabase = (m: Machine): NodeJS.ProcessEnv => ({
+  ...m.env,
+  DATABASE_URL: m.env.DATABASE_URL || COMPOSE_DB_URL,
+})
+
+async function startDb(m: Machine): Promise<number> {
+  m.core.needDocker()
+  m.core.step(`Starting PostgreSQL on port ${DB_HOST_PORT}`)
+  const status = m.core.run('docker', ['compose', 'up', '-d', 'db'], {
+    stdio: ['ignore', 'ignore', 'inherit'],
+  })
+  if (status !== 0) return status
+  const ready = ['compose', 'exec', '-T', 'db', 'pg_isready', '-U', 'postgres', '-d', 'board']
+  let waited = 0
+  while (m.core.ask('docker', ready, { stdio: 'ignore' })?.status !== 0) {
+    await m.sleep(1_000)
+    waited += 1
+    if (waited > 60)
+      m.core.die(
+        'PostgreSQL did not become ready within a minute.',
+        'Check:  docker compose logs db',
+      )
+  }
+  m.core.ok('PostgreSQL ready')
+  return 0
+}
+
+function runMigrations(m: Machine): number {
+  m.core.step('Applying migrations')
+  return m.core.run('npm', ['run', '--silent', '--workspace', 'server', 'migrate'], {
+    env: withDatabase(m),
+  })
+}
+
+async function dev(m: Machine, args: string[]): Promise<number> {
+  prepare(m)
+  needLocalEnv(m)
+  refusal(m, await findBoard(m))
+  let status = await startDb(m)
+  if (status !== 0) return status
+  status = runMigrations(m)
+  if (status !== 0) return status
+  m.env.DATABASE_URL ||= COMPOSE_DB_URL
+  if (args[0] === '--bg') {
+    await background(m)
+    return 0
+  }
+  return foreground(m)
+}
+
+async function stop(m: Machine): Promise<number> {
+  if (await stopBoard(m)) m.core.ok('Stopped')
+  else m.core.note('Nothing was running in the background')
+  return 0
+}
+
+/** Runs each step in turn; the first that fails ends the run with its status. */
+function inTurn(steps: (() => number)[]): number {
+  for (const step of steps) {
+    const status = step()
+    if (status !== 0) return status
+  }
+  return 0
+}
+
+function test(m: Machine): number {
+  prepare(m)
+  m.core.needDocker()
+  return inTurn(
+    (
+      [
+        ['Platform suite', 'platform'],
+        ['Server suite', 'server'],
+        ['Runner suite', 'runner'],
+        ['Web suite', 'web'],
+      ] as const
+    ).map(([title, workspace]) => () => {
+      m.core.step(title)
+      return m.core.run('npm', ['run', '--workspace', workspace, 'test'])
+    }),
+  )
+}
+
+function testUi(m: Machine): number {
+  prepare(m)
+  m.core.needDocker()
+  m.core.step(JOURNEYS)
+  return m.core.run('npx', ['playwright', 'test'])
+}
+
+function check(m: Machine): number {
+  prepare(m)
+  m.core.step('Types')
+  const status = inTurn([
+    ...['platform', 'server', 'runner', 'web'].map(
+      (cwd) => () => m.core.run('npx', ['tsc', '--noEmit'], { cwd }),
+    ),
+    () => {
+      m.core.step('Lint')
+      return m.core.run('npx', ['oxlint', '--deny-warnings'], { cwd: 'web' })
+    },
+    () => {
+      m.core.step('Formatting')
+      return m.core.run('npx', ['prettier', '--check', '.'])
+    },
+    () => {
+      m.core.step('Tests')
+      return test(m)
+    },
+  ])
+  if (status === 0) m.core.ok('Everything is clean')
+  return status
+}
+
+/** The journeys launch Chromium: without it they all fail, long after the checks have run. */
+function needChromium(m: Machine): void {
+  const probe =
+    "import('@playwright/test').then(async ({ chromium }) => { await (await chromium.launch()).close() })"
+  if (m.runNode(['-e', probe]) !== 0)
+    m.core.die('Chromium cannot start.', 'Install it:  npx playwright install chromium')
+}
+
+/**
+ * `check`, then the browser journeys with one retry, then the flaky journeys. The journeys' exit
+ * code is the scenario's. The flaky block is printed only once the journeys ran: Playwright
+ * empties test-results/ when it starts, so before then the report is the previous run's.
+ */
+function checkAll(m: Machine): number {
+  m.core.needNode()
+  m.core.needDeps()
+  m.core.needDocker()
+  needChromium(m)
+  const checked = check(m)
+  if (checked !== 0) return checked
+  m.core.step(JOURNEYS)
+  const journeys = m.core.run('npx', ['playwright', 'test', '--retries=1'])
+  m.core.run('npx', ['tsx', 'runner/scripts/flaky-journeys.ts'])
+  return journeys
+}
+
+async function migrate(m: Machine): Promise<number> {
+  prepare(m)
+  needLocalEnv(m)
+  let status = await startDb(m)
+  if (status === 0) status = runMigrations(m)
+  if (status === 0) m.core.ok('Migrations applied')
+  return status
+}
+
+async function priceSet(m: Machine, args: string[]): Promise<number> {
+  prepare(m)
+  needLocalEnv(m)
+  let status = await startDb(m)
+  if (status === 0) status = runMigrations(m)
+  if (status !== 0) return status
+  return m.core.run('npx', ['tsx', 'scripts/set-price.ts', ...args], {
+    cwd: 'server',
+    env: withDatabase(m),
+  })
+}
+
+/**
+ * Real claude, real gh, real tokens — never part of `check`. The target is a throwaway GitHub
+ * repository the owner created for this, cloned locally, with `main` pushed.
+ */
+async function smoke(m: Machine, args: string[]): Promise<number> {
+  prepare(m)
+  needLocalEnv(m)
+  if (!m.env.SMOKE_REPO_PATH || !m.env.SMOKE_GITHUB_REPO)
+    m.core.die(
+      'SMOKE_REPO_PATH and SMOKE_GITHUB_REPO are not set.',
+      'Create a throwaway GitHub repository, clone it, and set both in .env — see the README.',
+    )
+  if (m.core.findProgram('claude') === null)
+    m.core.die('claude is not on PATH.', 'Install Claude Code and sign in.')
+  if (m.core.findProgram('gh') === null)
+    m.core.die('gh is not on PATH.', 'Install the GitHub CLI and run: gh auth login')
+  const status = await m.get(`${m.env.BOARD_URL || 'http://127.0.0.1:4100'}/api/health`, 3_000)
+  if (status === null || status < 200 || status >= 300)
+    m.core.die('The board is not answering.', 'Start it first:  ./run dev --bg')
+  m.core.note('This spends real tokens — a few cents to a dollar — and opens a pull request.')
+  return m.core.run('npx', ['tsx', 'runner/scripts/smoke.ts', ...args])
+}
+
+function usage(m: Machine): number {
+  const { BOLD, OFF } = m.core
+  m.write(`${BOLD}./run <scenario>${OFF}
+
+  ${BOLD}dev${OFF}        [--bg]  PostgreSQL, migrations, the server, the web app and the runner;
+             refuses while a board runs, and reports success once all three are up
+  ${BOLD}stop${OFF}       stop what dev started, runner first, up to 30 s for each part
+  ${BOLD}test${OFF}       every workspace's suite
+  ${BOLD}test:ui${OFF}    the browser journeys, with a fake claude
+  ${BOLD}check${OFF}      types, lint, formatting and the suites
+  ${BOLD}check:all${OFF}  check, then the browser journeys (one retry each) and the flaky ones they list
+  ${BOLD}migrate${OFF}    apply migrations to the local database
+  ${BOLD}smoke${OFF}      one real task against a throwaway repository (spends tokens); --draft: drafted spec
+  ${BOLD}price:set${OFF}  record a model's price: <model> <input> <output> <cache_read> <cache_write> [from]
+`)
+  return 0
+}
+
+/** `./run <scenario> [args]`: the scenario's exit code. */
+export async function main(argv: string[], m: Machine): Promise<number> {
+  const [scenario = '', ...args] = argv
+  switch (scenario) {
+    case 'dev':
+      return dev(m, args)
+    case 'stop':
+      return stop(m)
+    case 'test':
+      return test(m)
+    case 'test:ui':
+      return testUi(m)
+    case 'check':
+      return check(m)
+    case 'check:all':
+      return checkAll(m)
+    case 'migrate':
+      return migrate(m)
+    case 'price:set':
+      return priceSet(m, args)
+    case 'smoke':
+      return smoke(m, args)
+    case '':
+    case '-h':
+    case '--help':
+      return usage(m)
+    default:
+      return m.core.die(
+        `Unknown scenario: ${scenario}`,
+        'Run ./run with no arguments to see the list.',
+      )
+  }
+}
+
 // ── this machine ─────────────────────────────────────────────────────────────
 
 /** Whether something accepts a connection on `host`:`port` within `timeoutMs`. */
@@ -643,7 +920,10 @@ export function nodeMachine(core: Core): Machine {
     env: process.env,
     homedir: homedir(),
     runDir: '.run',
+    envFile: '.env',
     host: nodeHost,
+    runNode: (args) =>
+      spawnSync(process.execPath, args, { stdio: 'ignore', windowsHide: true }).status,
     spawnPart: (part, file) => {
       const fd = openSync(file, 'a')
       try {
