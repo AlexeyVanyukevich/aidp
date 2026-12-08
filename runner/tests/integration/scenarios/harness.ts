@@ -1,0 +1,429 @@
+import { spawn, type ChildProcess } from 'node:child_process'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
+import { afterAll, beforeAll, beforeEach, expect, inject, it } from 'vitest'
+import { type FastifyInstance } from 'fastify'
+import { sql, type Kysely } from 'kysely'
+import { buildApp } from '../../../../server/src/app.js'
+import { createDb } from '../../../../server/src/db/client.js'
+import { type Database } from '../../../../server/src/db/schema.js'
+import { Daemon } from '../../../src/daemon.js'
+import { type KeepAwake } from '../../../src/keep-awake.js'
+import { loadRunnerConfig } from '../../../src/config.js'
+import { pushToMain, targetRepository, useTestGitIdentity } from '../target-repo.js'
+import { TEMPLATE_DATABASE } from '../../scenario-database.js'
+
+/** The server's clock runs ahead of real time by this much; a test moves it, then resets it. */
+export const clock = { offsetMs: 0 }
+
+export let db: Kysely<Database>
+export let app: FastifyInstance
+export let base: string
+export let target: { remote: string; repo: string }
+
+/** The tables a scenario fills, emptied before each one. */
+const TABLES =
+  'events, phases, artifacts, approval_requests, run_tokens, runs, specs, tasks, projects, prices'
+
+/**
+ * Registers the hooks every scenario file needs: its own database, copied from the migrated
+ * template the global setup made, and its own board server on that database.
+ */
+export function useScenarioBoard(file: string): void {
+  let maintenance: Kysely<Database> | undefined
+  let name = ''
+  let databaseUrl = ''
+
+  beforeAll(async () => {
+    useTestGitIdentity()
+    const maintenanceUrl = inject('scenarioMaintenanceUrl')
+    // A name unique within the run: the file's base name, as a SQL identifier.
+    name = `scenario_${basename(file, '.test.ts').replaceAll('-', '_')}`
+    maintenance = createDb(maintenanceUrl)
+    await sql.raw(`drop database if exists ${name} with (force)`).execute(maintenance)
+    await copyTemplate(maintenance, name)
+    const url = new URL(maintenanceUrl)
+    url.pathname = `/${name}`
+    databaseUrl = url.toString()
+    db = createDb(databaseUrl)
+    app = await buildApp({
+      db,
+      clock: () => new Date(Date.now() + clock.offsetMs),
+      config: {
+        databaseUrl,
+        port: 0,
+        host: '127.0.0.1',
+        allowedHosts: ['127.0.0.1', 'localhost'],
+        runnerKey: RUNNER_KEY,
+        logLevel: 'silent',
+        prPollMs: 180_000,
+        claimWaitMs: 0,
+        sweepMs: 60_000,
+      },
+    })
+    await app.listen({ port: 0, host: '127.0.0.1' })
+    const address = app.server.address()
+    if (address === null || typeof address === 'string') throw new Error('no port')
+    base = `http://127.0.0.1:${address.port}`
+  }, 120_000)
+
+  afterAll(async () => {
+    await app?.close()
+    await db?.destroy()
+    if (maintenance !== undefined) {
+      await sql.raw(`drop database if exists ${name} with (force)`).execute(maintenance)
+      await maintenance.destroy()
+    }
+  })
+
+  beforeEach(async () => {
+    await sql`truncate table ${sql.raw(TABLES)} restart identity cascade`.execute(db)
+    target = targetRepository()
+    // The setup scenarios write a marker the fake builder's `git add -A` would otherwise commit.
+    pushToMain(target.repo, { '.gitignore': 'setup.marker\n' }, 'ignore the setup marker')
+    const pay = await db
+      .insertInto('projects')
+      .values({
+        key: 'PAY',
+        name: 'Payments',
+        repo_path: target.repo,
+        github_repo: 'owner/pay',
+        base_branch: 'main',
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow()
+    await db
+      .insertInto('project_test_commands')
+      .values({
+        project_id: pay.id,
+        name: 'tests',
+        command: 'test -f src/retry.ts',
+        is_default: true,
+      })
+      .execute()
+  })
+}
+
+/** Copies the template; it fails while another connection to the template is still closing. */
+async function copyTemplate(maintenance: Kysely<Database>, name: string): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await sql.raw(`create database ${name} template ${TEMPLATE_DATABASE}`).execute(maintenance)
+      return
+    } catch (error) {
+      if (attempt >= 20) throw error
+      await new Promise((done) => setTimeout(done, 250))
+    }
+  }
+}
+
+export const RUNNER_KEY = 'r'.repeat(40)
+
+export const FAKE_CLAUDE = join(import.meta.dirname, '../../fake/fake-claude')
+
+export const FAKE_GH = join(import.meta.dirname, '../../fake/fake-gh')
+
+export const SPEC = `## Requirements
+1. R1 – Retries back off
+## Acceptance criteria
+- AC1 (R1): Given a failure Then it retries after 1, 2 and 4 seconds
+## Open questions
+`
+
+export const PLAN = {
+  summary: 'One step',
+  confidence: 'high',
+  steps: [{ title: 'Delays', requirements: ['R1'], files: ['src/retry.ts'] }],
+  checks: [{ criterion: 'AC1', how: 'read the delays' }],
+}
+
+export const report = (status: 'pass' | 'fail') => ({
+  tool: 'save_report',
+  args: { summary: status, criteria: [{ id: 'AC1', status, evidence: 'src/retry.ts' }] },
+})
+
+/** The few response fields these scenarios read. */
+export interface RunJson {
+  id: string
+  status: string
+  pr_number: number | null
+  branch: string | null
+  failure_reason: string | null
+  fix_loops: number
+  current_phase: string | null
+  phases: { name: string; status: string; interrupted: boolean }[]
+}
+
+export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const response = await fetch(`${base}${path}`, {
+    method,
+    headers: body === undefined ? {} : { 'content-type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })
+  return (await response.json()) as T
+}
+
+export const runs = (taskId: string) => api<RunJson[]>('GET', `/api/tasks/${taskId}/runs`)
+
+/** A task with an approved spec and a queued run, as the owner leaves it. */
+export async function approvedTask(title = 'Back off retries'): Promise<string> {
+  const task = await api<{ id: string }>('POST', '/api/projects/PAY/tasks', { title })
+  const spec = await api<{ id: string }>('POST', `/api/tasks/${task.id}/specs`, { body_md: SPEC })
+  await api('POST', `/api/specs/${spec.id}/approve`)
+  return task.id
+}
+
+/** No scenario daemon starts a real caffeinate: only the keep-awake test does. */
+export const NO_HOLD: KeepAwake = { take: () => () => {} }
+
+export function daemon(
+  script: object,
+  overrides: ConstructorParameters<typeof Daemon>[1] = {},
+): Daemon {
+  const dir = mkdtempSync(join(tmpdir(), 'scenario-'))
+  const scriptPath = join(dir, 'script.json')
+  writeFileSync(scriptPath, JSON.stringify(script))
+  process.env.FAKE_CLAUDE_SCRIPT = scriptPath
+  return new Daemon(
+    loadRunnerConfig({
+      RUNNER_KEY,
+      BOARD_URL: base,
+      RUNNER_ID: 'test-runner',
+      CLAUDE_BIN: FAKE_CLAUDE,
+      GH_BIN: FAKE_GH,
+      BOARD_HOME: join(dir, 'home'),
+      CLAIM_WAIT_MS: '1',
+      HEARTBEAT_MS: '200',
+      TEST_TIMEOUT_MS: '60000',
+    }),
+    { keepAwake: NO_HOLD, ...overrides },
+  )
+}
+
+export const state = async (taskId: string) =>
+  (await api<{ state: string }>('GET', `/api/tasks/${taskId}`)).state
+
+// ── Slice 2: pauses, blocks and resumes ─────────────────────────────────────────────────────
+
+export const BOARD_CLI = join(import.meta.dirname, '../../../bin/board-cli')
+
+export const builds = (content: string, message = 'back off') => [
+  { edit: 'src/retry.ts', content },
+  { commit: message },
+]
+
+export const ASK = {
+  tool: 'request_approval',
+  args: {
+    question: 'How many retries?',
+    options: [
+      { id: 'a', label: 'Three' },
+      { id: 'b', label: 'Four', impact: 'Matches the email worker' },
+    ],
+    recommendation: 'b',
+  },
+}
+
+/**
+ * Daemons that share one home and one script, so a later one resumes what an earlier one left.
+ * `child()` runs one as its own process, which a test can kill or stop.
+ */
+export function fleet(script: object, env: Record<string, string> = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'scenario-'))
+  const scriptPath = join(dir, 'script.json')
+  const log = join(dir, 'claude.log')
+  writeFileSync(scriptPath, JSON.stringify(script))
+  writeFileSync(log, '')
+  const vars: Record<string, string> = {
+    RUNNER_KEY,
+    BOARD_URL: base,
+    RUNNER_ID: 'test-runner',
+    CLAUDE_BIN: FAKE_CLAUDE,
+    GH_BIN: FAKE_GH,
+    BOARD_HOME: join(dir, 'home'),
+    CLAIM_WAIT_MS: '1',
+    HEARTBEAT_MS: '200',
+    TEST_TIMEOUT_MS: '60000',
+    PAUSE_GRACE_MS: '400',
+    STOP_GRACE_MS: '400',
+    MARKER_POLL_MS: '50',
+    ...env,
+  }
+  process.env.FAKE_CLAUDE_SCRIPT = scriptPath
+  process.env.FAKE_CLAUDE_LOG = log
+  const children: ChildProcess[] = []
+  return {
+    home: join(dir, 'home'),
+    daemon: () => new Daemon(loadRunnerConfig(vars), { keepAwake: NO_HOLD }),
+    daemonWith: (env: Record<string, string>, overrides: ConstructorParameters<typeof Daemon>[1]) =>
+      new Daemon(loadRunnerConfig({ ...vars, ...env }), { keepAwake: NO_HOLD, ...overrides }),
+    child: () => {
+      // Its own process group: board-cli runs the daemon under tsx, as a child process, and a
+      // runner dies only when the whole group does.
+      const child = spawn(BOARD_CLI, ['daemon'], {
+        env: { ...process.env, ...vars, CLAIM_WAIT_MS: '200' },
+        stdio: process.env.SCENARIO_DEBUG ? 'inherit' : 'ignore',
+        detached: true,
+      })
+      children.push(child)
+      return {
+        // A stop goes to the wrapper alone, as `./run stop` sends it, and the daemon stops its own
+        // children. The same signal to the whole group also kills the fake agent under the daemon,
+        // and a loaded machine shows the daemon seeing that death before the stop.
+        kill: (signal: NodeJS.Signals) =>
+          process.kill(signal === 'SIGTERM' ? child.pid! : -child.pid!, signal),
+        // The whole group, not its first process: the wrapper shell can exit on SIGTERM before
+        // the daemon under it has blocked or failed its run, which a loaded machine shows.
+        exited: async () => {
+          for (;;) {
+            try {
+              process.kill(-child.pid!, 0)
+            } catch {
+              return
+            }
+            await new Promise((done) => setTimeout(done, 50))
+          }
+        },
+      }
+    },
+    calls: () =>
+      readFileSync(log, 'utf8')
+        .split('\n')
+        .filter((l) => l !== '')
+        .map(
+          (l) =>
+            JSON.parse(l) as { agent: string; resumed?: boolean; prompt?: string; denied?: string },
+        ),
+    stopAll: () =>
+      children.forEach((c) => {
+        try {
+          process.kill(-c.pid!, 'SIGKILL')
+        } catch {
+          // Already gone.
+        }
+      }),
+  }
+}
+
+export const task = (taskId: string) =>
+  api<{
+    state: string
+    approval: { id: string; kind: string } | null
+    block: { cause: string; stage: string; command?: string } | null
+  }>('GET', `/api/tasks/${taskId}`)
+
+export const answer = (approvalId: string, body: object) =>
+  api('POST', `/api/approvals/${approvalId}/answer`, body)
+
+export async function until(check: () => Promise<boolean>, what: string, ms = 20_000) {
+  const deadline = Date.now() + ms
+  while (!(await check())) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+    await new Promise((done) => setTimeout(done, 100))
+  }
+}
+
+// Slice 3: a spec run, from Draft spec to Spec review (spec §5), on Opus's recordings.
+export const DESCRIPTION = 'Retry failed webhooks, backing off between tries.'
+
+export const QUESTIONS = {
+  tool: 'request_approval',
+  args: {
+    kind: 'questions',
+    questions: [
+      {
+        question: 'How many retries?',
+        options: [{ id: 'three', label: 'Three' }],
+        recommendation: 'three',
+      },
+      { question: 'Which errors?' },
+    ],
+  },
+}
+
+export const SAVE = { tool: 'save_spec', args: { body_md: SPEC } }
+
+/** A Backlog task with a description, its Draft spec pressed. */
+export async function draftingTask(title = 'Back off retries'): Promise<string> {
+  const created = await api<{ id: string }>('POST', '/api/projects/PAY/tasks', {
+    title,
+    description_md: DESCRIPTION,
+  })
+  await api('POST', `/api/tasks/${created.id}/actions/draft-spec`)
+  return created.id
+}
+
+// ── The project's setup command ─────────────────────────────────────────────────────────────
+
+export const setSetup = (command: string | null) =>
+  db.updateTable('projects').set({ setup_command: command }).execute()
+
+/** What the run sent as events of one kind. */
+export const eventsOf = async (type: string) =>
+  db
+    .selectFrom('events')
+    .select(['tool', 'status', 'payload'])
+    .where('type', '=', type as 'error')
+    .orderBy('ts')
+    .execute()
+
+/** Writes a marker, and notes in the claude log that it was there: whatever claude logs after. */
+export const WRITES_MARKER =
+  'touch setup.marker && echo "setup $(ls setup.marker)" >> "$FAKE_CLAUDE_LOG"'
+
+export const rawLog = (f: { home: string }) =>
+  readFileSync(join(f.home, '..', 'claude.log'), 'utf8')
+
+/** A task whose builder asked and is paused, with its worktree on disk. */
+export async function pausedOnQuestion(f: ReturnType<typeof fleet>, title = 'Back off retries') {
+  const taskId = await approvedTask(title)
+  expect(await f.daemon().runOnce()).toBe('released')
+  const waiting = await task(taskId)
+  return { taskId, approvalId: waiting.approval!.id }
+}
+
+export interface HelpJson {
+  id: string
+  mode: string
+  status: string
+  reason: string | null
+  result: Record<string, unknown> | null
+}
+
+export const helpsOf = (taskId: string) => api<HelpJson[]>('GET', `/api/tasks/${taskId}/helps`)
+
+export const askHelp = (approvalId: string, body: object) =>
+  api<HelpJson>('POST', `/api/approvals/${approvalId}/helps`, body)
+
+/** Sets every project to suggest a batch one question at a time, as these scenarios expect. */
+export async function suggestOneAtATime(): Promise<void> {
+  for (const project of await api<{ key: string }[]>('GET', '/api/projects'))
+    await api('PATCH', `/api/projects/${project.key}`, { batch_suggest: 'one' })
+}
+
+export const SUGGESTION = {
+  tool: 'save_help_result',
+  args: { option_id: 'b', reasoning: 'It matches the email worker.', unsure: 'The load.' },
+}
+
+// ── Decision helps on the help lane ─────────────────────────────────────────────────────────
+
+/** A Backlog task, where Mark done is offered and so is its check. */
+export async function backlogTask(title: string, budget_usd?: number): Promise<string> {
+  const created = await api<{ id: string }>('POST', '/api/projects/PAY/tasks', {
+    title,
+    ...(budget_usd === undefined ? {} : { budget_usd }),
+  })
+  return created.id
+}
+
+export async function askCheck(taskId: string): Promise<void> {
+  const help = await api<HelpJson>('POST', `/api/tasks/${taskId}/helps`, {
+    decision: 'mark_done',
+    mode: 'check',
+  })
+  expect(help.status).toBe('queued')
+}
+
+export const NOT_SAVED_REASON = 'the helper ended without saving a result, even when asked to save'
