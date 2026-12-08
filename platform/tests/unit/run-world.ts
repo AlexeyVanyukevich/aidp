@@ -67,6 +67,8 @@ export class World {
   readonly kills: { pid: number; signal: NodeJS.Signals | 0 }[] = []
   /** Each `endTree` call, and whether the runner's stop request existed when it was made. */
   readonly ends: { pid: number; graceMs: number; requested: boolean }[] = []
+  /** When each `endTree` was made, in ms since the start. */
+  readonly endedAt: number[] = []
   readonly out: string[] = []
   readonly err: string[] = []
   readonly notes: string[] = []
@@ -83,6 +85,10 @@ export class World {
     this.sticky = new Set(o.sticky ?? [])
     this.env = { BOARD_HOME: this.home, ...o.env }
     this.tick = o.tick
+  }
+
+  now(): Date {
+    return new Date(this.start.getTime() + this.elapsed)
   }
 
   get stopRequest(): string {
@@ -177,15 +183,18 @@ export class World {
       spawnPart: () => null,
       endTree: async (pid, graceMs) => {
         this.ends.push({ pid, graceMs, requested: existsSync(this.stopRequest) })
+        this.endedAt.push(this.elapsed)
         if (!this.sticky.has(pid)) this.end(pid)
       },
       get: async () => null,
       listening: async (port) => this.answering.has(port),
       sleep: async (ms) => {
         this.elapsed += ms
+        // A loop that never ends fails its row rather than hanging the suite.
+        if (this.elapsed > 600_000) throw new Error('the clock ran past 10 minutes')
         this.tick?.(this, this.elapsed)
       },
-      now: () => new Date(this.start.getTime() + this.elapsed),
+      now: () => this.now(),
       signals: this.signals,
       write: (text) => void this.out.push(text),
       error: (text) => void this.err.push(text),

@@ -3,13 +3,27 @@
 // erasable syntax only, with no relative imports, and it takes `@board/platform` by the package's
 // own name. Everything it touches outside its own files comes in as a `Machine`, so its datasets
 // run on any OS.
-import type { SpawnSyncOptions } from 'node:child_process'
-import type { EventEmitter } from 'node:events'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { spawn, type SpawnOptions, type SpawnSyncOptions } from 'node:child_process'
+import { EventEmitter } from 'node:events'
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { connect } from 'node:net'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   boardHome,
   describeProcess,
+  endTree,
+  nodeHost,
   portHolders,
   STOP_REQUEST,
   type ProcessHost,
@@ -384,4 +398,280 @@ export function rotateLog(dir: string, part: Part, started: string): void {
     if (existsSync(`${log}.${n}`)) renameSync(`${log}.${n}`, `${log}.${n + 1}`)
   if (existsSync(log)) renameSync(log, `${log}.1`)
   writeFileSync(log, `── ./run dev started ${started} ──\n`)
+}
+
+// ── starting ─────────────────────────────────────────────────────────────────
+
+const logFile = (m: Machine, part: Part) => join(m.runDir, `${part}.log`)
+
+/**
+ * How a part's launcher is started: this Node with `run-part.ts <part>`, detached (out of `./run`'s
+ * job on Windows, so it outlives `./run` after `--bg`; leading a group of its own on macOS and
+ * Ubuntu) and hidden, its output appended to the open log `fd`.
+ */
+export function partStart(
+  part: string,
+  fd: number,
+): { file: string; args: string[]; options: SpawnOptions } {
+  return {
+    file: process.execPath,
+    args: [fileURLToPath(new URL('./run-part.ts', import.meta.url)), part],
+    options: { detached: true, windowsHide: true, stdio: ['ignore', fd, fd] },
+  }
+}
+
+/**
+ * Starts the parts, server, web, runner, each log rotated first, and records each root with the
+ * start time the OS gives for it. A root the OS no longer knows died at its start: its record says
+ * so with a null start time, and the start check fails it at once.
+ */
+export function startBoard(m: Machine): void {
+  mkdirSync(m.runDir, { recursive: true })
+  for (const part of START_ORDER) {
+    rotateLog(
+      m.runDir,
+      part,
+      m
+        .now()
+        .toISOString()
+        .replace(/\.\d{3}Z$/, 'Z'),
+    )
+    const pid = m.spawnPart(part, logFile(m, part))
+    if (pid === null) continue
+    writeRecord(m, part, pid, lookAt(m, pid)?.startedAt ?? null)
+  }
+}
+
+/** Whether a part started by `startBoard` is running still. */
+function partAlive(m: Machine, part: Part): boolean {
+  const record = readRecord(pidFile(m, part))
+  return record.kind === 'run' && record.startedAt !== null && stillThePart(m, part, record)
+}
+
+async function serverUp(m: Machine): Promise<boolean> {
+  const status = await m.get(`http://127.0.0.1:${serverPort(m.env)}/api/health`, 2_000)
+  return status !== null && status >= 200 && status < 300
+}
+
+async function webUp(m: Machine): Promise<boolean> {
+  return (await m.get(`http://127.0.0.1:${WEB_PORT}/`, 2_000)) !== null
+}
+
+function runnerUp(m: Machine): boolean {
+  try {
+    return readFileSync(logFile(m, 'runner'), 'utf8').includes('claiming from')
+  } catch {
+    return false
+  }
+}
+
+/** How long the board has to come up. */
+const START_CHECK_MS = 60_000
+
+/**
+ * Up to 60 s for the server's health, any answer from the web app, and the runner claiming. The
+ * part whose check failed, at once when its root has gone; null once all three are up, or when
+ * `cancelled` says so. `onTick` runs on every look.
+ */
+export async function waitForBoard(
+  m: Machine,
+  cancelled: () => boolean = () => false,
+  onTick: () => void = () => {},
+): Promise<Part | null> {
+  const deadline = m.now().getTime() + START_CHECK_MS
+  for (;;) {
+    onTick()
+    if (cancelled()) return null
+    for (const part of STOP_ORDER) if (!partAlive(m, part)) return part
+    if ((await serverUp(m)) && (await webUp(m)) && runnerUp(m)) return null
+    if (m.now().getTime() >= deadline) break
+    await m.sleep(500)
+  }
+  if (!(await serverUp(m))) return 'server'
+  if (!(await webUp(m))) return 'web'
+  return 'runner'
+}
+
+const FAILED: Record<Part, string> = {
+  server: 'The server did not come up: /api/health did not answer.',
+  web: `The web app did not come up on port ${WEB_PORT}.`,
+  runner: 'The runner did not come up: it is not claiming.',
+}
+
+/** The last `n` lines of a file, each ending in a newline; empty when there is no file. */
+function lastLines(file: string, n: number): string {
+  let text: string
+  try {
+    text = readFileSync(file, 'utf8')
+  } catch {
+    return ''
+  }
+  const lines = text.split('\n')
+  if (lines.at(-1) === '') lines.pop()
+  return lines.length === 0 ? '' : `${lines.slice(-n).join('\n')}\n`
+}
+
+/** A start that did not come up stops what it started and shows why. */
+export async function failStart(m: Machine, part: Part): Promise<never> {
+  await stopBoard(m)
+  const { RED, DIM, OFF } = m.core
+  m.error(`${RED}✗ ${FAILED[part]}${OFF}\n`)
+  m.error(`${DIM}  The end of .run/${part}.log:${OFF}\n`)
+  m.error(lastLines(logFile(m, part), 20))
+  return m.core.die('Nothing was left running.', 'Fix the cause above, then:  ./run dev')
+}
+
+/** `dev --bg`: the board started, and checked to be up. */
+export async function background(m: Machine): Promise<void> {
+  m.core.step('Starting the server, the web app and the runner')
+  startBoard(m)
+  const failed = await waitForBoard(m)
+  if (failed !== null) await failStart(m, failed)
+  m.core.ok('Running in the background')
+  m.core.note(`http://127.0.0.1:${WEB_PORT}   logs: .run/*.log   stop: ./run stop`)
+}
+
+const PREFIX: Record<Part, string> = { server: '[server]', web: '[web]   ', runner: '[runner]' }
+
+/**
+ * Shows what each part's log gains, from its start, each line prefixed with its part. Called on
+ * every look; a line still being written waits for its end.
+ */
+function logFollower(m: Machine): { pump(): void; flush(): void } {
+  const read: Record<Part, number> = { server: 0, web: 0, runner: 0 }
+  const partial: Record<Part, string> = { server: '', web: '', runner: '' }
+  const show = (part: Part, line: string) =>
+    m.write(`${m.core.DIM}${PREFIX[part]}${m.core.OFF} ${line}\n`)
+  return {
+    pump() {
+      for (const part of START_ORDER) {
+        let text: Buffer
+        try {
+          text = readFileSync(logFile(m, part))
+        } catch {
+          continue
+        }
+        if (text.length <= read[part]) continue
+        const lines = (partial[part] + text.subarray(read[part]).toString('utf8')).split('\n')
+        read[part] = text.length
+        partial[part] = lines.pop() ?? ''
+        for (const line of lines) show(part, line)
+      }
+    },
+    flush() {
+      this.pump()
+      for (const part of START_ORDER) {
+        if (partial[part] !== '') show(part, partial[part])
+        partial[part] = ''
+      }
+    },
+  }
+}
+
+/** The signals that stop a foreground board: Ctrl-C, and the terminal or its window closed. */
+const stopSignals = (platform: NodeJS.Platform) =>
+  platform === 'win32' ? ['SIGINT', 'SIGBREAK', 'SIGHUP'] : ['SIGINT', 'SIGTERM', 'SIGHUP']
+
+/**
+ * `dev` in the foreground: the board started and its logs shown until a signal (130) or until
+ * every part has exited (0); either way the board is stopped as `stop` does.
+ */
+export async function foreground(m: Machine): Promise<number> {
+  let signalled = false
+  const onSignal = () => {
+    signalled = true
+  }
+  const signals = stopSignals(m.platform)
+  for (const signal of signals) m.signals.on(signal, onSignal)
+  const logs = logFollower(m)
+  try {
+    startBoard(m)
+    const failed = await waitForBoard(m, () => signalled, logs.pump)
+    if (!signalled && failed !== null) {
+      logs.flush()
+      await failStart(m, failed)
+    }
+    if (!signalled) {
+      m.core.ok(`Board on http://127.0.0.1:${WEB_PORT}`)
+      m.core.note('Ctrl-C stops the server, the web app and the runner')
+    }
+    while (!signalled && START_ORDER.some((part) => partAlive(m, part))) {
+      logs.pump()
+      await m.sleep(250)
+    }
+    logs.pump()
+    await stopBoard(m)
+    logs.flush()
+    return signalled ? 130 : 0
+  } finally {
+    for (const signal of signals) m.signals.off(signal, onSignal)
+  }
+}
+
+// ── this machine ─────────────────────────────────────────────────────────────
+
+/** Whether something accepts a connection on `host`:`port` within `timeoutMs`. */
+function accepts(host: string, port: number, timeoutMs: number): Promise<boolean> {
+  return new Promise((done) => {
+    const socket = connect({ host, port })
+    const end = (answer: boolean) => {
+      socket.destroy()
+      done(answer)
+    }
+    socket.setTimeout(timeoutMs, () => end(false))
+    socket.once('connect', () => end(true))
+    socket.once('error', () => end(false))
+  })
+}
+
+/**
+ * This machine. Its `signals` hook a signal into the process only once something listens for it,
+ * so a scenario that does not, such as `check`, still ends at a Ctrl-C.
+ */
+export function nodeMachine(core: Core): Machine {
+  const signals = new EventEmitter()
+  const hooked = new Set<string>()
+  signals.on('newListener', (name: string) => {
+    if (hooked.has(name)) return
+    hooked.add(name)
+    process.on(name as NodeJS.Signals, () => signals.emit(name))
+  })
+  const platform = process.platform
+  return {
+    core,
+    platform,
+    env: process.env,
+    homedir: homedir(),
+    runDir: '.run',
+    host: nodeHost,
+    spawnPart: (part, file) => {
+      const fd = openSync(file, 'a')
+      try {
+        const start = partStart(part, fd)
+        const child = spawn(start.file, start.args, start.options)
+        child.on('error', () => {})
+        child.unref()
+        return child.pid ?? null
+      } finally {
+        closeSync(fd)
+      }
+    },
+    endTree: (pid, graceMs) => endTree(pid, { platform, host: nodeHost, graceMs }),
+    get: async (url, timeoutMs) => {
+      try {
+        const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) })
+        await response.body?.cancel()
+        return response.status
+      } catch {
+        return null
+      }
+    },
+    listening: async (port) =>
+      (await accepts('127.0.0.1', port, 1_000)) || (await accepts('::1', port, 1_000)),
+    sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
+    now: () => new Date(),
+    signals,
+    write: (text) => void process.stdout.write(text),
+    error: (text) => void process.stderr.write(text),
+  }
 }
