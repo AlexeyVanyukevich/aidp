@@ -16,8 +16,8 @@
   },
   "prettier": "charter/stacks/typescript/prettier",
   "scripts": {
-    "test": "./run check:all",
-    "check": "./run check",
+    "test": "node run check:all",
+    "check": "node run check",
     "format": "prettier --write ."
   },
   "devDependencies": {

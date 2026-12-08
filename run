@@ -1,552 +1,63 @@
-#!/usr/bin/env bash
-#
-# One entry point for every way of running this project.
-# `./run` with no arguments lists the scenarios.
-#
-set -euo pipefail
+#!/usr/bin/env node
+//
+// One entry point for every way of running this project. `./run` with no arguments lists the
+// scenarios. The same script on Windows, macOS and Ubuntu: `./run` from bash, PowerShell or Git
+// Bash, `run` or `.\run` from cmd (through run.cmd), and `node run` from anywhere.
+//
+// Plain JavaScript, so it starts before anything is installed. It moves to the checkout, installs
+// when charter's core is missing, loads `.env`, and hands over to platform/src/run.ts, which holds
+// the logic and is loaded by Node's own type stripping.
+import { spawnSync } from 'node:child_process'
+import { existsSync, realpathSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-# Sourced, this file only defines its functions and constants: the preamble would move the
-# caller's shell, may install, and would export .env.
-if [ "${BASH_SOURCE[0]}" = "$0" ]; then
-  cd "$(dirname "${BASH_SOURCE[0]}")"
-
-  # This script is what installs dependencies, so it cannot source out of node_modules before the
-  # kit is there. The test is for the file rather than the directory.
-  [ -f node_modules/charter/core/lib.sh ] ||
-    GITHUB_TOKEN="${GITHUB_TOKEN:-$(gh auth token 2>/dev/null || true)}" npm install
-  source node_modules/charter/core/lib.sh
-
-  load_env_file
-fi
-
-DB_HOST_PORT=5435
-COMPOSE_DB_URL="postgres://postgres:postgres@localhost:${DB_HOST_PORT}/board"
-RUN_STATE=".run"
-WEB_PORT=5174
-CHECKOUT="$(pwd -P)"
-
-# The order `stop` takes: the runner first, so it can block its run while the server still
-# answers.
-BOARD_PARTS="runner server web"
-
-# The board's processes by what they run: the server and web parts start through npm, the runner
-# through runner/bin/board-cli. Anchored,
-# so that `vitest` is not Vite.
-BOARD_COMMANDS='src/server\.ts( |$)|node_modules/\.bin/vite( |$)|src/cli\.ts daemon( |$)|board-cli\.mjs daemon( |$)'
-
-# ── preflight ────────────────────────────────────────────────────────────────
-
-# The runner key is a secret both processes read from .env. Generated here rather than left
-# for the owner to invent, because a blank one stops the server at start with a message about
-# a value nobody has been told to choose.
-need_local_env() {
-  need_env || note "Created .env from .env.example"
-  if grep -q '^RUNNER_KEY=$' .env; then
-    local key
-    key=$(openssl rand -hex 32)
-    sed -i.bak "s/^RUNNER_KEY=\$/RUNNER_KEY=${key}/" .env && rm -f .env.bak
-    note "Generated RUNNER_KEY in .env"
-  fi
-  load_env_file
+// The checkout's real path: Git Bash may hand Windows' Node `d:\…`, which every path compared
+// later would carry.
+process.chdir(realpathSync.native(dirname(fileURLToPath(import.meta.url))))
+if (process.env.AIDP_RUN_PRINT_CWD) {
+  // The one test hook: the working directory the scenarios would get.
+  console.log(process.cwd())
+  process.exit(0)
 }
 
-start_db() {
-  need_docker
-  step "Starting PostgreSQL on port ${DB_HOST_PORT}"
-  docker compose up -d db </dev/null >/dev/null
-  local waited=0
-  until docker compose exec -T db pg_isready -U postgres -d board </dev/null >/dev/null 2>&1; do
-    sleep 1
-    waited=$((waited + 1))
-    [ "$waited" -gt 60 ] && die "PostgreSQL did not become ready within a minute." \
-      "Check:  docker compose logs db"
-  done
-  ok "PostgreSQL ready"
+// charter's bootstrap: the core cannot be imported before the install that brings it.
+const CORE = 'node_modules/charter/core/lib.mjs'
+if (!existsSync(CORE)) {
+  const tty = process.stderr.isTTY === true
+  const stop = (message, hint) => {
+    process.stderr.write(`${tty ? '\x1b[31m' : ''}✗ ${message}${tty ? '\x1b[0m' : ''}\n`)
+    process.stderr.write(`${tty ? '\x1b[33m' : ''}  ${hint}${tty ? '\x1b[0m' : ''}\n`)
+    process.exit(1)
+  }
+  const node = dirname(process.execPath)
+  const npm =
+    process.env.npm_execpath ||
+    (process.platform === 'win32'
+      ? join(node, 'node_modules', 'npm', 'bin', 'npm-cli.js')
+      : join(node, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'))
+  if (!existsSync(npm))
+    stop(
+      `npm's npm-cli.js was not found at ${npm}.`,
+      'Install Node with its npm, or start ./run from an npm script.',
+    )
+  const login = process.env.GITHUB_TOKEN
+    ? null
+    : spawnSync('gh', ['auth', 'token'], { encoding: 'utf8', windowsHide: true })
+  const token = process.env.GITHUB_TOKEN || (login?.status === 0 ? login.stdout.trim() : '')
+  const install = spawnSync(process.execPath, [npm, 'install'], {
+    stdio: 'inherit',
+    env: token ? { ...process.env, GITHUB_TOKEN: token } : process.env,
+  })
+  if (install.status !== 0) process.exit(install.status ?? 1)
+  if (!existsSync(CORE))
+    stop(
+      `The install left no ${CORE}.`,
+      'Check that package.json names charter 3.7.0 or later, then run this again.',
+    )
 }
 
-run_migrations() {
-  step "Applying migrations"
-  DATABASE_URL="${DATABASE_URL:-$COMPOSE_DB_URL}" npm run --silent --workspace server migrate
-}
-
-# ── the board's processes ────────────────────────────────────────────────────
-
-# Each part of the board runs as its own process group, recorded by its id in .run/<part>.pid,
-# so `stop` reaches npm, tsx and node alike — not only the npm wrapper of the server and web
-# parts; the runner starts through runner/bin/board-cli, without npm.
-
-# The group a part's pid file records, if the file holds a usable one. 0 and 1 never are: a
-# signal to group 1 goes to every process the owner has.
-recorded_group() {
-  local file="$RUN_STATE/$1.pid" pgid
-  [ -f "$file" ] || return 1
-  pgid=$(cat "$file")
-  case "$pgid" in '' | *[!0-9]* | 0 | 1) return 1 ;; esac
-  echo "$pgid"
-}
-
-group_alive() { kill -0 -- -"$1" 2>/dev/null; }
-
-# Keeps the five earlier logs of a part: <part>.log.4 becomes .5, … <part>.log becomes .1, the old
-# .5 is deleted, and a new <part>.log holds one line naming the start. Takes the time as an
-# argument and uses nothing from lib.sh, so a test can source this file and call it.
-rotate_log() {
-  local dir=$1 part=$2 started=$3 n
-  rm -f "$dir/$part.log.5"
-  for n in 4 3 2 1; do
-    if [ -e "$dir/$part.log.$n" ]; then mv "$dir/$part.log.$n" "$dir/$part.log.$((n + 1))"; fi
-  done
-  if [ -e "$dir/$part.log" ]; then mv "$dir/$part.log" "$dir/$part.log.1"; fi
-  printf '── ./run dev started %s ──\n' "$started" >"$dir/$part.log"
-}
-
-# Starts a part in a process group of its own and records it. Background jobs of a shell with
-# job control lead their own group, and macOS has no setsid. Stdin is /dev/null: Vite and tsx
-# read it, and die with `read EIO` once the terminal that started them goes away (AIDP-31).
-start_part() {
-  local part=$1 pgid
-  shift
-  rotate_log "$RUN_STATE" "$part" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  pgid=$( set -m; exec "$@" </dev/null >>"$RUN_STATE/$part.log" 2>&1 & echo $! )
-  echo "$pgid" >"$RUN_STATE/$part.pid"
-}
-
-start_board() {
-  mkdir -p "$RUN_STATE"
-  start_part server npm run --workspace server dev
-  start_part web npm run --workspace web dev
-  start_part runner runner/bin/board-cli daemon
-}
-
-# SIGTERM, up to 30 s for every process in the group to end, then SIGKILL. Fails if the group
-# outlives even that.
-stop_group() {
-  local pgid=$1 waited=0
-  kill -TERM -- -"$pgid" 2>/dev/null || return 0
-  while group_alive "$pgid" && [ "$waited" -lt 150 ]; do
-    sleep 0.2
-    waited=$((waited + 1))
-  done
-  group_alive "$pgid" || return 0
-  kill -KILL -- -"$pgid" 2>/dev/null || true
-  sleep 1
-  ! group_alive "$pgid"
-}
-
-# Stops every recorded part, runner first, and deletes a pid file only once its group is gone.
-# Sets STOPPED to 1 if any group was still running.
-STOPPED=0
-stop_board() {
-  local part pgid
-  for part in $BOARD_PARTS; do
-    if pgid=$(recorded_group "$part") && group_alive "$pgid"; then
-      stop_group "$pgid" ||
-        die "The ${part}'s processes (group ${pgid}) outlived SIGKILL." \
-          "Look:  ps -g ${pgid}   — .run/${part}.pid is kept."
-      STOPPED=1
-    fi
-    rm -f "$RUN_STATE/$part.pid"
-  done
-}
-
-cwd_of() { lsof -a -d cwd -p "$1" -Fn 2>/dev/null | sed -n 's/^n//p'; }
-
-# Prints "<pid> <how it was found>" for each process that means a board is running: one in a
-# recorded group, one running the board's commands from inside this checkout, one holding the
-# server's or the web app's port. A process can appear more than once.
-find_board() {
-  local part pgid pid cwd port
-  for part in $BOARD_PARTS; do
-    if pgid=$(recorded_group "$part"); then
-      for pid in $(pgrep -g "$pgid"); do echo "$pid recorded"; done
-    fi
-  done
-  for pid in $(pgrep -f "$BOARD_COMMANDS"); do
-    cwd=$(cwd_of "$pid")
-    if [ "$cwd" = "$CHECKOUT" ] || [ "${cwd#"$CHECKOUT"/}" != "$cwd" ]; then echo "$pid command"; fi
-  done
-  for port in "${PORT:-4100}" "$WEB_PORT"; do
-    for pid in $(lsof -nP -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null); do echo "$pid port-$port"; done
-  done
-}
-
-# Refuses to start beside a running board, naming what it found. Stops nothing it finds.
-refuse_if_running() {
-  local found pid how recorded="" unrecorded=""
-  found=$(find_board | awk '{ how[$1] = how[$1] (how[$1] ? ", " : "") $2 }
-    END { for (pid in how) print pid, how[pid] }' | sort -n)
-  [ -n "$found" ] || return 0
-  printf '%s✗ A board is already running here, or its ports are taken:%s\n' "$RED" "$OFF" >&2
-  while read -r pid how; do
-    printf '  %s  (%s)  in %s\n    %s\n' "$pid" "${how//port-/port }" "$(cwd_of "$pid")" \
-      "$(ps -o command= -p "$pid" 2>/dev/null || echo '(gone)')" >&2
-    case "$how" in *recorded*) recorded=1 ;; *) unrecorded="$unrecorded $pid" ;; esac
-  done <<<"$found"
-  if [ -z "$unrecorded" ]; then
-    die "Not starting a second board." "Stop the running one first:  ./run stop"
-  elif [ -z "$recorded" ]; then
-    die "Not starting a second board." \
-      "./run stop knows none of these. End them, if you mean to:  kill${unrecorded}"
-  fi
-  die "Not starting a second board." \
-    "Run ./run stop, then end the rest, if you mean to:  kill${unrecorded}"
-}
-
-# Up to 60 s for the server's health, any answer from the web app, and the runner claiming.
-# Prints the part whose check failed — at once if all of a part's processes have ended.
-wait_for_board() {
-  local waited=0 part
-  while [ "$waited" -lt 120 ]; do
-    for part in $BOARD_PARTS; do
-      group_alive "$(recorded_group "$part")" || { echo "$part"; return 1; }
-    done
-    if curl -fsS --max-time 2 -o /dev/null "http://127.0.0.1:${PORT:-4100}/api/health" 2>/dev/null &&
-      curl -sS --max-time 2 -o /dev/null "http://127.0.0.1:${WEB_PORT}/" 2>/dev/null &&
-      grep -q 'claiming from' "$RUN_STATE/runner.log" 2>/dev/null; then
-      return 0
-    fi
-    sleep 0.5
-    waited=$((waited + 1))
-  done
-  if ! curl -fsS --max-time 2 -o /dev/null "http://127.0.0.1:${PORT:-4100}/api/health" 2>/dev/null; then
-    echo server
-  elif ! curl -sS --max-time 2 -o /dev/null "http://127.0.0.1:${WEB_PORT}/" 2>/dev/null; then
-    echo web
-  else
-    echo runner
-  fi
-  return 1
-}
-
-# A start that did not come up stops what it started and shows why.
-fail_start() {
-  local part=$1
-  stop_board
-  case "$part" in
-    server) printf '%s✗ The server did not come up: /api/health did not answer.%s\n' "$RED" "$OFF" >&2 ;;
-    web) printf '%s✗ The web app did not come up on port %s.%s\n' "$RED" "$WEB_PORT" "$OFF" >&2 ;;
-    runner) printf '%s✗ The runner did not come up: it is not claiming.%s\n' "$RED" "$OFF" >&2 ;;
-  esac
-  note "The end of ${RUN_STATE}/${part}.log:" >&2
-  tail -n 20 "$RUN_STATE/$part.log" >&2
-  die "Nothing was left running." "Fix the cause above, then:  ./run dev"
-}
-
-# ── scenarios ────────────────────────────────────────────────────────────────
-
-# The terminal shows the parts' logs with a prefix each. The tails run as a group of their own,
-# so the cleanup can end them without signalling itself.
-show_logs() {
-  tail -n +1 -f "$RUN_STATE/server.log" | sed "s/^/${DIM}[server]${OFF} /" &
-  tail -n +1 -f "$RUN_STATE/web.log" | sed "s/^/${DIM}[web]   ${OFF} /" &
-  tail -n +1 -f "$RUN_STATE/runner.log" | sed "s/^/${DIM}[runner]${OFF} /" &
-  wait
-}
-
-scenario_dev() {
-  need_node; need_deps; need_plugins; need_hooks; need_local_env
-  refuse_if_running
-  start_db
-  run_migrations
-  export DATABASE_URL="${DATABASE_URL:-$COMPOSE_DB_URL}"
-  local failed
-
-  if [ "${1:-}" = "--bg" ]; then
-    step "Starting the server, the web app and the runner"
-    start_board
-    failed=$(wait_for_board) || fail_start "$failed"
-    ok "Running in the background"
-    note "http://127.0.0.1:${WEB_PORT}   logs: ${RUN_STATE}/*.log   stop: ./run stop"
-    return
-  fi
-
-  # Ctrl-C reaches only this script, since every part leads a group of its own: the cleanup
-  # stops them as `stop` does, runner first.
-  exec 3>&1
-  start_board
-  LOGS_GROUP=$( set -m; show_logs >&3 2>&3 </dev/null & echo $! )
-  trap 'trap - EXIT; kill -- -"$LOGS_GROUP" 2>/dev/null; stop_board' EXIT
-  trap 'exit 130' INT TERM HUP
-  failed=$(wait_for_board) || { kill -- -"$LOGS_GROUP" 2>/dev/null; fail_start "$failed"; }
-  ok "Board on http://127.0.0.1:${WEB_PORT}"
-  note "Ctrl-C stops the server, the web app and the runner"
-  local part pgid
-  while :; do
-    for part in $BOARD_PARTS; do
-      pgid=$(recorded_group "$part") && group_alive "$pgid" && break
-      pgid=""
-    done
-    [ -n "$pgid" ] || break
-    sleep 1
-  done
-}
-
-scenario_stop() {
-  stop_board
-  if [ "$STOPPED" = 1 ]; then ok "Stopped"; else note "Nothing was running in the background"; fi
-}
-
-# Steps that keep going. `run_step` runs one command, streams its output and records a failure
-# instead of stopping; the scenario that began the steps prints one `Failed steps:` block and
-# returns the first failure's code. A scenario called from another does not own the records.
-steps_begin() {
-  if [ -z "${STEPS_DIR:-}" ]; then
-    STEPS_DIR=$(mktemp -d)
-    STEPS_N=0
-    trap 'rm -r "$STEPS_DIR"' EXIT
-  fi
-}
-
-# <name> <command…>: its exit code is recorded, never returned.
-run_step() {
-  local name=$1 rc
-  shift
-  STEPS_N=$((STEPS_N + 1))
-  set +e
-  "$@" 2>&1 | tee "$STEPS_DIR/$STEPS_N.out"
-  rc=${PIPESTATUS[0]}
-  set -e
-  if [ "$rc" -ne 0 ]; then printf '%s\t%s\t%s\n' "$STEPS_N" "$name" "$rc" >>"$STEPS_DIR/failed"; fi
-  return 0
-}
-
-in_dir() {
-  local dir=$1
-  shift
-  ( cd "$dir" && "$@" )
-}
-
-steps_failed() { [ -s "${STEPS_DIR}/failed" ]; }
-
-# <own>: 1 when this scenario began the steps.
-steps_finish() {
-  local own=$1 rc=0 n name code
-  if [ "$own" != 1 ]; then return 0; fi
-  if steps_failed; then
-    rc=$(head -n 1 "$STEPS_DIR/failed" | cut -f 3)
-    echo
-    echo "Failed steps:"
-    while IFS=$'\t' read -r n name code; do
-      echo "- $name: exit $code"
-      tail -n 30 "$STEPS_DIR/$n.out"
-    done <"$STEPS_DIR/failed"
-  fi
-  trap - EXIT
-  rm -r "$STEPS_DIR"
-  unset STEPS_DIR STEPS_RUN
-  return "$rc"
-}
-
-# The steps a changed path reaches, as step keys on one line; fails when the path is outside the
-# map. The first rule that matches decides.
-path_steps() {
-  local p=$1 keys journeys=1
-  case "$p" in
-    docs/*) echo "formatting"; return 0 ;;
-  esac
-  if [[ "$p" != */* && "$p" == *.md ]]; then echo "formatting"; return 0; fi
-  case "$p" in
-    platform/*)
-      keys="types_platform suite_platform types_server suite_server types_runner suite_runner formatting"
-      case "$p" in platform/tests/*) journeys=0 ;; esac ;;
-    server/*)
-      keys="types_server suite_server types_runner suite_runner formatting"
-      case "$p" in server/tests/unit/* | server/tests/integration/*) journeys=0 ;; esac ;;
-    runner/*)
-      keys="types_runner suite_runner formatting"
-      case "$p" in runner/tests/unit/* | runner/tests/integration/*) journeys=0 ;; esac ;;
-    web/*)
-      keys="types_web lint suite_web formatting"
-      case "$p" in web/tests/*) journeys=0 ;; esac ;;
-    tests/ui/* | playwright.config.ts)
-      keys="journeys formatting"
-      journeys=0 ;;
-    *) return 1 ;;
-  esac
-  if [ "$journeys" = 1 ]; then keys="$keys journeys"; fi
-  echo "$keys"
-}
-
-# Sets STEPS_RUN to the keys of the steps to run, between spaces, or to " all ". With
-# BOARD_TESTS_PASSED_AT unset or empty it prints nothing and runs everything; otherwise it prints
-# one `Checking …` line. Every doubt, such as an unknown commit or a path outside the map, runs
-# everything.
-choose_steps() {
-  STEPS_RUN=" all "
-  local sha=${BOARD_TESTS_PASSED_AT:-} paths path keys k
-  [ -n "$sha" ] || return 0
-  if ! git cat-file -e "${sha}^{commit}" 2>/dev/null; then
-    echo "Checking everything: commit $sha is not in this repository"
-    return 0
-  fi
-  paths=$(git diff --name-only --no-renames "$sha" HEAD)
-  local chosen=" "
-  while IFS= read -r path; do
-    [ -n "$path" ] || continue
-    if ! keys=$(path_steps "$path"); then
-      echo "Checking everything: $path is outside the path map"
-      return 0
-    fi
-    for k in $keys; do
-      case "$chosen" in *" $k "*) ;; *) chosen="$chosen$k " ;; esac
-    done
-  done <<<"$paths"
-  STEPS_RUN=$chosen
-  echo "Checking only what changed since $sha"
-}
-
-step_wanted() {
-  case "${STEPS_RUN:- all }" in
-    " all ") return 0 ;;
-    *" $1 "*) return 0 ;;
-  esac
-  return 1
-}
-
-# <key> <step line, or empty> <name> <command…>: runs the step, or says it is unchanged.
-step_gated() {
-  local key=$1 line=$2 name=$3
-  shift 3
-  if ! step_wanted "$key"; then
-    echo "$name: unchanged since $BOARD_TESTS_PASSED_AT, passed there"
-    return 0
-  fi
-  if [ -n "$line" ]; then step "$line"; fi
-  run_step "$name" "$@"
-}
-
-scenario_test() {
-  need_node; need_deps; need_plugins; need_hooks; need_docker
-  local own=1
-  [ -z "${STEPS_DIR:-}" ] || own=0
-  steps_begin
-  if [ "$own" = 1 ]; then choose_steps; fi
-  step_gated suite_platform "Platform suite" "Platform suite" npm run --workspace platform test
-  step_gated suite_server "Server suite" "Server suite" npm run --workspace server test
-  step_gated suite_runner "Runner suite" "Runner suite" npm run --workspace runner test
-  step_gated suite_web "Web suite" "Web suite" npm run --workspace web test
-  steps_finish "$own"
-}
-
-scenario_test_ui() {
-  need_node; need_deps; need_plugins; need_hooks; need_docker
-  step "The browser journeys against the whole product"
-  npx playwright test
-}
-
-scenario_check() {
-  need_node; need_deps; need_plugins; need_hooks; need_docker
-  local own=1
-  [ -z "${STEPS_DIR:-}" ] || own=0
-  steps_begin
-  if [ "$own" = 1 ]; then choose_steps; fi
-  if step_wanted types_platform || step_wanted types_server || step_wanted types_runner || step_wanted types_web; then
-    step "Types"
-  fi
-  step_gated types_platform "" "Types (platform)" in_dir platform npx tsc --noEmit
-  step_gated types_server "" "Types (server)" in_dir server npx tsc --noEmit
-  step_gated types_runner "" "Types (runner)" in_dir runner npx tsc --noEmit
-  step_gated types_web "" "Types (web)" in_dir web npx tsc --noEmit
-  step_gated lint "Lint" "Lint" in_dir web npx oxlint --deny-warnings
-  step_gated formatting "Formatting" "Formatting" npx prettier --check .
-  if step_wanted suite_platform || step_wanted suite_server || step_wanted suite_runner || step_wanted suite_web; then
-    step "Tests"
-  fi
-  scenario_test
-  if ! steps_failed; then ok "Everything is clean"; fi
-  steps_finish "$own"
-}
-
-# The journeys launch Chromium: without it they all fail, long after the checks have run.
-need_chromium() {
-  node -e "import('@playwright/test').then(async ({ chromium }) => { await (await chromium.launch()).close() })" \
-    >/dev/null 2>&1 ||
-    die "Chromium cannot start." "Install it:  npx playwright install chromium"
-}
-
-# `check`, then the browser journeys with one retry, then the flaky journeys, whatever the check
-# returned. The flaky block is printed once the journeys ran: Playwright empties test-results/
-# when it starts, so before then the report is the previous run's. The `Failed steps:` block is
-# last, and the exit code is the first failed step's.
-scenario_check_all() {
-  need_node; need_deps; need_docker; need_chromium
-  local own=1
-  [ -z "${STEPS_DIR:-}" ] || own=0
-  steps_begin
-  if [ "$own" = 1 ]; then choose_steps; fi
-  scenario_check
-  local journeys="The browser journeys against the whole product"
-  step_gated journeys "$journeys" "$journeys" npx playwright test --retries=1
-  if step_wanted journeys; then npx tsx runner/scripts/flaky-journeys.ts || true; fi
-  steps_finish "$own"
-}
-
-scenario_migrate() {
-  need_node; need_deps; need_plugins; need_hooks; need_local_env
-  start_db
-  run_migrations
-  ok "Migrations applied"
-}
-
-scenario_price_set() {
-  need_node; need_deps; need_plugins; need_hooks; need_local_env
-  start_db
-  run_migrations
-  ( cd server && DATABASE_URL="${DATABASE_URL:-$COMPOSE_DB_URL}" npx tsx scripts/set-price.ts "$@" )
-}
-
-# Real claude, real gh, real tokens — never part of `check`. The target is a throwaway GitHub
-# repository the owner created for this, cloned locally, with `main` pushed.
-scenario_smoke() {
-  need_node; need_deps; need_plugins; need_hooks; need_local_env
-  [ -n "${SMOKE_REPO_PATH:-}" ] && [ -n "${SMOKE_GITHUB_REPO:-}" ] ||
-    die "SMOKE_REPO_PATH and SMOKE_GITHUB_REPO are not set." \
-      "Create a throwaway GitHub repository, clone it, and set both in .env — see the README."
-  command -v claude >/dev/null || die "claude is not on PATH." "Install Claude Code and sign in."
-  command -v gh >/dev/null || die "gh is not on PATH." "Install the GitHub CLI and run: gh auth login"
-  curl -fsS --max-time 3 "${BOARD_URL:-http://127.0.0.1:4100}/api/health" >/dev/null 2>&1 ||
-    die "The board is not answering." "Start it first:  ./run dev --bg"
-  note "This spends real tokens — a few cents to a dollar — and opens a pull request."
-  npx tsx runner/scripts/smoke.ts "$@"
-}
-
-usage() {
-  cat <<TEXT
-${BOLD}./run <scenario>${OFF}
-
-  ${BOLD}dev${OFF}        [--bg]  PostgreSQL, migrations, the server, the web app and the runner;
-             refuses while a board runs, and reports success once all three are up
-  ${BOLD}stop${OFF}       stop what dev started, runner first, up to 30 s for each part
-  ${BOLD}test${OFF}       every workspace's suite, each run whatever the others returned; with
-             BOARD_TESTS_PASSED_AT set, only the suites the changes since that commit reach
-  ${BOLD}test:ui${OFF}    the browser journeys, with a fake claude
-  ${BOLD}check${OFF}      types, lint, formatting and the suites, each run whatever the earlier ones
-             returned; a failed run ends with a Failed steps block and the first failure's code;
-             with BOARD_TESTS_PASSED_AT set, only the steps the changes since that commit reach
-  ${BOLD}check:all${OFF}  check, then, whatever it returned, the browser journeys (one retry each) and
-             the flaky ones they list; the same Failed steps block and exit code; limited to what
-             changed when BOARD_TESTS_PASSED_AT is set, as check is
-  ${BOLD}migrate${OFF}    apply migrations to the local database
-  ${BOLD}smoke${OFF}      one real task against a throwaway repository (spends tokens); --draft: drafted spec
-  ${BOLD}price:set${OFF}  record a model's price: <model> <input> <output> <cache_read> <cache_write> [from]
-TEXT
-}
-
-if [ "${BASH_SOURCE[0]}" = "$0" ]; then
-  SCENARIO="${1:-}"
-  [ $# -gt 0 ] && shift || true
-
-  case "$SCENARIO" in
-    dev)          scenario_dev "$@" ;;
-    stop)         scenario_stop ;;
-    test)         scenario_test ;;
-    test:ui)      scenario_test_ui ;;
-    check)        scenario_check ;;
-    check:all)    scenario_check_all ;;
-    migrate)      scenario_migrate ;;
-    price:set)    scenario_price_set "$@" ;;
-    smoke)        scenario_smoke "$@" ;;
-    ''|-h|--help) usage ;;
-    *)            die "Unknown scenario: ${SCENARIO}" "Run ./run with no arguments to see the list." ;;
-  esac
-fi
+const core = await import('charter/core/lib')
+core.loadEnvFile()
+const { main, nodeMachine } = await import('./platform/src/run.ts')
+process.exitCode = await main(process.argv.slice(2), nodeMachine(core))
