@@ -45,3 +45,17 @@ when the change is repository-wide.
 `./run check` — types, formatting, the web app's lint, and every workspace's suite. It needs
 Docker running, which it checks first. Every step runs whatever the earlier ones returned, and a failed run ends with a `Failed steps:` block and the first failed step's exit code. A change to the web app also runs `./run test:ui`, the browser journeys; `./run check:all`
 runs both, the journeys whatever the check returned, and is what `npm test` runs.
+
+A workspace's own commands, for a change that touches one workspace:
+
+- the type check: `npx tsc --noEmit` in `server`, `runner` and `web`. A server change also runs it
+  in `runner`, whose tests import server code;
+- web's lint: `npx oxlint --deny-warnings` in `web`;
+- the formatting check of the files you added or modified: `npx prettier --check <files>`, for
+  example from `git diff --name-only --diff-filter=d <base>`, never a deleted file;
+- one test file of a workspace's suite: `npx vitest run tests/unit/<file>.test.ts` in that
+  workspace.
+
+A board run's builder uses these commands, and runs `./run check` only when it changed a shared
+file: the root `package.json`, `package-lock.json`, `run`, `.prettierignore`, a `tsconfig` file or
+`web/.oxlintrc.json`. The run's test stage stands in for the whole check before committing.
