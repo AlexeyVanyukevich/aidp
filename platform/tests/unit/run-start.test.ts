@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { background, foreground, type Machine, type Part } from '../../src/run.js'
+import { background, foreground, type Machine, OUTPUT_LOST, type Part } from '../../src/run.js'
 import { Died, launcher, World, type WorldOptions } from './run-world.js'
 
 const PIDS: Record<Part, number> = { runner: 101, server: 102, web: 103 }
@@ -221,6 +221,8 @@ describe('the foreground', () => {
     { name: 'Windows: Ctrl-C', platform: 'win32', signal: 'SIGINT', at: 5_000 },
     { name: 'Windows: Ctrl-Break', platform: 'win32', signal: 'SIGBREAK', at: 5_000 },
     { name: 'Windows: the console window closed', platform: 'win32', signal: 'SIGHUP', at: 5_000 },
+    { name: 'Ubuntu: its output closed', platform: 'linux', signal: OUTPUT_LOST, at: 5_000 },
+    { name: 'Windows: its output closed', platform: 'win32', signal: OUTPUT_LOST, at: 5_000 },
     { name: 'Ubuntu: Ctrl-C during the start check', platform: 'linux', signal: 'SIGINT', at: 500 },
     {
       name: 'Windows: Ctrl-C during the start check',

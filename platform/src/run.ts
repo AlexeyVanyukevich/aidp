@@ -573,9 +573,20 @@ function logFollower(m: Machine): { pump(): void; flush(): void } {
   }
 }
 
-/** The signals that stop a foreground board: Ctrl-C, and the terminal or its window closed. */
+/**
+ * The event a machine's `signals` raise when its own output closes under a write, as when the
+ * terminal goes or `./run dev | tee` ends: a write that throws EPIPE would end `./run` and leave
+ * the board running.
+ */
+export const OUTPUT_LOST = 'output-lost'
+
+/**
+ * What stops a foreground board: Ctrl-C, the terminal or its window closed, or its output lost.
+ */
 const stopSignals = (platform: NodeJS.Platform) =>
-  platform === 'win32' ? ['SIGINT', 'SIGBREAK', 'SIGHUP'] : ['SIGINT', 'SIGTERM', 'SIGHUP']
+  platform === 'win32'
+    ? ['SIGINT', 'SIGBREAK', 'SIGHUP', OUTPUT_LOST]
+    : ['SIGINT', 'SIGTERM', 'SIGHUP', OUTPUT_LOST]
 
 /**
  * `dev` in the foreground: the board started and its logs shown until a signal (130) or until
@@ -903,7 +914,9 @@ function accepts(host: string, port: number, timeoutMs: number): Promise<boolean
 
 /**
  * This machine. Its `signals` hook a signal into the process only once something listens for it,
- * so a scenario that does not, such as `check`, still ends at a Ctrl-C.
+ * so a scenario that does not, such as `check`, still ends at a Ctrl-C. `OUTPUT_LOST` is hooked
+ * the same way, to an error on stdout or stderr, which then stays handled: what is written after
+ * is dropped rather than thrown.
  */
 export function nodeMachine(core: Core): Machine {
   const signals = new EventEmitter()
@@ -911,7 +924,11 @@ export function nodeMachine(core: Core): Machine {
   signals.on('newListener', (name: string) => {
     if (hooked.has(name)) return
     hooked.add(name)
-    process.on(name as NodeJS.Signals, () => signals.emit(name))
+    if (name === OUTPUT_LOST) {
+      const lost = () => signals.emit(OUTPUT_LOST)
+      process.stdout.on('error', lost)
+      process.stderr.on('error', lost)
+    } else process.on(name as NodeJS.Signals, () => signals.emit(name))
   })
   const platform = process.platform
   return {
