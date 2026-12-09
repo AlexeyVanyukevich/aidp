@@ -240,7 +240,7 @@ describe('board-cli as a hook', () => {
   it.each(LINKS)('$name', (row) => {
     const real = plainWorktree()
     const link = join(mkdtempSync(join(tmpdir(), 'lnk-')), 'link')
-    symlinkSync(real, link)
+    symlinkSync(real, link, 'junction')
     const pick = (form: 'real' | 'link') => (form === 'real' ? real : link)
     const result = call(['guard'], edit(join(pick(row.cwd), 'src'), row.path(real, link)), {
       ...env,

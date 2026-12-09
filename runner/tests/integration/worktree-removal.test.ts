@@ -19,6 +19,9 @@ import { targetRepository, useTestGitIdentity } from './target-repo.js'
 
 const git = (args: string[], cwd?: string) => execFileSync('git', args, { cwd, encoding: 'utf8' })
 const RUN = { id: '33333333-3333-4333-8333-333333333333' } as RunWork
+/** A path as git writes it: with `/`, and in one case on Windows, where case does not matter. */
+const asGitWrites = (path: string) =>
+  process.platform === 'win32' ? path.replaceAll('\\', '/').toLowerCase() : path
 
 beforeAll(useTestGitIdentity)
 
@@ -29,11 +32,13 @@ describe('a run that ends, with its home reached through a symlink', () => {
     const realHome = join(root, 'real-home')
     const link = join(root, 'link-home')
     mkdirSync(realHome)
-    symlinkSync(realHome, link)
+    symlinkSync(realHome, link, 'junction')
     const { worktree, runDir } = runPaths(link, RUN.id)
     const subject = new Git(realExec, 'gh')
     await subject.prepareWorktree(repo, 'main', 'board/X-r1', worktree)
-    expect(git(['worktree', 'list', '--porcelain'], repo)).toContain(realpathSync(worktree))
+    expect(asGitWrites(git(['worktree', 'list', '--porcelain'], repo))).toContain(
+      asGitWrites(realpathSync.native(worktree)),
+    )
 
     const deps = {
       api: { issueToken: async () => 't' },
@@ -57,6 +62,6 @@ describe('a run that ends, with its home reached through a symlink', () => {
       .map((l) => JSON.parse(l) as LogLine)
     const line = lines.find((l) => l.caller === 'run_end' && l.action === 'remove')
     expect(line).toMatchObject({ result: 'removed', path: worktree })
-    expect(line?.resolved).toBe(join(realpathSync(realHome), 'worktrees', RUN.id))
+    expect(line?.resolved).toBe(join(realpathSync.native(realHome), 'worktrees', RUN.id))
   })
 })

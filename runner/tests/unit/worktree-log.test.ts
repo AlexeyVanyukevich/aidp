@@ -40,7 +40,7 @@ interface Fixture {
 /** Real directories under the temp directory, which is a symlink itself on macOS. */
 function fixture(): Fixture {
   const root = mkdtempSync(join(tmpdir(), 'guard-'))
-  const real = realpathSync(root)
+  const real = realpathSync.native(root)
   const home = join(root, 'real-home')
   const link = join(root, 'link-home')
   const outside = join(root, 'outside')
@@ -49,10 +49,10 @@ function fixture(): Fixture {
   mkdirSync(join(home, 'runs', RUN), { recursive: true })
   mkdirSync(join(home, 'worktrees', `${RUN}-linked`, 'ZLC', 'deep'), { recursive: true })
   mkdirSync(outside)
-  symlinkSync(home, link)
-  symlinkSync(outside, join(home, 'worktrees', `${RUN}-linked`, 'EVIL'))
-  symlinkSync(join(root, 'loop-b'), join(root, 'loop-a'))
-  symlinkSync(join(root, 'loop-a'), join(root, 'loop-b'))
+  symlinkSync(home, link, 'junction')
+  symlinkSync(outside, join(home, 'worktrees', `${RUN}-linked`, 'EVIL'), 'junction')
+  symlinkSync(join(root, 'loop-b'), join(root, 'loop-a'), 'junction')
+  symlinkSync(join(root, 'loop-a'), join(root, 'loop-b'), 'junction')
   return { root, real, home, link, outside }
 }
 

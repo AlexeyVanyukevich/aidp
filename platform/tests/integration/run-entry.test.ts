@@ -96,9 +96,9 @@ describe("the entry's working directory", () => {
     expect(out.trim().slice(0, 1)).toBe(out.trim().slice(0, 1).toUpperCase())
   })
 
-  it.runIf(!windows)("is the checkout's real path when started through a link", () => {
+  it("is the checkout's real path when started through a link", () => {
     const link = join(mkdtempSync(join(tmpdir(), 'run-link-')), 'checkout')
-    symlinkSync(ROOT, link)
+    symlinkSync(ROOT, link, 'junction')
     const { status, out } = start(process.execPath, [join(link, 'run')], {
       cwd: link,
       env: { ...process.env, AIDP_RUN_PRINT_CWD: '1' },
