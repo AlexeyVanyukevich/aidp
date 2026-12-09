@@ -6,9 +6,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { CLI_PATH } from '../../src/self.js'
+import { fakeClaude, fakeGh } from '../fake/programs.js'
 
-const FAKE_GH = join(CLI_PATH, '../../tests/fake/fake-gh')
-const FAKE_CLAUDE = join(CLI_PATH, '../../tests/fake/fake-claude')
+const FAKE_GH = fakeGh()
+const FAKE_CLAUDE = fakeClaude()
+
+/** A file that does not exist, rooted as the OS roots a path: a drive's on Windows. */
+const MISSING =
+  process.platform === 'win32'
+    ? `${tmpdir().slice(0, 2)}\\nonexistent\\claude`
+    : '/nonexistent/claude'
+const escape = (text: string) => text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')
 
 interface Row {
   name: string
@@ -19,8 +27,8 @@ interface Row {
 const ROWS: Row[] = [
   {
     name: 'AC4 claude missing',
-    env: { CLAUDE_BIN: '/nonexistent/claude' },
-    expect: /^board-cli: CLAUDE_BIN=\/nonexistent\/claude: does not exist; /,
+    env: { CLAUDE_BIN: MISSING },
+    expect: new RegExp(`^board-cli: CLAUDE_BIN=${escape(MISSING)}: does not exist; `),
   },
   {
     name: 'AC5 gh not on PATH',
@@ -29,7 +37,7 @@ const ROWS: Row[] = [
   },
   {
     name: 'AC6 handoff kept',
-    env: { CLAUDE_BIN: '/nonexistent/claude' },
+    env: { CLAUDE_BIN: MISSING },
     expect: /^board-cli: .*CLAUDE_BIN/,
     handoff: true,
   },

@@ -14,9 +14,10 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { realExec } from '../../src/exec.js'
 import { Git, GitError } from '../../src/git.js'
 import { diffSections } from '../../src/pr-diff.js'
+import { fakeGh } from '../fake/programs.js'
 import { pushToMain, targetRepository, useTestGitIdentity } from './target-repo.js'
 
-const FAKE_GH = join(import.meta.dirname, '../fake/fake-gh')
+const FAKE_GH = fakeGh()
 const git = (args: string[], cwd?: string) => execFileSync('git', args, { cwd, encoding: 'utf8' })
 
 beforeAll(useTestGitIdentity)

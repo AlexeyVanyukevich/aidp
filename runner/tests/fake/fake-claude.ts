@@ -19,6 +19,7 @@ import { createInterface } from 'node:readline'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
+import { projectShell } from '@board/platform'
 
 type Step =
   | { tool: string; args: Record<string, unknown> }
@@ -231,7 +232,8 @@ for (const step of steps) {
         )
       continue
     }
-    execFileSync('sh', ['-c', step.bash])
+    // As Claude Code runs its Bash tool: Git Bash on Windows, never whatever `sh` PATH holds.
+    execFileSync(projectShell({ platform: process.platform, env: process.env }), ['-c', step.bash])
     hook('PostToolUse', { ...input, tool_response: {} })
   } else if ('commit' in step) {
     execFileSync('git', ['add', '-A'])

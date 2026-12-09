@@ -12,6 +12,7 @@ import { Daemon } from '../../../src/daemon.js'
 import { type KeepAwake } from '../../../src/keep-awake.js'
 import { loadRunnerConfig } from '../../../src/config.js'
 import { pushToMain, targetRepository, useTestGitIdentity } from '../target-repo.js'
+import { fakeClaude, fakeGh } from '../../fake/programs.js'
 import { TEMPLATE_DATABASE } from '../../scenario-database.js'
 
 /** The server's clock runs ahead of real time by this much; a test moves it, then resets it. */
@@ -121,9 +122,9 @@ async function copyTemplate(maintenance: Kysely<Database>, name: string): Promis
 
 export const RUNNER_KEY = 'r'.repeat(40)
 
-export const FAKE_CLAUDE = join(import.meta.dirname, '../../fake/fake-claude')
+export const FAKE_CLAUDE = fakeClaude()
 
-export const FAKE_GH = join(import.meta.dirname, '../../fake/fake-gh')
+export const FAKE_GH = fakeGh()
 
 export const SPEC = `## Requirements
 1. R1 – Retries back off

@@ -10,6 +10,7 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -97,6 +98,27 @@ export function scriptProgram(dir: string, name: string, source: string): string
   writeFileSync(script, source)
   return nodeProgram(dir, name, script)
 }
+
+const FAKES = dirname(fileURLToPath(import.meta.url))
+let windowsFakes: string | undefined
+const made = new Map<string, string>()
+
+/** The committed fake off Windows; on Windows its .exe, made once per worker. */
+function fake(name: 'claude' | 'gh'): string {
+  if (!WINDOWS) return join(FAKES, `fake-${name}`)
+  const known = made.get(name)
+  if (known !== undefined) return known
+  windowsFakes ??= mkdtempSync(join(tmpdir(), 'aidp-fakes-'))
+  const program = nodeProgram(windowsFakes, name, join(FAKES, `fake-${name}.ts`))
+  made.set(name, program)
+  return program
+}
+
+/** The fake Claude Code to give the runner as CLAUDE_BIN, named so its leftover check finds it. */
+export const fakeClaude = () => fake('claude')
+
+/** The fake `gh` to give the runner as GH_BIN. */
+export const fakeGh = () => fake('gh')
 
 /** A path as a shell command reads it: with `/` on Windows, where Git Bash runs the command. */
 export const shellPath = (path: string) => (WINDOWS ? path.replaceAll('\\', '/') : path)
