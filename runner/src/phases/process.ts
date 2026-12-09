@@ -165,10 +165,21 @@ const codeOf = (error: unknown): string | undefined => {
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)
 
-function syncOutput(error: unknown): string {
-  return [messageOf(error), codeOf(error), 'Resume will retry the same arguments']
-    .filter((line) => line !== undefined)
-    .join('\n')
+/** What spawn throws, at once, for a `CLAUDE_BIN` that is not a program: Windows says `UNKNOWN`. */
+const NOT_A_PROGRAM = ['UNKNOWN', 'EFTYPE']
+
+function checkClaudeBin(deps: ProcessDeps): string {
+  const onPath = /[\\/]/.test(deps.claudeBin) ? '' : " and that it is on the runner's PATH"
+  return `Check CLAUDE_BIN in the runner's environment${onPath}, then Resume`
+}
+
+function syncOutput(error: unknown, deps: ProcessDeps): string {
+  const code = codeOf(error)
+  const hint =
+    code !== undefined && NOT_A_PROGRAM.includes(code)
+      ? checkClaudeBin(deps)
+      : 'Resume will retry the same arguments'
+  return [messageOf(error), code, hint].filter((line) => line !== undefined).join('\n')
 }
 
 function asyncOutput(error: NodeJS.ErrnoException, input: ProcessInput, deps: ProcessDeps): string {
@@ -178,8 +189,7 @@ function asyncOutput(error: NodeJS.ErrnoException, input: ProcessInput, deps: Pr
     if (!existsSync(input.worktree)) {
       hint = `The run's worktree is missing: ${input.worktree}. Check the run, then Resume`
     } else {
-      const onPath = /[\\/]/.test(deps.claudeBin) ? '' : " and that it is on the runner's PATH"
-      hint = `Check CLAUDE_BIN in the runner's environment${onPath}, then Resume`
+      hint = checkClaudeBin(deps)
     }
   } else {
     hint = 'Resume starts the process again'
@@ -250,7 +260,7 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
       windowsHide: true,
     })
   } catch (error) {
-    throw new StartFailure(deps.claudeBin, syncOutput(error))
+    throw new StartFailure(deps.claudeBin, syncOutput(error, deps))
   }
   rmSync(markerPath, { force: true })
   // Attached before the first write: a process that has exited, or never started, makes a write
