@@ -298,6 +298,21 @@ const VERIFIER_TEST_RULES: { rule: string; clause: string }[] = [
     clause:
       'neither <test_output> nor `test-output.txt` counts as not run, so run the named test yourself',
   },
+  {
+    rule: 'an unchanged step line with the tests_since commit counts as run and passed',
+    clause:
+      'A step whose `→` line is absent counts as run and passed when the test output holds the line `<step name>: unchanged since <sha>, passed there` and `<sha>` equals the commit of `<tests_since>`',
+  },
+  {
+    rule: 'an unchanged step line with another commit or no tests_since counts as not run',
+    clause:
+      'Such a line with any other commit, or with no `<tests_since>` element, counts as not run',
+  },
+  {
+    rule: 'tests of an unchanged suite are not named as flaky',
+    clause:
+      'Tests whose suite is unchanged are not named as flaky, since that round did not run them',
+  },
   { rule: 'why a step line may be cut', clause: 'the runner keeps only the last 64 KiB' },
   {
     rule: 'a test is run only when its suite did not run or it failed or flaked',
