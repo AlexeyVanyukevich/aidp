@@ -21,7 +21,7 @@ export interface TestRun {
 export async function runTestCommand(
   command: string,
   cwd: string,
-  options: { timeoutMs: number; maxBytes?: number },
+  options: { timeoutMs: number; maxBytes?: number; env?: Record<string, string> },
 ): Promise<TestRun> {
   const maxBytes = options.maxBytes ?? 65_536
   const started = Date.now()
@@ -41,7 +41,7 @@ export async function runTestCommand(
   return new Promise((resolve) => {
     const child = spawn('sh', ['-c', command], {
       cwd,
-      env: { ...childEnv(process.env), BOARD_HOME: home },
+      env: { ...childEnv(process.env), ...options.env, BOARD_HOME: home },
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     })
