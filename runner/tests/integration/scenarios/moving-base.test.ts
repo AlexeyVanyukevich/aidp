@@ -17,6 +17,7 @@ import {
   state,
   target,
 } from './harness.js'
+import { shellPath } from '../../fake/programs.js'
 
 useScenarioBoard(import.meta.filename)
 
@@ -27,9 +28,9 @@ describe('a base that moves during the run', () => {
     const script = join(mkdtempSync(join(tmpdir(), 'mover-')), 'push.sh')
     writeFileSync(
       script,
-      `set -e\ncd ${target.repo}\necho moved > ${file}\ngit add -A\ngit commit -q -m "base adds ${file}"\ngit push -q origin HEAD:main\n`,
+      `set -e\ncd '${shellPath(target.repo)}'\necho moved > ${file}\ngit add -A\ngit commit -q -m "base adds ${file}"\ngit push -q origin HEAD:main\n`,
     )
-    return { bash: `sh ${script}` }
+    return { bash: `sh '${shellPath(script)}'` }
   }
   const runDirOf = async (f: { home: string }, taskId: string) => {
     const [run] = await runs(taskId)

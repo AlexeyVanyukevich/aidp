@@ -12,6 +12,7 @@ import { Daemon } from '../../../src/daemon.js'
 import { type KeepAwake } from '../../../src/keep-awake.js'
 import { loadRunnerConfig } from '../../../src/config.js'
 import { pushToMain, targetRepository, useTestGitIdentity } from '../target-repo.js'
+import { endTree, nodeHost, STOP_REQUEST } from '@board/platform'
 import { fakeClaude, fakeGh } from '../../fake/programs.js'
 import { TEMPLATE_DATABASE } from '../../scenario-database.js'
 
@@ -119,6 +120,8 @@ async function copyTemplate(maintenance: Kysely<Database>, name: string): Promis
     }
   }
 }
+
+export const WINDOWS = process.platform === 'win32'
 
 export const RUNNER_KEY = 'r'.repeat(40)
 
@@ -261,23 +264,36 @@ export function fleet(script: object, env: Record<string, string> = {}) {
     daemonWith: (env: Record<string, string>, overrides: ConstructorParameters<typeof Daemon>[1]) =>
       new Daemon(loadRunnerConfig({ ...vars, ...env }), { keepAwake: NO_HOLD, ...overrides }),
     child: () => {
-      // Its own process group: board-cli runs the daemon under tsx, as a child process, and a
-      // runner dies only when the whole group does.
+      // Its own process group off Windows: board-cli runs the daemon under tsx, as a child
+      // process, and a runner dies only when the whole group does. Windows has no groups, and a
+      // detached child there gets a console of its own.
       const child = spawn(process.execPath, [BOARD_CLI, 'daemon'], {
         env: { ...process.env, ...vars, CLAIM_WAIT_MS: '200' },
         stdio: process.env.SCENARIO_DEBUG ? 'inherit' : 'ignore',
-        detached: true,
+        detached: !WINDOWS,
+        windowsHide: true,
       })
       children.push(child)
       return {
         // A stop goes to the wrapper alone, as `./run stop` sends it, and the daemon stops its own
         // children. The same signal to the whole group also kills the fake agent under the daemon,
         // and a loaded machine shows the daemon seeing that death before the stop.
-        kill: (signal: NodeJS.Signals) =>
-          process.kill(signal === 'SIGTERM' ? child.pid! : -child.pid!, signal),
-        // The whole group, not its first process: the wrapper shell can exit on SIGTERM before
-        // the daemon under it has blocked or failed its run, which a loaded machine shows.
+        /** Asks the runner to stop as an owner does: SIGTERM to the wrapper, or its stop file on Windows. */
+        stop: () =>
+          WINDOWS
+            ? writeFileSync(join(vars.BOARD_HOME!, STOP_REQUEST), '')
+            : process.kill(child.pid!, 'SIGTERM'),
+        /** Ends the runner at once, as a crash does. */
+        crash: () => killDaemon(child),
+        // Off Windows the whole group, not its first process: the wrapper can exit on SIGTERM
+        // before the daemon under it has blocked or failed its run, which a loaded machine shows.
+        // On Windows the wrapper waits for its daemon, so its own exit is the end.
         exited: async () => {
+          if (WINDOWS) {
+            if (child.exitCode !== null || child.signalCode !== null) return
+            await new Promise((done) => child.once('exit', done))
+            return
+          }
           for (;;) {
             try {
               process.kill(-child.pid!, 0)
@@ -297,14 +313,24 @@ export function fleet(script: object, env: Record<string, string> = {}) {
           (l) =>
             JSON.parse(l) as { agent: string; resumed?: boolean; prompt?: string; denied?: string },
         ),
-    stopAll: () =>
-      children.forEach((c) => {
-        try {
-          process.kill(-c.pid!, 'SIGKILL')
-        } catch {
-          // Already gone.
-        }
-      }),
+    stopAll: () => Promise.all(children.map(killDaemon)),
+  }
+}
+
+/**
+ * Ends a daemon's process and all it started, with no grace: SIGKILL to its group off Windows,
+ * its tree on Windows. One already gone is left alone.
+ */
+async function killDaemon(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return
+  if (WINDOWS) {
+    await endTree(child.pid!, { platform: process.platform, host: nodeHost, graceMs: 0 })
+    return
+  }
+  try {
+    process.kill(-child.pid!, 'SIGKILL')
+  } catch {
+    // Already gone.
   }
 }
 

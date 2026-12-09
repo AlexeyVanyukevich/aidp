@@ -24,6 +24,7 @@ import {
   state,
   task,
 } from './harness.js'
+import { shellPath } from '../../fake/programs.js'
 
 useScenarioBoard(import.meta.filename)
 
@@ -73,7 +74,7 @@ describe('the setup command', () => {
 
   it('blocks the run in prepare when it fails, and runs again on Resume', async () => {
     const flag = join(mkdtempSync(join(tmpdir(), 'flag-')), 'fixed')
-    await setSetup(`[ -f ${flag} ] && exit 0; echo boom-line; exit 1`)
+    await setSetup(`[ -f '${shellPath(flag)}' ] && exit 0; echo boom-line; exit 1`)
     const taskId = await approvedTask()
     const f = fleet({
       planner: [[{ tool: 'save_plan', args: PLAN }]],

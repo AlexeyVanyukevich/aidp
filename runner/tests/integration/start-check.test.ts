@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished } from 'vitest'
+import { endTree, nodeHost } from '@board/platform'
 import { CLI_PATH } from '../../src/self.js'
 import { fakeClaude, fakeGh } from '../fake/programs.js'
 
@@ -85,13 +86,21 @@ describe('the start check', () => {
       for (const key of Object.keys(env)) if (env[key] === undefined) delete env[key]
       const result = await new Promise<{ status: number | null; stdout: string; stderr: string }>(
         (done) => {
-          // Its own process group, so that a daemon which got past the check, and is now retrying
-          // the recording server's 500s, dies with the test instead of outliving it.
+          // Its own process group off Windows, and its tree on Windows, so that a daemon which got
+          // past the check, and is now retrying the recording server's 500s, dies with the test
+          // instead of outliving it.
+          const windows = process.platform === 'win32'
           const child = spawn(process.execPath, [CLI_PATH, 'daemon'], {
             env: env as NodeJS.ProcessEnv,
-            detached: true,
+            detached: !windows,
+            windowsHide: true,
           })
-          onTestFinished(() => {
+          onTestFinished(async () => {
+            if (child.exitCode !== null || child.signalCode !== null) return
+            if (windows) {
+              await endTree(child.pid!, { platform: 'win32', host: nodeHost, graceMs: 0 })
+              return
+            }
             try {
               process.kill(-child.pid!, 'SIGKILL')
             } catch {

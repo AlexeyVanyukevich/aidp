@@ -24,6 +24,7 @@ import {
   task,
   until,
 } from './harness.js'
+import { shellPath } from '../../fake/programs.js'
 
 useScenarioBoard(import.meta.filename)
 
@@ -136,7 +137,7 @@ describe('a spec run end to end', () => {
     const flag = join(mkdtempSync(join(tmpdir(), 'flag-')), 'block')
     await db
       .updateTable('projects')
-      .set({ setup_command: `[ ! -f ${flag} ]` })
+      .set({ setup_command: `[ ! -f '${shellPath(flag)}' ]` })
       .execute()
     const [pay] = await db.selectFrom('projects').select('id').where('key', '=', 'PAY').execute()
     const link = async (key: string, note: string) => {
@@ -237,7 +238,7 @@ describe('a spec run end to end', () => {
     const child = f.child()
     await until(async () => (await runs(taskId))[0]?.current_phase === 'spec', 'the Spec phase')
     await new Promise((done) => setTimeout(done, 1_000))
-    child.kill('SIGTERM')
+    child.stop()
     await child.exited()
     expect(await task(taskId)).toMatchObject({
       state: 'blocked',
@@ -248,6 +249,6 @@ describe('a spec run end to end', () => {
     expect(await f.daemon().runOnce()).toBe('drafted')
     expect(await state(taskId)).toBe('spec_review')
     expect((await runs(taskId))[0]!.phases).toHaveLength(1)
-    f.stopAll()
+    await f.stopAll()
   })
 })

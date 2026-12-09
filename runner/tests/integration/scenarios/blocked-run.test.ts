@@ -67,7 +67,7 @@ describe('a run that is blocked', () => {
     const child = f.child()
     await until(async () => (await runs(taskId))[0]?.current_phase === 'build', 'Build to start')
     await new Promise((done) => setTimeout(done, 1_000)) // the fake is sleeping in Build
-    child.kill('SIGKILL')
+    await child.crash()
     await child.exited()
 
     // The sweeper, on a clock 100 s ahead: the runner's last heartbeat is past the limit.
@@ -82,7 +82,7 @@ describe('a run that is blocked', () => {
     expect(await f.daemon().runOnce()).toBe('review')
     const builders = f.calls().filter((c) => c.agent === 'builder')
     expect(builders.map((c) => c.resumed)).toEqual([false, true])
-    f.stopAll()
+    await f.stopAll()
   })
 
   it('blocks a run when its daemon is stopped, and finishes it on Resume', async () => {
@@ -95,7 +95,7 @@ describe('a run that is blocked', () => {
     const child = f.child()
     await until(async () => (await runs(taskId))[0]?.current_phase === 'verify', 'Verify to start')
     await new Promise((done) => setTimeout(done, 1_000))
-    child.kill('SIGTERM')
+    child.stop()
     await child.exited()
     expect(await task(taskId)).toMatchObject({
       state: 'blocked',
@@ -104,6 +104,6 @@ describe('a run that is blocked', () => {
 
     await api('POST', `/api/tasks/${taskId}/actions/resume`)
     expect(await f.daemon().runOnce()).toBe('review')
-    f.stopAll()
+    await f.stopAll()
   })
 })

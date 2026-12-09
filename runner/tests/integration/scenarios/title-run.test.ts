@@ -117,7 +117,7 @@ describe('a title run end to end', () => {
     const child = f.child()
     await until(async () => (await titleRunOf(taskId)).current_phase === 'title', 'the Title phase')
     await new Promise((done) => setTimeout(done, 1_000))
-    child.kill('SIGTERM')
+    child.stop()
     await child.exited()
     expect(await titleRunOf(taskId)).toMatchObject({
       status: 'failed',
@@ -125,6 +125,6 @@ describe('a title run end to end', () => {
       phases: [{ name: 'title', status: 'failed', interrupted: true }],
     })
     expect((await titleTask(taskId)).state).toBe('backlog')
-    f.stopAll()
+    await f.stopAll()
   })
 })

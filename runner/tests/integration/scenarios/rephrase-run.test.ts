@@ -133,7 +133,7 @@ describe('a rephrase run end to end', () => {
       'the Rephrase phase',
     )
     await new Promise((done) => setTimeout(done, 1_000))
-    child.kill('SIGTERM')
+    child.stop()
     await child.exited()
     expect(await rephraseRunOf(taskId)).toMatchObject({
       status: 'failed',
@@ -141,6 +141,6 @@ describe('a rephrase run end to end', () => {
       phases: [{ name: 'rephrase', status: 'failed', interrupted: true }],
     })
     expect((await rephraseTask(taskId)).state).toBe('backlog')
-    f.stopAll()
+    await f.stopAll()
   })
 })

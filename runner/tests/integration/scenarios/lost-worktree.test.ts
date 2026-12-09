@@ -24,6 +24,7 @@ import {
   target,
   task,
 } from './harness.js'
+import { shellPath } from '../../fake/programs.js'
 
 useScenarioBoard(import.meta.filename)
 
@@ -106,7 +107,7 @@ describe('a run whose worktree is lost while it waits', () => {
 
   it('AC25: a spec run gets a detached worktree of origin/main again and goes on', async () => {
     const flag = join(mkdtempSync(join(tmpdir(), 'flag-')), 'broken')
-    await setSetup(`[ ! -f ${flag} ]`)
+    await setSetup(`[ ! -f '${shellPath(flag)}' ]`)
     const taskId = await draftingTask()
     const f = fleet({ 'spec-writer': [[QUESTIONS], [SAVE]] })
     expect(await f.daemon().runOnce()).toBe('released')
@@ -147,6 +148,6 @@ describe('a run whose worktree is lost while it waits', () => {
     rmSync(flag)
     await api('POST', `/api/tasks/${taskId}/actions/resume`)
     expect(await f.daemon().runOnce()).toBe('drafted')
-    f.stopAll()
+    await f.stopAll()
   })
 })
