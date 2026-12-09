@@ -130,6 +130,12 @@ const CASES: Case[] = [
   },
 ]
 
+/** The runner's own environment may hold BOARD_TESTS_PASSED_AT: these cases never inherit it. */
+function cleanEnv(): NodeJS.ProcessEnv {
+  const { BOARD_TESTS_PASSED_AT: _passedAt, ...rest } = process.env
+  return rest
+}
+
 function exec(scenario: Scenario, env: Record<string, string>) {
   const script = `
     source "${RUN}"
@@ -164,7 +170,7 @@ function exec(scenario: Scenario, env: Record<string, string>) {
   return spawnSync('bash', ['-c', script], {
     encoding: 'utf8',
     cwd: ROOT,
-    env: { ...process.env, ...env },
+    env: { ...cleanEnv(), ...env },
   })
 }
 
