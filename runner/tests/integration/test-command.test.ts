@@ -44,6 +44,22 @@ describe('runTestCommand', () => {
     const lines = (output: string) => output.split('\n')
     const homeOf = (output: string) => output.trim()
 
+    it.each([
+      {
+        name: 'an extra variable is passed',
+        extra: { BOARD_TESTS_PASSED_AT: 'abc123' },
+        seen: 'abc123',
+      },
+      { name: 'an inherited one is dropped', extra: undefined, seen: '' },
+    ])('BOARD_TESTS_PASSED_AT: $name', async ({ extra, seen }) => {
+      process.env.BOARD_TESTS_PASSED_AT = 'inherited'
+      const run = await runTestCommand('echo "[$BOARD_TESTS_PASSED_AT]"', tmpdir(), {
+        timeoutMs: 10_000,
+        ...(extra === undefined ? {} : { env: extra }),
+      })
+      expect(run.output).toBe(`[${seen}]\n`)
+    })
+
     it('strips the board variables, keeps the rest and gives a temporary BOARD_HOME', async () => {
       Object.assign(process.env, {
         RUNNER_KEY: 'k',
