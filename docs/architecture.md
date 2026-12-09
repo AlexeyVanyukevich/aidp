@@ -842,6 +842,28 @@ does not allow, it asks with `out_of_plan`, naming that file and every file the 
 with its result and each it could not run, with the reason. The run's `settings.json` still sets
 no `env`, so the Bash limit stays at Claude Code's.
 
+**The steps limited to what changed.** When `BOARD_TESTS_PASSED_AT` is set and not empty, `./run
+test`, `./run check` and `./run check:all` run only the steps the paths changed since that commit
+reach; unset or empty, they run every step and print what they always did. The outermost
+scenario chooses once, after the preflight, and prints one line: `Checking everything: commit
+<sha> is not in this repository` when `git cat-file -e <sha>^{commit}` fails; otherwise it lists
+the paths with `git diff --name-only --no-renames <sha> HEAD` and prints `Checking everything:
+<path> is outside the path map` for the first path no rule names, or `Checking only what changed
+since <sha>`. The first rule that matches a path decides: a path under `docs/` or a root `*.md`
+file reaches Formatting; `server/**` reaches Types (server), the server suite, Types (runner), the
+runner suite and Formatting, and the journeys unless under `server/tests/unit/` or
+`server/tests/integration/`; `runner/**` reaches Types (runner), the runner suite and Formatting,
+and the journeys unless under `runner/tests/unit/` or `runner/tests/integration/`; `web/**`
+reaches Types (web), Lint, the web suite and Formatting, and the journeys unless under
+`web/tests/`; `tests/ui/**` and `playwright.config.ts` reach the journeys and Formatting. Any
+other path, every path under `.claude/` included, is outside the map, so a stale map costs time
+and never a missed failure. A step no path reaches prints one line, `<step name>: unchanged since
+<sha>, passed there`, in its place, and runs nothing; with no changed path every step is
+unchanged. A group header (`→ Types`, `→ Tests`) and a step's own `→` line print only when a
+step under them runs, and `runner/scripts/flaky-journeys.ts` runs only when the journeys do.
+`Everything is clean`, `Failed steps:` and the exit code concern the steps that ran. `./run test`
+on its own chooses among its three suites.
+
 **What the verifier counts as a test having run.** A passing test command is evidence for a test
 inside a suite it runs, once the branch's files show the test exists, whether or not the diff
 changes it; the verifier reads which suites ran from the step lines in the test output
@@ -852,6 +874,13 @@ itself only when its suite did not run or the output shows it failing or flaky, 
 that test, citing the command and the output lines; a green command is never evidence for a test
 it does not run. A test it must run and cannot gets fail, with evidence starting `not run:`. Its
 summary names every test the output marks flaky.
+
+When the test command was given a commit, the Verify handoff holds `<tests_since commit="<sha>"/>`
+just before `<test_output>`; with none, no such element. A step whose `→` line is absent counts
+as run and passed when the output holds `<step name>: unchanged since <sha>, passed there` and
+`<sha>` is the `<tests_since>` commit, so a passing command is evidence for a test in that suite.
+The same line with another commit, or with no `<tests_since>`, counts as not run, and tests of an
+unchanged suite are not named as flaky.
 
 **What the verifier counts as a test proving a criterion.** A test is evidence for a criterion
 only when it would fail if the criterion's Then did not hold in the case the test sets up. A test
@@ -944,7 +973,7 @@ summaries.
 `claude` sessions do not receive `RUNNER_KEY`, `DATABASE_URL`, `PORT` or any variable starting
 with `BOARD_`. A session keeps only the nine run variables the runner sets for it: `BOARD_URL`,
 `BOARD_RUN_TOKEN`, `BOARD_RUN_ID`, `BOARD_PHASE_ID`, `BOARD_PHASE`, `BOARD_AGENT`,
-`BOARD_RUN_DIR`, `BOARD_WORKTREE` and `BOARD_RUNNER_CODE` (the runner's code fingerprint, below). The setup command and the test command each get their own
+`BOARD_RUN_DIR`, `BOARD_WORKTREE` and `BOARD_RUNNER_CODE` (the runner's code fingerprint, below). The test command alone may also get `BOARD_TESTS_PASSED_AT`, the commit it last passed on in this run (see the test command's result), which `runTestCommand` takes as an extra option; the setup command never does. The setup command and the test command each get their own
 temporary `BOARD_HOME`, a fresh `aidp-command-*` directory under the OS temporary directory,
 deleted before `runTestCommand` resolves (after exit, non-zero exit and timeout alike; a failed
 removal is ignored). When that directory cannot be made, the command does not run: the result has
@@ -1770,7 +1799,15 @@ result. The same applies when the test command runs inside a Verify started afre
 The event's payload holds `exit_code`, `timed_out`, `truncated`, `output_tail` (the output's last
 4,096 characters) and `output`: the whole text the runner writes to `test-output.txt` in that call
 (the `exit code:` line, a `[output cut to its end]` line when cut, then the output the runner
-kept, at most 65,536 bytes).
+kept, at most 65,536 bytes), and `passed_at`: the commit the run was given in
+`BOARD_TESTS_PASSED_AT`, or null.
+
+Each time the command exits 0 without timing out, the runner writes the worktree's HEAD at that
+run to `tests-passed.txt` in the run directory; a run that fails, times out or does not run
+leaves the file as it was. While the file exists the next run of the command, in a later round
+or a Verify started afresh after a resume, is given its commit as `BOARD_TESTS_PASSED_AT`, set
+on the test command only; without the file the variable is absent. A run that continues a
+reviewed run has its own run directory, so its first round has no file and runs in full.
 
 - Passed: the run goes on to Verify.
 - Failed on attempt 1 or 2: no verifier starts. The runner writes `test-command-report.md` (the
