@@ -25,6 +25,7 @@ import {
 import {
   BASE_CONFLICT_REPORT,
   GATE_HEAD,
+  TESTS_PASSED,
   GATE_REPORT,
   TEST_COMMAND_REPORT,
   type ApprovedMigration,
@@ -154,6 +155,8 @@ export async function carryOut(
   /** A plan a Re-run copied into this run: no planner starts, and Build works from it. */
   const kept = run.kept_plan ?? null
   let testOutput: string | undefined
+  /** The commit the run that made `testOutput` was given, or null. */
+  let testsSince: string | null = null
 
   const getRun = async () => await deps.api.getRun(run.id)
   const artifact = async (kind: 'plan' | 'verify_report', by: { phaseId?: string; id?: string }) =>
@@ -234,9 +237,14 @@ export async function carryOut(
     await steps.undoUncommitted(project.base_branch, 'builders')
     // What the test command itself writes is the runner's doing, not the builder's.
     const before = await uncommitted()
+    const passedFile = join(runDir, TESTS_PASSED)
+    const passedAt = existsSync(passedFile) ? readFileSync(passedFile, 'utf8').trim() : ''
+    const head = await deps.git.head(worktree)
     const result = await deps.runTests(project.test_command, worktree, {
       timeoutMs: deps.config.testTimeoutMs,
+      ...(passedAt === '' ? {} : { env: { BOARD_TESTS_PASSED_AT: passedAt } }),
     })
+    if (classifyTestRun(result) === 'passed') writeFileSync(passedFile, head)
     const made = newlyChanged(before, await uncommitted())
     writeExcluded(runDir, [...new Set([...readExcluded(runDir), ...made])])
     const text = `exit code: ${result.timedOut ? 'killed after timeout' : String(result.exitCode)}\n${result.truncated ? '[output cut to its end]\n' : ''}${result.output}`
@@ -252,6 +260,7 @@ export async function carryOut(
             exit_code: result.exitCode,
             timed_out: result.timedOut,
             truncated: result.truncated,
+            passed_at: passedAt === '' ? null : passedAt,
             output_tail: result.output.slice(-4_096),
             output: text,
           },
@@ -259,6 +268,7 @@ export async function carryOut(
       ),
     ])
     testOutput = text
+    testsSince = passedAt === '' ? null : passedAt
     writeFileSync(join(runDir, TEST_OUTPUT_FILE), text)
     return result
   }
@@ -425,6 +435,7 @@ export async function carryOut(
       ...(note === '' ? {} : { note }),
       plan: plan.body_md,
       testOutput: { text: output, path: resolve(runDir, TEST_OUTPUT_FILE) },
+      ...(testsSince === null ? {} : { testsSince }),
       diff: { text: diff, path: resolve(runDir, VERIFY_DIFF_FILE) },
       // Verify relies only on the answers given on the version it checks.
       planAnswers: (run.plan_answers ?? []).filter(
