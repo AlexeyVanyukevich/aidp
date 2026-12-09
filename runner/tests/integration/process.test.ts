@@ -12,6 +12,7 @@ import { CODE_MOVED_MARKER, prepareRunDir, writeExcluded } from '../../src/phase
 import { realExec, type Exec } from '../../src/exec.js'
 import { targetRepository, useTestGitIdentity } from './target-repo.js'
 import { EventSink } from '../../src/sink.js'
+import { fakeProgram, scriptProgram } from '../fake/programs.js'
 
 // A pass-through: the real spawn, unless a test sets an override (reset after each test).
 const mocked = vi.hoisted(() => ({ override: null as null | ((...args: unknown[]) => unknown) }))
@@ -30,13 +31,22 @@ afterEach(() => {
   mocked.override = null
 })
 
-/** A shell script standing in for `claude`; `body` runs with the run directory in its env. */
-function standIn(body: string): string {
-  const path = join(mkdtempSync(join(tmpdir(), 'claude-')), 'claude')
-  writeFileSync(path, `#!/bin/sh\n${body}\n`)
-  chmodSync(path, 0o755)
-  return path
-}
+const WINDOWS = process.platform === 'win32'
+
+/** A node program standing in for `claude`: `source` is its ES module, run with the args given. */
+const nodeStandIn = (source: string): string =>
+  scriptProgram(mkdtempSync(join(tmpdir(), 'claude-')), 'claude', source)
+
+/** A stand-in whose `body` runs with `dir`, the run directory, and `writeFileSync` in scope. */
+const standIn = (body: string): string =>
+  nodeStandIn(
+    `import { writeFileSync } from 'node:fs'\nconst dir = process.env.BOARD_RUN_DIR\n${body}\n`,
+  )
+
+/** What the stand-ins do. An empty body exits 0 at once without reading stdin. */
+const EXITS = ''
+const SLEEPS_30S = 'setTimeout(() => {}, 30_000)'
+const PAUSES = "writeFileSync(dir + '/paused', '')"
 
 const TIMING = { pauseGraceMs: 200, stopGraceMs: 300, markerPollMs: 20 }
 
@@ -80,7 +90,7 @@ const alive = (pid: number) => {
 describe('runProcess', () => {
   it('AC1: puts the worktree in the env as BOARD_WORKTREE', async () => {
     const { runDir, input, deps } = setUp(
-      'printf %s "$BOARD_WORKTREE" > "$BOARD_RUN_DIR/worktree.txt"',
+      "writeFileSync(dir + '/worktree.txt', process.env.BOARD_WORKTREE ?? '')",
     )
     await runProcess(input, deps)
     expect(readFileSync(join(runDir, 'worktree.txt'), 'utf8')).toBe(input.worktree)
@@ -95,7 +105,9 @@ describe('runProcess', () => {
       BOARD_HOME: '/the/real/home',
     })
     try {
-      const { runDir, input, deps } = setUp('env > "$BOARD_RUN_DIR/env.txt"')
+      const { runDir, input, deps } = setUp(
+        "writeFileSync(dir + '/env.txt', Object.entries(process.env).map(([k, v]) => k + '=' + v).join('\\n'))",
+      )
       await runProcess(input, deps)
       const lines = readFileSync(join(runDir, 'env.txt'), 'utf8').split('\n')
       for (const name of ['RUNNER_KEY=', 'DATABASE_URL=', 'PORT=', 'BOARD_HOME=']) {
@@ -163,7 +175,13 @@ describe('runProcess', () => {
       },
     ]
     it.each(rows)('$name', async ({ resume, marker, prompt, expected }) => {
-      const { runDir, input, deps } = setUp('head -n 1 > "$BOARD_RUN_DIR/prompt.txt"')
+      const { runDir, input, deps } = setUp(
+        "import { createInterface } from 'node:readline'\n" +
+          "createInterface({ input: process.stdin }).once('line', (line) => {\n" +
+          "  writeFileSync(dir + '/prompt.txt', line)\n" +
+          '  process.exit(0)\n' +
+          '})',
+      )
       if (marker) writeFileSync(join(runDir, CODE_MOVED_MARKER), '')
       await runProcess({ ...input, resume, prompt }, deps)
       const line = JSON.parse(readFileSync(join(runDir, 'prompt.txt'), 'utf8')) as {
@@ -175,7 +193,7 @@ describe('runProcess', () => {
   })
 
   it('keeps a pid file while the process runs, and removes it after', async () => {
-    const { input, deps, pidFile } = setUp('sleep 0.4')
+    const { input, deps, pidFile } = setUp('setTimeout(() => {}, 400)')
     const running = runProcess(input, deps)
     await new Promise((done) => setTimeout(done, 150))
     expect(existsSync(pidFile)).toBe(true)
@@ -185,7 +203,7 @@ describe('runProcess', () => {
   })
 
   it('ends a process that keeps going after the pause, once its grace is over', async () => {
-    const { input, deps } = setUp('touch "$BOARD_RUN_DIR/paused"\nexec sleep 30')
+    const { input, deps } = setUp(`${PAUSES}\n${SLEEPS_30S}`)
     const started = Date.now()
     const result = await runProcess(input, deps)
     expect(result).toMatchObject({ stopped: 'paused', interrupted: true })
@@ -194,12 +212,12 @@ describe('runProcess', () => {
   })
 
   it('lets a process that pauses and ends its turn end by itself', async () => {
-    const { input, deps } = setUp('touch "$BOARD_RUN_DIR/paused"\nexit 0')
+    const { input, deps } = setUp(PAUSES)
     expect(await runProcess(input, deps)).toMatchObject({ stopped: 'paused', interrupted: false })
   })
 
   it('pauses on the heartbeat’s word when no marker comes', async () => {
-    const { input, deps } = setUp('exec sleep 30')
+    const { input, deps } = setUp(SLEEPS_30S)
     let asked = false
     setTimeout(() => (asked = true), 100)
     const result = await runProcess(input, { ...deps, pauseRequested: () => asked })
@@ -213,7 +231,7 @@ describe('runProcess', () => {
   ] as const)(
     'AC3: stops for $name with one interrupt and no signal, keeping the result’s totals',
     async ({ stopped, how }) => {
-      const { input, deps, runDir } = setUp('')
+      const { input, deps, runDir } = setUp(EXITS)
       const controller = new AbortController()
       const running = runProcess(input, {
         ...deps,
@@ -234,7 +252,7 @@ describe('runProcess', () => {
   )
 
   it('AC4: ends a process that ignores the interrupt, and its child, once the grace is over', async () => {
-    const { input, deps, runDir } = setUp('')
+    const { input, deps, runDir } = setUp(EXITS)
     const controller = new AbortController()
     const running = runProcess(input, {
       ...deps,
@@ -259,7 +277,7 @@ describe('runProcess', () => {
     { name: 'a cancel', how: 'signal' },
     { name: 'the daemon stopping', how: 'shutdown' },
   ] as const)('sends no interrupt for $name after the result', async ({ how }) => {
-    const { input, deps, runDir } = setUp('')
+    const { input, deps, runDir } = setUp(EXITS)
     const controller = new AbortController()
     const uncaught: unknown[] = []
     const record = (error: unknown) => uncaught.push(error)
@@ -285,16 +303,24 @@ describe('runProcess', () => {
   })
 
   it('removes a marker left from before, so a resumed process is not paused at once', async () => {
-    const { input, deps, runDir } = setUp('exit 0')
+    const { input, deps, runDir } = setUp(EXITS)
     writeFileSync(join(runDir, 'paused'), '')
     expect(await runProcess({ ...input, resume: true }, deps)).toMatchObject({ stopped: 'no' })
   })
 
   it('ends a process its pid file names, when it is a claude process, before starting', async () => {
-    const { input, deps, pidFile } = setUp('exit 0')
-    const leftover = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', 'claude'], {
-      stdio: 'ignore',
-    })
+    const { input, deps, pidFile } = setUp(EXITS)
+    // The runner knows its claude by the program's name on Windows, by the command line elsewhere.
+    const sleeps = ['-e', 'setTimeout(() => {}, 30000)']
+    const leftover = WINDOWS
+      ? spawn(
+          fakeProgram(mkdtempSync(join(tmpdir(), 'claude-')), 'claude', process.execPath, sleeps),
+          [],
+          {
+            stdio: 'ignore',
+          },
+        )
+      : spawn(process.execPath, [...sleeps, 'claude'], { stdio: 'ignore' })
     writeFileSync(pidFile, String(leftover.pid))
     await runProcess(input, deps)
     await new Promise((done) => setTimeout(done, 100))
@@ -302,21 +328,16 @@ describe('runProcess', () => {
   })
 
   it('leaves alone a process its pid file names that is not claude', async () => {
-    const { input, deps, pidFile } = setUp('exit 0')
-    const unrelated = spawn('sleep', ['30'], { stdio: 'ignore' })
+    const { input, deps, pidFile } = setUp(EXITS)
+    const unrelated = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], {
+      stdio: 'ignore',
+    })
     writeFileSync(pidFile, String(unrelated.pid))
     await runProcess(input, deps)
     expect(alive(unrelated.pid!)).toBe(true)
     unrelated.kill('SIGKILL')
   })
 })
-
-/** A node program standing in for `claude`: `source` is its ES module, run with the args given. */
-function nodeStandIn(source: string): string {
-  const file = join(mkdtempSync(join(tmpdir(), 'claude-node-')), 'claude.mjs')
-  writeFileSync(file, source)
-  return standIn(`exec "${process.execPath}" "${file}" "$@"`)
-}
 
 const RESULT = JSON.stringify({
   type: 'result',
@@ -408,7 +429,7 @@ describe('runProcess and Claude Code’s stdin', () => {
     { name: 'a phase started', resume: false, flag: '--session-id' },
     { name: 'a phase resumed', resume: true, flag: '--resume' },
   ])('AC1: $name', async ({ resume, flag }) => {
-    const { runDir, input, deps } = setUp('')
+    const { runDir, input, deps } = setUp(EXITS)
     const result = await runProcess(
       { ...input, resume, prompt: '<task>the prompt</task>' },
       { ...deps, claudeBin: nodeStandIn(RECORDS) },
@@ -432,10 +453,10 @@ describe('runProcess and Claude Code’s stdin', () => {
 
   // The approval note's first point: a write to a stdin that is gone is recorded, never thrown.
   it.each([
-    { name: 'a process that exits without reading stdin', body: 'exit 0' },
+    { name: 'a process that exits without reading stdin', body: EXITS },
     {
       name: 'a process that writes its result and exits before stdin is ended',
-      body: `printf '%s\\n' '${RESULT}'\nexit 0`,
+      body: `process.stdout.write(${JSON.stringify(RESULT)} + '\\n')`,
     },
   ])('$name ends as usual', async ({ body }) => {
     const { input, deps } = setUp(body)
@@ -472,6 +493,8 @@ function failingChild(code: string, errno: number): ChildProcess {
 
 interface StartRow {
   name: string
+  /** The one OS the row holds on, where the others cannot make its failure. */
+  only?: 'win32' | 'posix'
   claudeBin: () => string
   worktree: (fallback: string) => string
   spawnOverride?: () => ChildProcess
@@ -483,12 +506,18 @@ interface StartRow {
 
 const missingDir = () => join(tmpdir(), `absent-${crypto.randomUUID()}`)
 const notExecutable = () => {
-  const path = standIn('exit 0')
+  const path = standIn(EXITS)
   chmodSync(path, 0o644)
   return path
 }
+/** A `claude.exe` that is a text file, which Windows refuses to start. */
+const notAProgram = () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'claude-')), 'claude.exe')
+  writeFileSync(path, '#!/bin/sh\n')
+  return path
+}
 
-const START_ROWS: StartRow[] = [
+const ALL_START_ROWS: StartRow[] = [
   {
     name: 'absolute path missing',
     claudeBin: () => join(missingDir(), 'claude'),
@@ -509,7 +538,7 @@ const START_ROWS: StartRow[] = [
   },
   {
     name: 'worktree missing',
-    claudeBin: () => standIn('exit 0'),
+    claudeBin: () => standIn(EXITS),
     worktree: () => missingDir(),
     code: 'ENOENT',
     has: ['ENOENT', 'worktree is missing'],
@@ -518,10 +547,22 @@ const START_ROWS: StartRow[] = [
   },
   {
     name: 'not executable',
+    only: 'posix',
     claudeBin: notExecutable,
     worktree: (w) => w,
     code: 'EACCES',
     has: ['EACCES', 'CLAUDE_BIN'],
+    hasNot: ['PATH'],
+    endsWith: 'then Resume',
+  },
+  {
+    // Node throws at once, from spawn itself, rather than emitting the failure.
+    name: 'not a program',
+    only: 'win32',
+    claudeBin: notAProgram,
+    worktree: (w) => w,
+    code: 'UNKNOWN',
+    has: ['UNKNOWN', 'CLAUDE_BIN'],
     hasNot: ['PATH'],
     endsWith: 'then Resume',
   },
@@ -539,7 +580,7 @@ const START_ROWS: StartRow[] = [
     // The prompt goes to stdin (AIDP-265): a NUL fails the spawn only in an argument or the
     // working directory.
     name: 'NUL byte',
-    claudeBin: () => standIn('exit 0'),
+    claudeBin: () => standIn(EXITS),
     worktree: (w) => `${w}\0b`,
     code: 'ERR_INVALID_ARG_VALUE',
     has: ['ERR_INVALID_ARG_VALUE', 'Resume will retry the same arguments'],
@@ -547,10 +588,13 @@ const START_ROWS: StartRow[] = [
     endsWith: 'Resume will retry the same arguments',
   },
 ]
+const START_ROWS = ALL_START_ROWS.filter(
+  (row) => row.only === undefined || (row.only === 'win32') === WINDOWS,
+)
 
 describe('runProcess start failures', () => {
   it.each(START_ROWS)('AC1-6: $name', async (row) => {
-    const { input, deps } = setUp('exit 0')
+    const { input, deps } = setUp(EXITS)
     const claudeBin = row.claudeBin()
     if (row.spawnOverride) mocked.override = row.spawnOverride
     const uncaught: unknown[] = []
@@ -575,10 +619,10 @@ describe('runProcess start failures', () => {
     }
   })
 
-  it.each(START_ROWS.filter((row) => row.code === 'ENOENT' || row.code === 'EACCES').slice(0, 4))(
+  it.each(START_ROWS.filter((row) => ['ENOENT', 'EACCES', 'UNKNOWN'].includes(row.code)))(
     'AC7: sends nothing after rejecting, $name',
     async (row) => {
-      const { input, deps } = setUp('exit 0')
+      const { input, deps } = setUp(EXITS)
       const sent: unknown[] = []
       const sink = { send: async (events: unknown[]) => void sent.push(...events) }
       await expect(
@@ -594,7 +638,7 @@ describe('runProcess start failures', () => {
   )
 
   it('AC8: leaves no listener, timer or pid file behind', async () => {
-    const { input, deps, runDir, pidFile } = setUp('exit 0')
+    const { input, deps, runDir, pidFile } = setUp(EXITS)
     const signal = new AbortController().signal
     const shutdown = new AbortController().signal
     const timeouts = () =>
@@ -611,7 +655,7 @@ describe('runProcess start failures', () => {
   })
 
   it('AC9: logs an error after the start and still returns the exit code', async () => {
-    const { input, deps, runDir } = setUp('sleep 0.2')
+    const { input, deps, runDir } = setUp('setTimeout(() => {}, 200)')
     mocked.override = (...args) => {
       const child = (spawn as (...a: unknown[]) => ChildProcess)(...args)
       setTimeout(() => child.emit('error', new Error('late kill failure')), 50)

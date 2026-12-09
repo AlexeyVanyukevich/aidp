@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -17,17 +17,37 @@ import {
 import { StartFailure } from '../../src/phases/process.js'
 import { CODE_MOVED_MARKER, prepareRunDir } from '../../src/phases/run-dir.js'
 import { EventSink } from '../../src/sink.js'
+import { nodeProgram, scriptProgram } from '../fake/programs.js'
 
 const FIXTURE = join(import.meta.dirname, '../fixtures/stream/plain.ndjson')
 const REPLAY = join(import.meta.dirname, '../fake/stream-replay.ts')
-const TSX = join(import.meta.dirname, '../../../node_modules/.bin/tsx')
+const claudeDir = () => mkdtempSync(join(tmpdir(), 'claude-'))
 
-/** A shell script standing in for `claude`, passing its flags to the replay after its own. */
+/** The replay standing in for `claude`, given `extra`'s words as flags after its own. */
 function fakeClaude(extra: string): string {
-  const path = join(mkdtempSync(join(tmpdir(), 'claude-')), 'claude')
-  writeFileSync(path, `#!/bin/sh\nexec "${TSX}" "${REPLAY}" "${FIXTURE}" ${extra} "$@"\n`)
-  chmodSync(path, 0o755)
-  return path
+  const words = extra.split(' ').filter((word) => word !== '')
+  return nodeProgram(claudeDir(), 'claude', REPLAY, FIXTURE, ...words)
+}
+
+/**
+ * A stand-in that runs `first`, then the replay as its child, sharing its stdio and exit code.
+ * tsx's loader goes in as the URL Node resolves it to: a Windows path there is refused.
+ */
+function replayAfter(first: string): string {
+  const command = [process.execPath, '--import', import.meta.resolve('tsx'), REPLAY, FIXTURE]
+  return scriptProgram(
+    claudeDir(),
+    'claude',
+    [
+      "import { spawnSync } from 'node:child_process'",
+      "import { writeFileSync } from 'node:fs'",
+      first,
+      `const [node, ...args] = ${JSON.stringify(command)}`,
+      "const replay = spawnSync(node, [...args, ...process.argv.slice(2)], { stdio: 'inherit' })",
+      'process.exit(replay.status ?? 1)',
+      '',
+    ].join('\n'),
+  )
 }
 
 function recordingApi() {
@@ -175,12 +195,9 @@ describe('the sink’s token', () => {
       },
     } as unknown as BoardApi
     const envFile = join(runDir, 'env-token')
-    const claude = join(mkdtempSync(join(tmpdir(), 'claude-')), 'claude')
-    writeFileSync(
-      claude,
-      `#!/bin/sh\nprintf '%s' "$BOARD_RUN_TOKEN" > "${envFile}"\nexec "${TSX}" "${REPLAY}" "${FIXTURE}" "$@"\n`,
+    const claude = replayAfter(
+      `writeFileSync(${JSON.stringify(envFile)}, process.env.BOARD_RUN_TOKEN ?? '')`,
     )
-    chmodSync(claude, 0o755)
 
     await run(
       {
@@ -365,11 +382,7 @@ createInterface({ input: process.stdin })
     const runDir = mkdtempSync(join(tmpdir(), 'rundir-'))
     prepareRunDir(runDir)
     const { api } = recordingApi()
-    const file = join(mkdtempSync(join(tmpdir(), 'claude-node-')), 'claude.mjs')
-    writeFileSync(file, STOPPED_EARLY)
-    const claude = join(mkdtempSync(join(tmpdir(), 'claude-')), 'claude')
-    writeFileSync(claude, `#!/bin/sh\nexec "${process.execPath}" "${file}" "$@"\n`)
-    chmodSync(claude, 0o755)
+    const claude = scriptProgram(claudeDir(), 'claude', STOPPED_EARLY)
     const controller = new AbortController()
     controller.abort()
     const record: PhaseRecord = {
@@ -444,12 +457,7 @@ describe('a phase when the runner code moves', () => {
     prepareRunDir(runDir)
     const { api, events } = recordingApi()
     const spawned = join(runDir, 'spawned')
-    const claude = join(mkdtempSync(join(tmpdir(), 'claude-')), 'claude')
-    writeFileSync(
-      claude,
-      `#!/bin/sh\ntouch "${spawned}"\nexec "${TSX}" "${REPLAY}" "${FIXTURE}" "$@"\n`,
-    )
-    chmodSync(claude, 0o755)
+    const claude = replayAfter(`writeFileSync(${JSON.stringify(spawned)}, '')`)
     const input = {
       runId: '00000000-0000-4000-8000-000000000001',
       phase: 'plan' as const,
