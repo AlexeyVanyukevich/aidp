@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -18,13 +18,14 @@ function setup(onOrigin: string[], inTree: string[]) {
   for (const f of onOrigin) writeFileSync(join(origin, DIR, f), '')
   writeFileSync(join(origin, 'README'), '')
   git(origin, 'init', '-q', '-b', 'main')
+  git(origin, 'config', 'core.autocrlf', 'false')
   git(origin, '-c', 'user.name=t', '-c', 'user.email=t@t', 'add', '-A')
   git(origin, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'x')
   const work = join(root, 'work')
-  git(root, 'clone', '-q', origin, work)
+  git(root, 'clone', '-q', '-c', 'core.autocrlf=false', origin, work)
   git(work, 'rm', '-rq', '--cached', '.')
   mkdirSync(join(work, DIR), { recursive: true })
-  for (const f of onOrigin) execFileSync('rm', ['-f', join(work, DIR, f)])
+  for (const f of onOrigin) rmSync(join(work, DIR, f), { force: true })
   for (const f of inTree) writeFileSync(join(work, DIR, f), '')
   return work
 }
@@ -73,7 +74,7 @@ describe('reading a migration directory’s siblings', () => {
 
   it('compares with origin/<base> alone when the worktree directory is missing', () => {
     const work = setup(['004_setup_command.ts'], [])
-    execFileSync('rm', ['-rf', join(work, 'server')])
+    rmSync(join(work, 'server'), { recursive: true, force: true })
     expect(readMigrationSiblings(work, 'main', DIR)).toEqual(['004_setup_command.ts'])
   })
 

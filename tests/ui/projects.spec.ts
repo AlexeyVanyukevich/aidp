@@ -9,6 +9,7 @@ import { appUrl, expectAccessible, tabTo } from './helpers'
 function repository(): string {
   const path = mkdtempSync(join(tmpdir(), 'setup-repo-'))
   execFileSync('git', ['init', '-q', path])
+  execFileSync('git', ['-C', path, 'config', 'core.autocrlf', 'false'])
   execFileSync('git', ['-C', path, 'remote', 'add', 'origin', 'git@github.com:owner/setup.git'])
   return path
 }

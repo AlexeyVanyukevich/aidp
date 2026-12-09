@@ -5,6 +5,14 @@ import { dirname, join } from 'node:path'
 
 const git = (args: string[], cwd?: string) => execFileSync('git', args, { cwd, encoding: 'utf8' })
 
+/**
+ * A path as git writes it in `git worktree list`: with `/`, and in one case on Windows, where
+ * case does not matter. Give it `realpathSync.native`'s path, never the temp directory's short
+ * 8.3 form.
+ */
+export const asGitWrites = (path: string): string =>
+  process.platform === 'win32' ? path.replaceAll('\\', '/').toLowerCase() : path
+
 /** Commits made by the tests and by the fake agents need an identity on any machine. */
 export function useTestGitIdentity(): void {
   for (const [key, value] of Object.entries({
@@ -23,7 +31,7 @@ export function targetRepository(): { remote: string; repo: string } {
   const remote = join(root, 'remote.git')
   const repo = join(root, 'repo')
   git(['init', '-q', '--bare', '-b', 'main', remote])
-  git(['clone', '-q', remote, repo])
+  git(['clone', '-q', '-c', 'core.autocrlf=false', remote, repo])
   mkdirSync(join(repo, 'src'))
   writeFileSync(join(repo, 'src/retry.ts'), 'export const delays = []\n')
   git(['add', '-A'], repo)

@@ -1,13 +1,21 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { realExec } from '../../src/exec.js'
 import { Git, GitError } from '../../src/git.js'
 import { prepareLinked, readLinked, removeLinked, restoreLinked } from '../../src/linked.js'
 import { LOG_FILE, type LogContext } from '../../src/worktree-log.js'
-import { targetRepository, useTestGitIdentity } from './target-repo.js'
+import { asGitWrites, targetRepository, useTestGitIdentity } from './target-repo.js'
 
 const git = (args: string[], cwd?: string) => execFileSync('git', args, { cwd, encoding: 'utf8' })
 const subject = new Git(realExec, 'gh')
@@ -44,7 +52,9 @@ describe('linked checkouts', () => {
     expect(git(['rev-parse', 'HEAD'], checkout)).toBe(git(['rev-parse', 'origin/main'], zlc.repo))
     expect(git(['rev-parse', '--abbrev-ref', 'HEAD'], checkout).trim()).toBe('HEAD')
     expect(readLinked(runDir)).toEqual([{ ...link, path: checkout }])
-    expect(git(['worktree', 'list'], zlc.repo)).toContain(checkout)
+    expect(asGitWrites(git(['worktree', 'list'], zlc.repo))).toContain(
+      asGitWrites(realpathSync.native(checkout)),
+    )
     expect(git(['branch', '--list'], zlc.repo)).toBe(branches)
     expect(git(['rev-parse', 'HEAD'], zlc.repo)).toBe(head)
   })
@@ -64,14 +74,16 @@ describe('linked checkouts', () => {
   })
 
   it('removes the checkout and its directory, and git forgets it', async () => {
-    const { zlc, ctx, dir, runDir, link, checkout } = setup()
+    const { zlc, root, ctx, dir, runDir, link, checkout } = setup()
     await prepareLinked(subject, [link], dir, runDir, ctx)
 
     await removeLinked(subject, dir, runDir, ctx, 'run_end')
 
     expect(existsSync(checkout)).toBe(false)
     expect(existsSync(dir)).toBe(false)
-    expect(git(['worktree', 'list'], zlc.repo)).not.toContain(checkout)
+    // The checkout is gone, so its real path is the run's root's, with the rest of its path.
+    const gone = join(realpathSync.native(root), relative(root, checkout))
+    expect(asGitWrites(git(['worktree', 'list'], zlc.repo))).not.toContain(asGitWrites(gone))
   })
 
   it('makes a deleted checkout again on resume, and leaves one that is there', async () => {

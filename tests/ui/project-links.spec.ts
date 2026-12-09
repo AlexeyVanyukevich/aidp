@@ -9,6 +9,7 @@ import { appUrl, expectAccessible, registerProject } from './helpers'
 function repository(name: string): string {
   const path = mkdtempSync(join(tmpdir(), `link-${name}-`))
   execFileSync('git', ['init', '-q', path])
+  execFileSync('git', ['-C', path, 'config', 'core.autocrlf', 'false'])
   execFileSync('git', ['-C', path, 'remote', 'add', 'origin', `git@github.com:owner/${name}.git`])
   return path
 }

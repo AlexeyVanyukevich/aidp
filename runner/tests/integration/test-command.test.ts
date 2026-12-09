@@ -280,7 +280,8 @@ setInterval(() => {}, 1000)
     it('does not run the command when no temporary directory can be made', async () => {
       const cwd = tmpdir()
       const marker = `marker-${crypto.randomUUID()}`
-      process.env.TMPDIR = '/nonexistent/aidp-tmp'
+      // Node reads TMPDIR on macOS and Ubuntu, TEMP and TMP on Windows.
+      for (const key of ['TMPDIR', 'TEMP', 'TMP']) process.env[key] = '/nonexistent/aidp-tmp'
       const run = await runTestCommand(`touch ${marker}`, cwd, { timeoutMs: 10_000 })
       expect(run).toMatchObject({ exitCode: null, timedOut: false, truncated: false })
       expect(run.output).toContain('No temporary BOARD_HOME could be created')

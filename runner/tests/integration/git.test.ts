@@ -15,9 +15,13 @@ import { realExec } from '../../src/exec.js'
 import { Git, GitError } from '../../src/git.js'
 import { diffSections } from '../../src/pr-diff.js'
 import { fakeGh } from '../fake/programs.js'
-import { pushToMain, targetRepository, useTestGitIdentity } from './target-repo.js'
+import { asGitWrites, pushToMain, targetRepository, useTestGitIdentity } from './target-repo.js'
 
 const FAKE_GH = fakeGh()
+const WINDOWS = process.platform === 'win32'
+/** Names git quotes, or a shell would expand. Windows refuses `"` and `*` in a name. */
+const QUOTED = WINDOWS ? "notes/ünï 'q' #.txt" : 'notes/ünï "q".txt'
+const GLOB = WINDOWS ? "[g] 'x' #.glob" : '*.glob'
 const git = (args: string[], cwd?: string) => execFileSync('git', args, { cwd, encoding: 'utf8' })
 
 beforeAll(useTestGitIdentity)
@@ -142,7 +146,9 @@ describe('Git', () => {
 
         await add(subject, repo, dir)
 
-        expect(git(['worktree', 'list', '--porcelain'], repo)).toContain(realpathSync(dir))
+        expect(asGitWrites(git(['worktree', 'list', '--porcelain'], repo))).toContain(
+          asGitWrites(realpathSync.native(dir)),
+        )
         expect(existsSync(join(dir, 'src/retry.ts'))).toBe(true)
       },
     )
@@ -261,7 +267,7 @@ describe('Git', () => {
       git(['add', 'b'], worktree)
       write(worktree, 'c', '2\n')
       write(worktree, 'd', '1\n')
-      write(worktree, 'notes/ünï "q".txt', '1\n')
+      write(worktree, QUOTED, '1\n')
       write(worktree, 'e', '1\n')
 
       const changed = await subject.changedPaths(worktree, 'main')
@@ -269,7 +275,7 @@ describe('Git', () => {
       expect(changed.mergeBase).toBe(git(['merge-base', 'HEAD', 'origin/main'], worktree).trim())
       expect(changed.mergeBase).toMatch(/^[0-9a-f]{40}$/)
       expect([...changed.committed].sort()).toEqual(['a', 'docs/café.md', 'f', 'g', 'h'])
-      expect([...changed.uncommitted].sort()).toEqual(['b', 'c', 'd', 'notes/ünï "q".txt'])
+      expect([...changed.uncommitted].sort()).toEqual(['b', 'c', 'd', QUOTED])
     })
 
     it('AC2: gives the same result from a subdirectory as from the root', async () => {
@@ -467,11 +473,11 @@ describe('Git', () => {
       mkdirSync(join(worktree, 'many'))
       for (let i = 0; i < 3000; i += 1)
         writeFileSync(join(worktree, 'many', `${'long-name-'.repeat(8)}${i}.txt`), 'x')
-      writeFileSync(join(worktree, '*.glob'), 'x')
+      writeFileSync(join(worktree, GLOB), 'x')
       writeFileSync(join(worktree, 'a file.txt'), 'x')
       await subject.undoUncommitted(worktree, 'main')
       expect(existsSync(join(worktree, 'many', `${'long-name-'.repeat(8)}0.txt`))).toBe(false)
-      expect(existsSync(join(worktree, '*.glob'))).toBe(false)
+      expect(existsSync(join(worktree, GLOB))).toBe(false)
       expect(existsSync(join(worktree, 'a file.txt'))).toBe(false)
       expect(existsSync(join(worktree, 'node_modules/keep.js'))).toBe(true)
     })

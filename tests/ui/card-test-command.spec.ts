@@ -9,6 +9,7 @@ import { appUrl } from './helpers'
 async function seeded(request: APIRequestContext) {
   const path = mkdtempSync(join(tmpdir(), 'choice-repo-'))
   execFileSync('git', ['init', '-q', path])
+  execFileSync('git', ['-C', path, 'config', 'core.autocrlf', 'false'])
   execFileSync('git', ['-C', path, 'remote', 'add', 'origin', 'git@github.com:owner/choice.git'])
   const key = `C${Math.random().toString(36).slice(2, 8).toUpperCase()}`
   const registered = await request.post(appUrl('/api/projects'), {

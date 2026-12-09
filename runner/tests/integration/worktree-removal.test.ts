@@ -15,13 +15,10 @@ import { realExec } from '../../src/exec.js'
 import { Git } from '../../src/git.js'
 import { runPaths, runSteps, type RunDeps } from '../../src/run-steps.js'
 import { LOG_FILE, type LogLine } from '../../src/worktree-log.js'
-import { targetRepository, useTestGitIdentity } from './target-repo.js'
+import { asGitWrites, targetRepository, useTestGitIdentity } from './target-repo.js'
 
 const git = (args: string[], cwd?: string) => execFileSync('git', args, { cwd, encoding: 'utf8' })
 const RUN = { id: '33333333-3333-4333-8333-333333333333' } as RunWork
-/** A path as git writes it: with `/`, and in one case on Windows, where case does not matter. */
-const asGitWrites = (path: string) =>
-  process.platform === 'win32' ? path.replaceAll('\\', '/').toLowerCase() : path
 
 beforeAll(useTestGitIdentity)
 

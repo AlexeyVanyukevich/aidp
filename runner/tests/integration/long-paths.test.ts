@@ -38,7 +38,7 @@ describe.skipIf(process.platform !== 'win32')('git on Windows, past 260 characte
     const remote = join(root, 'remote.git')
     const repo = join(root, 'repo')
     git(['init', '-q', '--bare', '-b', 'main', remote])
-    git(['clone', '-q', remote, repo])
+    git(['clone', '-q', '-c', 'core.autocrlf=false', remote, repo])
     mkdirSync(join(repo, deep, '..'), { recursive: true })
     writeFileSync(join(repo, deep), 'one\n')
     git(['add', '-A'], repo)

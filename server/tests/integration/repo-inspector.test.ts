@@ -9,6 +9,7 @@ import { createRepoInspector } from '../../src/modules/projects/repo-inspector.j
 function repoWithRemote(url: string): string {
   const dir = mkdtempSync(join(tmpdir(), 'board-repo-'))
   execFileSync('git', ['init', '-q', dir])
+  execFileSync('git', ['-C', dir, 'config', 'core.autocrlf', 'false'])
   execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', url])
   return dir
 }

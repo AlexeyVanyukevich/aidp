@@ -516,7 +516,7 @@ function targetRepository(root: string, name: string): string {
   const remote = join(root, `${name}.git`)
   const repo = join(root, name)
   git(['init', '-q', '--bare', '-b', 'main', remote])
-  git(['clone', '-q', remote, repo])
+  git(['clone', '-q', '-c', 'core.autocrlf=false', remote, repo])
   mkdirSync(join(repo, 'src'))
   writeFileSync(join(repo, 'src/retry.ts'), 'export const delays = []\n')
   git(['add', '-A'], repo)

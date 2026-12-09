@@ -27,6 +27,7 @@ function repository(key: string): string {
   if (path === undefined) {
     path = mkdtempSync(join(tmpdir(), 'align-repo-'))
     execFileSync('git', ['init', '-q', path])
+    execFileSync('git', ['-C', path, 'config', 'core.autocrlf', 'false'])
     execFileSync('git', ['-C', path, 'remote', 'add', 'origin', `git@github.com:owner/${key}.git`])
     repositories.set(key, path)
   }

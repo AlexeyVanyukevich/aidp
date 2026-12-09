@@ -495,6 +495,7 @@ describe('a migration request that sorts before a sibling', () => {
       for (const f of onOrigin) writeFileSync(join(repoPath, DIR, f), '')
       writeFileSync(join(repoPath, 'README'), '')
       git('init', '-q', '-b', 'main')
+      git('config', 'core.autocrlf', 'false')
       git('add', '-A')
       git('commit', '-qm', 'x')
       git('update-ref', 'refs/remotes/origin/main', 'HEAD')
