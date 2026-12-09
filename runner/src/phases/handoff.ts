@@ -42,6 +42,8 @@ export interface HandoffInput {
   verifyReport?: string
   /** Verify only: the test output text and the absolute path of the file that holds all of it. */
   testOutput?: { text: string; path: string }
+  /** Verify only: the commit the test command was given as the last one that passed, when it was. */
+  testsSince?: string
   /** Verify only: the diff and the absolute path of the file that holds all of it. */
   diff?: { text: string; path: string }
   /** Build and Verify: the entries each Build saved, by attempt. */
@@ -302,6 +304,8 @@ export function buildHandoff(input: HandoffInput): string {
       )
   if (input.verifyReport !== undefined)
     parts.push(`<verify_report>\n${escape(input.verifyReport)}\n</verify_report>`)
+  if (input.testOutput !== undefined && input.testsSince !== undefined)
+    parts.push(`<tests_since commit="${attr(input.testsSince)}"/>`)
   if (input.testOutput !== undefined)
     parts.push(
       `<test_output>\n${escape(testOutputCut(input.testOutput.text, input.testOutput.path))}\n</test_output>`,

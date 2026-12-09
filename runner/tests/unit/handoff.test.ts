@@ -794,6 +794,23 @@ describe('the flaky block at the end of a long test output', () => {
   })
 })
 
+describe('the commit the test run was given', () => {
+  const output = { text: 'exit code: 0\nok\n', path: T }
+  it.each([
+    { name: 'a commit', since: 'abc123', holds: true },
+    { name: 'none', since: undefined, holds: false },
+  ])('AC12: with $name the Verify handoff holds <tests_since> as it should', ({ since, holds }) => {
+    const handoff = buildHandoff({
+      ...BASE,
+      phase: 'verify',
+      testOutput: output,
+      ...(since === undefined ? {} : { testsSince: since }),
+    })
+    expect(handoff.includes('<tests_since')).toBe(holds)
+    if (holds) expect(handoff).toContain('<tests_since commit="abc123"/>\n<test_output>')
+  })
+})
+
 describe('the handoff module', () => {
   it('declares the file shapes and does no I/O', () => {
     const src = readFileSync(join(import.meta.dirname, '../../src/phases/handoff.ts'), 'utf8')

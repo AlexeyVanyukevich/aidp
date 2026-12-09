@@ -180,6 +180,8 @@ export function harness(script: Script) {
   let conflictsNow: string[] = script.rebasing?.paths ?? []
   /** The commands the runner ran as the project's test command. */
   const testRuns: string[] = []
+  const testOptions: Record<string, unknown>[] = []
+  const setupOptions: Record<string, unknown>[] = []
   const checks: string[] = []
   const runResult = {
     exitCode: 0,
@@ -487,8 +489,9 @@ export function harness(script: Script) {
     sink: new EventSink(api, join(home, 'events.ndjson'), () => 'token'),
     setToken: () => undefined,
     phases,
-    runTests: async (command) => {
+    runTests: async (command, _cwd, options) => {
       if (command === script.setupCommand) {
+        setupOptions.push({ ...options })
         order.push('setup')
         setupRan = true
         tree.uncommitted = [...(script.afterSetup ?? [])]
@@ -499,6 +502,7 @@ export function harness(script: Script) {
         const own = script.testResults?.[tests]
         tests += 1
         testRuns.push(command)
+        testOptions.push({ ...options })
         return { ...runResult, ...own }
       }
       return runResult
@@ -547,6 +551,9 @@ export function harness(script: Script) {
     sleeps,
     home,
     testRuns,
+    /** The options of each run of the test command, and of the setup command, in turn. */
+    testOptions,
+    setupOptions,
     checks,
     changed: () => changedCalls,
     /** The removal log's lines, oldest first. */

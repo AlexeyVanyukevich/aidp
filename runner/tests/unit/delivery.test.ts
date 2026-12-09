@@ -3398,6 +3398,13 @@ describe('a continuing run (AIDP-59)', () => {
   }
   const NOTE_TAG = '<changes_note>\nfix the &lt;comment&gt;\n</changes_note>'
 
+  it('AC3: the first tests round of a continuing run is given no commit', async () => {
+    const { h } = continuing({ commits: [0], buildHeads: [NEW] })
+    await carryOut(START_CONT, h.deps)
+    expect(h.testOptions).toHaveLength(1)
+    expect(JSON.stringify(h.testOptions[0])).not.toContain('BOARD_TESTS_PASSED_AT')
+  })
+
   it('AC6/AC10: works on the branch at S, sends with the lease, and edits the body', async () => {
     const { h, seen, bodies } = continuing({ commits: [0], buildHeads: [NEW] })
     expect(await carryOut(START_CONT, h.deps)).toBe('review')
@@ -3909,5 +3916,99 @@ describe('a Build resumed from a refusal after the base moved (AIDP-14, R9)', ()
     const { h } = await blockedThenResumed({ fails: 'fetch' })
     expect(h.of('error').at(-1)?.payload).toMatchObject({ blocks: true, cause: 'step_failed' })
     expect(h.calls.some((c) => c.startsWith(mark))).toBe(false)
+  })
+})
+
+describe('the commit a passing test command marks (AIDP-192)', () => {
+  const VAR = 'BOARD_TESTS_PASSED_AT'
+  const dir = (h: ReturnType<typeof harness>) => RUN_DIR(h.home)
+  const mark = (h: ReturnType<typeof harness>) => {
+    const file = join(dir(h), 'tests-passed.txt')
+    return existsSync(file) ? readFileSync(file, 'utf8') : null
+  }
+  const givenOf = (h: ReturnType<typeof harness>) =>
+    h.testOptions.map((o) => (o.env as Record<string, string> | undefined)?.[VAR] ?? null)
+  const passedAt = (h: ReturnType<typeof harness>) =>
+    h
+      .of('tool_call')
+      .filter((e) => e.tool === 'test_command')
+      .map((e) => (e.payload as { passed_at?: string | null }).passed_at)
+  const PASS = { exitCode: 0 }
+  const FAIL = { exitCode: 1 }
+  const KILLED = { exitCode: null, timedOut: true }
+
+  interface Row {
+    name: string
+    results: { exitCode: number | null; timedOut?: boolean }[]
+    verdicts: Script['verdicts']
+    /** The commit each round's command was given, or null. */
+    given: (string | null)[]
+    /** The commit the event of each round names. */
+    events: (string | null)[]
+    /** The commit the file holds at the end, or null when absent. */
+    marked: string | null
+  }
+  const ROWS: Row[] = [
+    {
+      name: 'a pass, a failed Verify, then a second round (AC1, AC6)',
+      results: [PASS, PASS],
+      verdicts: ['fail', 'pass'],
+      given: [null, 'abc123'],
+      events: [null, 'abc123'],
+      marked: 'head-2',
+    },
+    {
+      name: 'a failure on every round leaves no file (AC2)',
+      results: [FAIL, FAIL, FAIL],
+      verdicts: undefined,
+      given: [null, null, null],
+      events: [null, null, null],
+      marked: null,
+    },
+    {
+      name: 'a pass, then a timeout keeps the earlier commit (AC2)',
+      results: [PASS, KILLED],
+      verdicts: ['fail'],
+      given: [null, 'abc123'],
+      events: [null, 'abc123'],
+      marked: 'abc123',
+    },
+  ]
+  it.each(ROWS)('$name', async (row) => {
+    const h = harness({
+      testResults: row.results,
+      ...(row.verdicts === undefined ? {} : { verdicts: row.verdicts }),
+      buildHeads: [undefined, 'head-2', 'head-3'],
+    })
+    await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)
+    expect(givenOf(h)).toEqual(row.given)
+    expect(passedAt(h)).toEqual(row.events)
+    expect(mark(h)).toBe(row.marked)
+  })
+
+  it('AC12: the Verify handoff names the commit its test run was given, only then', async () => {
+    const h = harness({
+      verdicts: ['fail', 'pass'],
+      buildHeads: [undefined, 'head-2'],
+    })
+    await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)
+    expect(h.handoffs['verify-1']).not.toContain('<tests_since')
+    expect(h.handoffs['verify-2']).toContain('<tests_since commit="abc123"/>\n<test_output>')
+  })
+
+  it('AC5: the setup command never receives the variable', async () => {
+    const setup = 'npm ci'
+    const h = withPlan(harness({ setupCommand: setup, afterSetup: ['package-lock.json'] }))
+    mkdirSync(dir(h), { recursive: true })
+    writeFileSync(join(dir(h), 'tests-passed.txt'), 'older')
+    const run = { ...RUN, project: { ...RUN.project, setup_command: setup } }
+    const work = { ...resume(checkpoint('tests', 1), INTERRUPTED), run } as Extract<
+      Work,
+      { kind: 'resume' }
+    >
+    await carryOut(work, h.deps)
+    expect(h.setupOptions.length).toBeGreaterThan(0)
+    for (const o of h.setupOptions) expect(JSON.stringify(o)).not.toContain(VAR)
+    expect(givenOf(h)).toEqual(['older'])
   })
 })

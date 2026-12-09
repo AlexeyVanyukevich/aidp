@@ -104,6 +104,8 @@ const EXCLUDED = 'excluded-paths.json'
 export const GATE_REPORT = 'files-gate-report.md'
 /** The worktree's HEAD when the gate passed; Verify may not move it. */
 export const GATE_HEAD = 'gate-head.txt'
+/** The worktree's HEAD the last time the whole test command passed in this run. */
+export const TESTS_PASSED = 'tests-passed.txt'
 
 /** The builder's paths the runner undid in the tests stage; the next Verify and Build are told. */
 const UNDONE = 'undone-paths.json'
