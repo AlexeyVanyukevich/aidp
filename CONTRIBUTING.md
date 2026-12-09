@@ -10,7 +10,10 @@ Everything below is this repository's own.
 `platform/`, `server/`, `runner/` and `web/` are npm workspaces. `platform/` (`@board/platform`)
 holds what the server and the runner both need to know about the OS they run on: how a program
 and a project's shell are found. It is one TypeScript file with no relative imports, which every
-loader here takes as source. The server follows the kit's backend
+loader here takes as source. Beside it, `platform/src/run.ts` holds `./run`'s logic and
+`platform/src/run-part.ts` the launcher each part of the board starts through; plain Node loads
+both by type stripping, so they keep to erasable syntax, write every type-only import as one, and
+import nothing relative at run time (`platform/tsconfig.json` checks the first two). The server follows the kit's backend
 layout; tests sit in each workspace's `tests/{unit,integration}/`, and the browser journeys,
 which drive the whole product, at the root in `tests/ui/`.
 
@@ -59,12 +62,13 @@ when the change is repository-wide.
 ## Before committing
 
 `./run check` — types, formatting, the web app's lint, and every workspace's suite. It needs
-Docker running, which it checks first. Every step runs whatever the earlier ones returned, and a failed run ends with a `Failed steps:` block and the first failed step's exit code. A change to the web app also runs `./run test:ui`, the browser journeys; `./run check:all`
+Docker running, which it checks first. `./run` starts the same way from bash, Git Bash and PowerShell;
+from cmd it is `.\run check`, and `node run check` works from any shell. Every step runs whatever the earlier ones returned, and a failed run ends with a `Failed steps:` block and the first failed step's exit code. A change to the web app also runs `./run test:ui`, the browser journeys; `./run check:all`
 runs both, the journeys whatever the check returned, and is what `npm test` runs.
 
 A workspace's own commands, for a change that touches one workspace:
 
-- the type check: `npx tsc --noEmit` in `server`, `runner` and `web`. A server change also runs it
+- the type check: `npx tsc --noEmit` in `platform`, `server`, `runner` and `web`. A server change also runs it
   in `runner`, whose tests import server code;
 - web's lint: `npx oxlint --deny-warnings` in `web`;
 - the formatting check of the files you added or modified: `npx prettier --check <files>`, for

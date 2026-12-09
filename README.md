@@ -26,7 +26,14 @@ Windows, whose bash runs each project's setup and test commands, and the runner 
 and the GitHub CLI only as `.exe` files: Claude Code's native installer gives `claude.exe`, and
 the GitHub CLI's installer `gh.exe`. A `.cmd` shim, as an npm install of either leaves, is
 refused. When Git for Windows is installed somewhere the runner does not find, set
-`CLAUDE_CODE_GIT_BASH_PATH` to its `bash.exe`. On Windows, `./run` is started from Git Bash.
+`CLAUDE_CODE_GIT_BASH_PATH` to its `bash.exe`.
+
+`./run` is a Node script, the same on every OS. Start it as `./run` from bash, zsh, Git Bash or
+PowerShell; from cmd as `.\run`, or as `run` where cmd searches the current directory (it does
+unless `NoDefaultCurrentDirectoryInExePath` is set); or as `node run` from any shell. In cmd and
+PowerShell, `run.cmd` beside it starts it. `npm test` runs `node run check:all` from any shell.
+Where PowerShell's execution policy is `Restricted`, which refuses npm's `npm.ps1`, run
+`npm.cmd test`, or `.\run check:all`.
 
 `npm run --workspace runner daemon` starts the runner alone, from any shell, but reads no
 `.env`: only `./run` does. Set its values in the session first; in PowerShell, from the
@@ -45,9 +52,13 @@ only once the server answers `/api/health`, the web app answers, and the runner 
 within 60 s, or it stops what it started and shows the end of the failing log. Neither starts
 beside a board already running from this checkout, or while something holds port 4100 or 5174:
 it names each process it found and stops none of them. `./run stop` stops the board `./run dev`
-started, in either mode: the runner first, so it can block its run, then the server and the web
-app, giving each up to 30 s before SIGKILL. A process `./run dev` did not record — a board from
-before this rule, or from the directory under another name — is yours to end by hand.
+started, in either mode: the runner first, asked through its stop request and given up to 30 s to
+block its run and exit, then the server and the web app, giving each up to 30 s before SIGKILL on
+macOS and Ubuntu. On Windows each part is ended with `taskkill /T /F`, which misses a process
+whose parent has already exited (AIDP-280). A process `./run dev` did not record is yours to end
+by hand; the refusal names it, with the command that ends it. On Windows, a `.run/<part>.pid`
+written by the bash `./run` of earlier versions is removed without ending anything, and `stop`
+notes what holds the board's ports.
 
 Register a repository on the Projects page by the absolute path of its clone on this machine (a
 `C:\…` path on Windows), and give it a setup command, such as `npm ci`, if the repository needs its
@@ -58,7 +69,7 @@ database — is pointed at the new clone on the Projects page with Edit reposito
 repository there first; then cancel, from its card, any run of the project that is paused or
 blocked, since a path cannot change while a run or help of the project is in flight; then edit the
 path. Start a cancelled task's run again from its card. In this repository
-`npm test` runs `./run check:all`, the full check (Types, Lint, Formatting and the suites)
+`npm test` runs `node run check:all`, the full check (Types, Lint, Formatting and the suites)
 followed by the browser journeys, every step run whatever the earlier ones returned, so the project's default test command, `npm test`, covers all
 of them; `./run check` is the check without the journeys, and `./run test` runs the suites
 alone. A run of this project needs Docker running and Chromium installed

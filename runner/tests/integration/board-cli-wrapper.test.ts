@@ -207,7 +207,8 @@ describe('board-cli.mjs running the daemon', () => {
   })
 
   // AC3, as far as a test can take it: process groups and SIGTERM exist only on macOS and Ubuntu.
-  // The signal goes to the wrapper's process group, as ./run stop and Ctrl-C send it.
+  // The signal goes to the wrapper's process group, as a terminal's Ctrl-C does when the daemon is
+  // started alone, and as ./run stop's endTree does once its stop request has gone unanswered.
   const SIGNALS: { name: string; statuses: number[]; body: string; signal: NodeJS.Signals }[] = [
     { name: 'SIGTERM while the daemon runs', statuses: [0], body: SLEEP, signal: 'SIGTERM' },
     { name: 'SIGINT while the daemon runs', statuses: [0], body: SLEEP, signal: 'SIGINT' },

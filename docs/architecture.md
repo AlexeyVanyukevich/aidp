@@ -12,6 +12,107 @@ decision record and says why, not what.
 | Web      | `web/`        | The board, the card and its tabs, on the zellige component kit; built into `server/public/`                                                                                                                                                 |
 | Database | PostgreSQL 16 | Every record; `LISTEN/NOTIFY` on channel `board` carries change notices                                                                                                                                                                     |
 
+## `./run`
+
+**The entry.** `run` is a Node script, plain JavaScript with `#!/usr/bin/env node`, the same on
+Windows, macOS and Ubuntu. Bash, zsh and Git Bash start it by its shebang; cmd and PowerShell
+start `run.cmd` beside it (`@node "%~dp0run" %*`), which PowerShell finds for `./run` and `.\run`
+and cmd for `run` and `.\run`; `node run` works from any shell. The root `npm test` and `npm run
+check` are `node run check:all` and `node run check`. The entry moves to the real path of its own
+directory (`realpathSync.native`, so a Windows drive Git Bash spelt `d:` becomes `D:`); runs
+charter's bootstrap when `node_modules/charter/core/lib.mjs` is missing (`npm install` as the
+running Node with npm's `npm-cli.js`, from `npm_execpath` else beside Node, with `GITHUB_TOKEN` or
+the GitHub CLI's login), stopping with a `✗` line and a hint, never a stack trace, when npm's
+script is not there or the install leaves no core; imports `charter/core/lib` and loads `.env` with
+its `loadEnvFile`; and hands over to `platform/src/run.ts`. `AIDP_RUN_PRINT_CWD` makes it print
+its working directory and exit, for a test.
+
+**The logic** is `platform/src/run.ts`, which plain Node loads through type stripping before
+anything else of the repository is built: erasable syntax only (`platform/tsconfig.json` has
+`verbatimModuleSyntax` and `erasableSyntaxOnly`, so tsc refuses what Node cannot strip), no
+relative imports, and `@board/platform` by the package's own name, which Node resolves through
+its `exports`. Everything it touches outside its files comes in as a `Machine`: charter's core
+(typed there by what is used of it, since the core ships no types, CHR-18), the process host,
+the clock, the signals, the part starts and the HTTP and port checks; its datasets inject them.
+Every program a scenario starts goes through the core: `run` for a step on the terminal, `ask`
+for a question (`pg_isready`), so npm and npx start as the running Node with npm's own script
+and anything else by the path `PATH` gives. Three starts do not: each part's launcher and
+Chromium's probe are the running Node itself, and `@board/platform`'s helpers start `taskkill`,
+`netstat`, PowerShell, `ps` and `lsof` themselves. A failing step ends the scenario with its
+status, as `set -e` did.
+
+**The parts.** `./run dev` starts the server, the web app and the runner, in that order, each
+through a launcher: `node platform/src/run-part.ts <part>`, started detached and hidden, its
+output appended to `.run/<part>.log`, which is rotated first (the five earlier logs kept as
+`.1` to `.5`, the new one beginning `── ./run dev started <UTC time> ──`). The launcher starts the
+part's npm script (`npm run --workspace server dev`, `web dev`, `runner daemon`) through the
+core, with `windowsHide`, and exits with npm's code. It is there for Windows: a detached process
+has no console, and npm starts each script's `cmd.exe` without hiding it, so npm started
+detached would open a console window per part. Started by the launcher, npm gets one hidden
+console that everything under it shares. On 2026-12-08 on Windows 11 each part's tree was the
+launcher, then npm, then its `conhost.exe` and `cmd.exe`, then the part's Node, and no process
+of the three trees had a window. On macOS and Ubuntu the launcher leads the part's process
+group. Being detached, the parts outlive `./run` after `--bg`, and a terminal's Ctrl-C reaches
+`./run` alone.
+
+**A part's record**, `.run/<part>.pid`, is `{"pid":<launcher>,"startedAt":"<ISO 8601>"}`, the
+start time being the one `describeProcess` gives right after the start, never `./run`'s clock;
+null when the OS no longer knows the pid, which fails the start check at once. A file holding
+digits alone was written by the bash `./run` before AIDP-266, and holds a process-group id: a
+bash record. Anything else is broken, passed over and removed by `stop`. A record names its part
+when the pid is alive and is the part's program, started within 2 s of the recorded time (`ps`
+rounds start times to the second): on macOS and Ubuntu the command line ends
+`run-part.ts <part>`; on Windows, which names only the program, it is `node.exe`, and the start
+time alone tells a reused pid apart. A bash record names its part on macOS and Ubuntu while its
+group is alive and its leader carries the title npm gives itself (`npm run dev`, `npm run
+daemon`); on Windows its number is not a Windows pid, and it never does.
+
+**Refusing a second board.** `./run dev` refuses while a record names its part, or while
+anything listens on the server's port (`PORT`, 4100) or the web app's (5174). The holders of a
+port are `portHolders` in `@board/platform`: `netstat -ano` for TCP and TCPv6 on Windows, whose
+listening rows it tells by their remote address (`0.0.0.0:0`, `[::]:0`), since Windows translates
+the state word; `lsof` on macOS; `lsof`, else `ss`, on Ubuntu. A port that answers a connection on
+127.0.0.1 or ::1 while the OS names nobody is reported alone. The refusal lists each pid with
+how it was found (`recorded server`, `port 4100`) and its command (`describeProcess`, so only the
+program name on Windows), and stops nothing. Its hint: `./run stop` when everything found is the
+recorded board, a port holder of a recorded part's port counted as that part's; the command that
+ends the rest otherwise (`kill <pids>`, or `taskkill /T /F /PID <pid> …` on Windows); and "Free
+port <port>" for a port whose holder the OS does not name.
+
+**Stopping**, by `./run stop` and at the end of a foreground `dev`, takes the runner, then the
+server, then the web app, and ends only a part its record still names, so a reused pid is never
+ended. The runner is asked first: `./run` writes `<BOARD_HOME>/runner.stop` and waits up to 30 s,
+looking every 200 ms (every second on Windows, where each look starts PowerShell), while the
+runner is still the part: its group is alive on macOS and Ubuntu; on Windows its pid is still
+`node.exe` started within 2 s of the record. A runner that exits gets nothing more. One still
+there gets `endTree` with a 5 s grace, and the server and the web app get it with 30 s: SIGTERM
+to the group, then SIGKILL, on macOS and Ubuntu; `taskkill /T /F` on Windows, which misses a
+process whose parent has already exited (AIDP-280). `./run` then waits up to 5 s for the part to
+be gone; one still there fails `stop`, naming it, with `ps -g <pid>` or `tasklist /FI "PID eq
+<pid>"`, and keeps its pid file. Every other pid file is removed. On Windows a bash record is
+removed without ending anything, and `stop` notes what holds the two ports. `stop` says
+"Stopped" when it ended anything, else "Nothing was running in the background". On 2026-12-08,
+with an idle runner, the runner exited by itself 28 s after its request on Windows (its claim
+long-poll, AIDP-42 in AIDP-178) and within 4 s on Ubuntu; no `endTree` was needed for it.
+
+**Starting and the foreground.** After the refusal check, PostgreSQL (`docker compose up -d db`,
+then `pg_isready` inside the container once a second for up to 60 s) and the migrations,
+`./run dev` starts the parts and checks them every 500 ms for up to 60 s: the server's
+`/api/health` answers 2xx, the web app answers at all, and `.run/runner.log` says `claiming from`.
+A part whose launcher has gone fails at once. A part that fails stops everything started, then
+names the part and shows the last 20 lines of its log. With `--bg` it then reports "Running in
+the background". In the foreground it shows each log from its start, every line prefixed
+`[server]`, `[web]` or `[runner]`, looking every 250 ms, until every part has exited (exit 0) or
+a signal comes (exit 130): SIGINT, SIGTERM and SIGHUP on macOS and Ubuntu; SIGINT, SIGBREAK and
+SIGHUP on Windows. Its own output closing counts as one, as when `./run dev | tee` ends: a write
+then fails with EPIPE, which would otherwise end `./run` and leave the board running. Either way
+it stops the board as `stop` does. From cmd, `run.cmd` then asks "Terminate batch job (Y/N)?"
+after the board has stopped; nothing follows in the batch file, so either answer ends it. Closing
+the console window on Windows raises SIGHUP, and Windows ends the process about 10 s later,
+before the runner's 30 s are over: the runner has its request, so it still blocks its run, but a
+part left running keeps its pid file, the next `./run dev` refuses naming it, and `./run stop`
+ends it.
+
 ## A task's life
 
 Backlog → (Draft spec, or the owner saves a spec) → Spec draft → Spec review → (Approve) → Ready
@@ -920,7 +1021,7 @@ takes the task's chosen command, else the project's default, and checks it again
 stage runs the command as before, with no static check.
 
 **`check:all` and the browser journeys.** `./run check:all` is the root `npm test`, the AIDP
-project's default test command. It checks `need_node`, `need_deps` and `need_docker`, then
+project's default test command. It checks `needNode`, `needDeps` and `needDocker`, then
 that Chromium starts (it launches and closes `chromium` from `@playwright/test`); when it does not,
 the scenario exits non-zero naming `npx playwright install chromium`, before any step, so `Types`
 is never printed. Every step of `./run test`, `./run check` and `./run check:all` runs whatever the
@@ -1234,7 +1335,7 @@ request to the process's stdin, on every OS, and send no signal: Claude Code sto
 its tools' processes, and writes its `result` (`error_during_execution`, with its totals). A stop
 that comes after the `result` line writes nothing. A process still there `STOP_GRACE_MS` after
 the stop is ended with what it started (`endTree` in `@board/platform`, beside `describeProcess`
-and `isAlive`, the process rules `./run` is to use as well): on macOS and Ubuntu its process group gets SIGTERM, then
+and `isAlive`, the process rules `./run` uses too; see "`./run`"): on macOS and Ubuntu its process group gets SIGTERM, then
 SIGKILL 1 s later; on Windows `taskkill /T /F` ends it and every process below it whose parent
 is still running. A process whose parent has already exited, such as a server a Bash call left in
 the background, is out of `taskkill`'s reach and keeps running (AIDP-280). Every stop the runner
@@ -2663,14 +2764,14 @@ other checkout or task worktree. The daemon computes it once at start and gives 
   SIGINT, SIGTERM or, on Windows, SIGBREAK sent to the wrapper writes the stop request
   `<BOARD_HOME>/runner.stop`; the wrapper never kills the daemon. The daemon stops on the same
   signals sent to it, and when it sees the request, which it checks for every 500 ms: it blocks
-  its run, fails a title run, ends its helps and exits. On macOS and Ubuntu a Ctrl-C at the
-  terminal reaches both. On Windows the daemon runs hidden, in a console of its own, so a
-  terminal's Ctrl-C or Ctrl-Break reaches the wrapper alone, and the request carries it on. A
-  request standing when the daemon exits, whoever wrote it, ends the loop with the daemon's status
-  (143 during the wait), nothing started after it, and the wrapper removes the request; one left
-  from before is removed when the wrapper starts. A program that stops the runner, `./run` once
-  AIDP-266 rewrites it, writes the request and waits for the wrapper to exit, ending its tree only
-  after a grace. Node reads the whole script before it runs
+  its run, fails a title run, ends its helps and exits. Started alone at a terminal on macOS
+  and Ubuntu, a Ctrl-C reaches both. On Windows the daemon runs hidden, in a console of its own, so
+  a terminal's Ctrl-C or Ctrl-Break reaches the wrapper alone, and the request carries it on.
+  Under `./run` the runner is in no terminal's reach (see "`./run`"). A request standing when the
+  daemon exits, whoever wrote it, ends the loop with the daemon's status (143 during the wait),
+  nothing started after it, and the wrapper removes the request; one left from before is removed
+  when the wrapper starts. `./run stop` writes the request and waits for the wrapper to exit,
+  ending its tree only after a grace. Node reads the whole script before it runs
   any of it, so a pull that rewrites the file while the loop runs changes nothing until the next
   start. `npm run --workspace runner daemon` runs `node bin/board-cli.mjs daemon`, from any shell.
 
