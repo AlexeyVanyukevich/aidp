@@ -333,8 +333,83 @@ steps_finish() {
   fi
   trap - EXIT
   rm -r "$STEPS_DIR"
-  unset STEPS_DIR
+  unset STEPS_DIR STEPS_RUN
   return "$rc"
+}
+
+# The steps a changed path reaches, as step keys on one line; fails when the path is outside the
+# map. The first rule that matches decides.
+path_steps() {
+  local p=$1 keys journeys=1
+  case "$p" in
+    docs/*) echo "formatting"; return 0 ;;
+  esac
+  if [[ "$p" != */* && "$p" == *.md ]]; then echo "formatting"; return 0; fi
+  case "$p" in
+    server/*)
+      keys="types_server suite_server types_runner suite_runner formatting"
+      case "$p" in server/tests/unit/* | server/tests/integration/*) journeys=0 ;; esac ;;
+    runner/*)
+      keys="types_runner suite_runner formatting"
+      case "$p" in runner/tests/unit/* | runner/tests/integration/*) journeys=0 ;; esac ;;
+    web/*)
+      keys="types_web lint suite_web formatting"
+      case "$p" in web/tests/*) journeys=0 ;; esac ;;
+    tests/ui/* | playwright.config.ts)
+      keys="journeys formatting"
+      journeys=0 ;;
+    *) return 1 ;;
+  esac
+  if [ "$journeys" = 1 ]; then keys="$keys journeys"; fi
+  echo "$keys"
+}
+
+# Sets STEPS_RUN to the keys of the steps to run, between spaces, or to " all ". With
+# BOARD_TESTS_PASSED_AT unset or empty it prints nothing and runs everything; otherwise it prints
+# one `Checking …` line. Every doubt, such as an unknown commit or a path outside the map, runs
+# everything.
+choose_steps() {
+  STEPS_RUN=" all "
+  local sha=${BOARD_TESTS_PASSED_AT:-} paths path keys k
+  [ -n "$sha" ] || return 0
+  if ! git cat-file -e "${sha}^{commit}" 2>/dev/null; then
+    echo "Checking everything: commit $sha is not in this repository"
+    return 0
+  fi
+  paths=$(git diff --name-only --no-renames "$sha" HEAD)
+  local chosen=" "
+  while IFS= read -r path; do
+    [ -n "$path" ] || continue
+    if ! keys=$(path_steps "$path"); then
+      echo "Checking everything: $path is outside the path map"
+      return 0
+    fi
+    for k in $keys; do
+      case "$chosen" in *" $k "*) ;; *) chosen="$chosen$k " ;; esac
+    done
+  done <<<"$paths"
+  STEPS_RUN=$chosen
+  echo "Checking only what changed since $sha"
+}
+
+step_wanted() {
+  case "${STEPS_RUN:- all }" in
+    " all ") return 0 ;;
+    *" $1 "*) return 0 ;;
+  esac
+  return 1
+}
+
+# <key> <step line, or empty> <name> <command…>: runs the step, or says it is unchanged.
+step_gated() {
+  local key=$1 line=$2 name=$3
+  shift 3
+  if ! step_wanted "$key"; then
+    echo "$name: unchanged since $BOARD_TESTS_PASSED_AT, passed there"
+    return 0
+  fi
+  if [ -n "$line" ]; then step "$line"; fi
+  run_step "$name" "$@"
 }
 
 scenario_test() {
@@ -342,12 +417,10 @@ scenario_test() {
   local own=1
   [ -z "${STEPS_DIR:-}" ] || own=0
   steps_begin
-  step "Server suite"
-  run_step "Server suite" npm run --workspace server test
-  step "Runner suite"
-  run_step "Runner suite" npm run --workspace runner test
-  step "Web suite"
-  run_step "Web suite" npm run --workspace web test
+  if [ "$own" = 1 ]; then choose_steps; fi
+  step_gated suite_server "Server suite" "Server suite" npm run --workspace server test
+  step_gated suite_runner "Runner suite" "Runner suite" npm run --workspace runner test
+  step_gated suite_web "Web suite" "Web suite" npm run --workspace web test
   steps_finish "$own"
 }
 
@@ -362,15 +435,18 @@ scenario_check() {
   local own=1
   [ -z "${STEPS_DIR:-}" ] || own=0
   steps_begin
-  step "Types"
-  run_step "Types (server)" in_dir server npx tsc --noEmit
-  run_step "Types (runner)" in_dir runner npx tsc --noEmit
-  run_step "Types (web)" in_dir web npx tsc --noEmit
-  step "Lint"
-  run_step "Lint" in_dir web npx oxlint --deny-warnings
-  step "Formatting"
-  run_step "Formatting" npx prettier --check .
-  step "Tests"
+  if [ "$own" = 1 ]; then choose_steps; fi
+  if step_wanted types_server || step_wanted types_runner || step_wanted types_web; then
+    step "Types"
+  fi
+  step_gated types_server "" "Types (server)" in_dir server npx tsc --noEmit
+  step_gated types_runner "" "Types (runner)" in_dir runner npx tsc --noEmit
+  step_gated types_web "" "Types (web)" in_dir web npx tsc --noEmit
+  step_gated lint "Lint" "Lint" in_dir web npx oxlint --deny-warnings
+  step_gated formatting "Formatting" "Formatting" npx prettier --check .
+  if step_wanted suite_server || step_wanted suite_runner || step_wanted suite_web; then
+    step "Tests"
+  fi
   scenario_test
   if ! steps_failed; then ok "Everything is clean"; fi
   steps_finish "$own"
@@ -392,10 +468,11 @@ scenario_check_all() {
   local own=1
   [ -z "${STEPS_DIR:-}" ] || own=0
   steps_begin
+  if [ "$own" = 1 ]; then choose_steps; fi
   scenario_check
-  step "The browser journeys against the whole product"
-  run_step "The browser journeys against the whole product" npx playwright test --retries=1
-  npx tsx runner/scripts/flaky-journeys.ts || true
+  local journeys="The browser journeys against the whole product"
+  step_gated journeys "$journeys" "$journeys" npx playwright test --retries=1
+  if step_wanted journeys; then npx tsx runner/scripts/flaky-journeys.ts || true; fi
   steps_finish "$own"
 }
 
@@ -435,12 +512,15 @@ ${BOLD}./run <scenario>${OFF}
   ${BOLD}dev${OFF}        [--bg]  PostgreSQL, migrations, the server, the web app and the runner;
              refuses while a board runs, and reports success once all three are up
   ${BOLD}stop${OFF}       stop what dev started, runner first, up to 30 s for each part
-  ${BOLD}test${OFF}       every workspace's suite, each run whatever the others returned
+  ${BOLD}test${OFF}       every workspace's suite, each run whatever the others returned; with
+             BOARD_TESTS_PASSED_AT set, only the suites the changes since that commit reach
   ${BOLD}test:ui${OFF}    the browser journeys, with a fake claude
   ${BOLD}check${OFF}      types, lint, formatting and the suites, each run whatever the earlier ones
-             returned; a failed run ends with a Failed steps block and the first failure's code
+             returned; a failed run ends with a Failed steps block and the first failure's code;
+             with BOARD_TESTS_PASSED_AT set, only the steps the changes since that commit reach
   ${BOLD}check:all${OFF}  check, then, whatever it returned, the browser journeys (one retry each) and
-             the flaky ones they list; the same Failed steps block and exit code
+             the flaky ones they list; the same Failed steps block and exit code; limited to what
+             changed when BOARD_TESTS_PASSED_AT is set, as check is
   ${BOLD}migrate${OFF}    apply migrations to the local database
   ${BOLD}smoke${OFF}      one real task against a throwaway repository (spends tokens); --draft: drafted spec
   ${BOLD}price:set${OFF}  record a model's price: <model> <input> <output> <cache_read> <cache_write> [from]
