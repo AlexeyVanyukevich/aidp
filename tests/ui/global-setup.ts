@@ -3,10 +3,14 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from '
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { endTree, nodeHost } from '@board/platform'
 import { PostgreSqlContainer } from '@testcontainers/postgresql'
 import pg from 'pg'
+import type { Core } from '../../platform/src/run.js'
+import { fakeClaude, fakeGh } from '../../runner/tests/fake/programs.js'
 
 const REPO = resolve(import.meta.dirname, '../..')
+const WINDOWS = process.platform === 'win32'
 const RUNNER_KEY = 'u'.repeat(40)
 const GIT_IDENTITY = {
   GIT_AUTHOR_NAME: 'Test',
@@ -568,6 +572,22 @@ async function waitForHealth(port: number): Promise<void> {
   throw new Error('The server never answered /api/health')
 }
 
+/** Runs `npm` or `npx` as `./run` starts them: through cmd.exe and their `.cmd` on Windows. */
+async function runTool(name: 'npm' | 'npx', args: string[], env: NodeJS.ProcessEnv) {
+  // charter 3.7.0's core has no type declarations (CHR-18): typed by what `./run` uses of it.
+  const specifier: string = 'charter/core/lib'
+  const core: Pick<Core, 'startOf'> = await import(specifier)
+  const start = core.startOf(name, args)
+  if (start === null) throw new Error(`${name} was not found`)
+  return spawnSync(start.file, start.args, {
+    cwd: REPO,
+    env,
+    encoding: 'utf8',
+    windowsHide: true,
+    windowsVerbatimArguments: start.viaCmd,
+  })
+}
+
 function labelled(child: ChildProcess, label: string): ChildProcess {
   child.stdout?.on('data', (chunk: Buffer) => process.stdout.write(`[${label}] ${chunk}`))
   child.stderr?.on('data', (chunk: Buffer) => process.stderr.write(`[${label}] ${chunk}`))
@@ -607,17 +627,10 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     LOG_LEVEL: 'warn',
     PR_POLL_MS: '3600000',
   }
-  const migrate = spawnSync('npx', ['tsx', 'server/src/db/migrate.ts'], {
-    cwd: REPO,
-    env,
-    encoding: 'utf8',
-  })
+  const migrate = await runTool('npx', ['tsx', 'server/src/db/migrate.ts'], env)
   if (migrate.status !== 0)
     throw new Error(`Migrations failed:\n${migrate.stdout}\n${migrate.stderr}`)
-  const build = spawnSync('npm', ['run', '--workspace', 'web', 'build'], {
-    cwd: REPO,
-    encoding: 'utf8',
-  })
+  const build = await runTool('npm', ['run', '--workspace', 'web', 'build'], process.env)
   if (build.status !== 0)
     throw new Error(`The web app did not build:\n${build.stdout}\n${build.stderr}`)
 
@@ -631,8 +644,15 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   }
   await client.end()
 
+  // Each leads its own process group off Windows, and gets no console window on it, so that
+  // the teardown's endTree ends it with all it started.
   const server = labelled(
-    spawn('npx', ['tsx', 'server/src/server.ts'], { cwd: REPO, env }),
+    spawn(process.execPath, ['--import', 'tsx', 'server/src/server.ts'], {
+      cwd: REPO,
+      env,
+      detached: !WINDOWS,
+      windowsHide: true,
+    }),
     'server',
   )
   await waitForHealth(PORT)
@@ -645,13 +665,15 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
         RUNNER_KEY,
         BOARD_URL: `http://127.0.0.1:${PORT}`,
         RUNNER_ID: 'ui-runner',
-        CLAUDE_BIN: join(REPO, 'runner/tests/fake/fake-claude'),
-        GH_BIN: join(REPO, 'runner/tests/fake/fake-gh'),
+        CLAUDE_BIN: fakeClaude(),
+        GH_BIN: fakeGh(),
         BOARD_HOME: join(root, 'home'),
         CLAIM_WAIT_MS: '1000',
         HEARTBEAT_MS: '1000',
         FAKE_CLAUDE_SCRIPT: scriptPath,
       },
+      detached: !WINDOWS,
+      windowsHide: true,
     }),
     'runner',
   )
@@ -671,12 +693,12 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 
   // The database stops last: a server still listening on it when it goes would die of the
   // closed connection, mid-teardown.
-  const exited = (child: ChildProcess) =>
-    child.exitCode !== null ? Promise.resolve() : new Promise((done) => child.once('exit', done))
+  const end = async (child: ChildProcess) => {
+    if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) return
+    await endTree(child.pid, { platform: process.platform, host: nodeHost, graceMs: 5_000 })
+  }
   return async () => {
-    runner.kill('SIGTERM')
-    server.kill('SIGTERM')
-    await Promise.all([exited(runner), exited(server)])
+    await Promise.all([end(runner), end(server)])
     await db.stop()
   }
 }
