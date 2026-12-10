@@ -36,6 +36,33 @@ are what catches the two drifting apart. Change both in the same commit.
   an existing one.
 - Only a run that includes a scenario file needs Docker, so one unit file runs without it.
 
+## Tests that run on every OS
+
+The suites and the journeys pass on Windows, macOS and Ubuntu. Four habits keep them there:
+
+- **A fake program goes through `runner/tests/fake/programs.ts`.** The runner starts only an
+  `.exe` on Windows, so there `fakeProgram` copies a launcher built from
+  `runner/tests/fake/launcher.cs`, which reads its program and leading arguments from a
+  `.target` file beside it. .NET Framework's `csc.exe` builds it, and every Windows 10 and 11
+  install has one. Elsewhere it writes a `#!/bin/sh` script. `fakeClaude()` and `fakeGh()` are
+  the fake Claude Code and `gh`.
+- **A stand-in is JavaScript**, written with `scriptProgram` and run by Node, never a shell
+  script: Git Bash, started from Windows, re-reads its arguments.
+- **A test links folders only, with `symlinkSync(target, path, 'junction')`.** A junction needs
+  no Developer Mode on Windows, and the type is ignored elsewhere. A junction to a file reads
+  as missing.
+- **A test repository has `core.autocrlf` off**, set by `git clone -c core.autocrlf=false` or by
+  `git config` after `git init`. Git for Windows turns it on for every user, and it would
+  rewrite what a test compares.
+
+A path a test compares against git's output goes through `realpathSync.native`, since the temp
+directory is an 8.3 short name on Windows, and through `asGitWrites` in
+`runner/tests/integration/target-repo.ts`.
+
+Rows skipped on Windows, because it has no process groups, signals or execute bits: the signal
+rows of `runner/tests/integration/board-cli-wrapper.test.ts` (AC3, AC11) and the POSIX block of
+`platform/tests/unit/executable.test.ts`. `long-paths.test.ts` runs on Windows alone.
+
 ## Reviewing at the board's gates
 
 `.claude/skills/gate-review/` says how a session reviews a task waiting at a gate (a spec, a

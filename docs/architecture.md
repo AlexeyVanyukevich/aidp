@@ -1021,7 +1021,8 @@ takes the task's chosen command, else the project's default, and checks it again
 stage runs the command as before, with no static check.
 
 **`check:all` and the browser journeys.** `./run check:all` is the root `npm test`, the AIDP
-project's default test command. It checks `needNode`, `needDeps` and `needDocker`, then
+project's default test command, and passes on Windows, macOS and Ubuntu; CONTRIBUTING says how
+the tests stay portable. It checks `needNode`, `needDeps` and `needDocker`, then
 that Chromium starts (it launches and closes `chromium` from `@playwright/test`); when it does not,
 the scenario exits non-zero naming `npx playwright install chromium`, before any step, so `Types`
 is never printed. Every step of `./run test`, `./run check` and `./run check:all` runs whatever the
@@ -1043,6 +1044,10 @@ was flaky.`, or `No journey report was written.` when the report is missing or n
 always exits zero. The journeys' global setup asks the OS for a free port (it listens on port 0
 and closes) and uses it for the server, the runner's `BOARD_URL`, the health check and the
 `baseURL` in `tests/ui/.runtime.json`, so a process holding a fixed port no longer breaks a run.
+It runs the migrations and the web build through charter's `startOf`, as `./run` starts `npx` and
+`npm`, starts the server as `node --import tsx server/src/server.ts` and the runner with
+`fakeClaude()` and `fakeGh()` from `runner/tests/fake/programs.ts`, each leading its own process
+group on macOS and Ubuntu and with no console window on Windows, and ends both with `endTree`.
 The runner's test timeout, `TEST_TIMEOUT_MS`, defaults to 1,800,000 ms; a project with a slower
 suite sets it in `.env`. On 2026-11-13, on the commit "test(runner): tidy the flaky block
 handoff test", `./run check` took 315 s and `./run test:ui` 238 s: 553 s together, below the
