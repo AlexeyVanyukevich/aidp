@@ -467,7 +467,7 @@ as the question's recommendation, and never decides it. A line that begins with 
 owner's decision on the finding above it, and the writer follows it.
 
 The runner (`runner/src/drafting.ts`) checks out a detached worktree of `origin/<base>` — no
-branch, nothing is pushed — then runs one phase, `spec`: the spec-writer on Opus at high effort,
+branch, nothing is pushed — then runs one phase, `spec`: the spec-writer on Sonnet at high effort,
 with Read, Grep, Glob and the board's `get_task`, `get_spec`, `list_projects`, `list_tasks`,
 `read_task`, `save_spec`, `log_step` and `request_approval`. Its handoff carries the task's description, and for a redraft the version and
 the note, then `<base branch="<base_branch>" commit="<sha>"/>`: the worktree's full HEAD when the
@@ -1146,6 +1146,18 @@ last commit (976c947, 2026-11-19T12:53:37+01:00): the helper picked the recommen
 27/28, lone questions 3/3, whole-batch answers 133/140). Run it with
 `DATABASE_URL=<board url> npm run recommendation-rate -w server -- --since <timestamp> --before <timestamp>`;
 both flags are optional, and the script only reads.
+
+**The spec-writer's model.** The spec-writer runs on Sonnet at high effort, as a trial against
+Opus. `DATABASE_URL=<board url> npm run spec-model-rate -w server -- --since <timestamp> --before <timestamp>`
+prints a line per model of the spec runs created in that window (`--since` inclusive, `--before`
+exclusive, both optional): `<model> runs <n> tasks <n> runs_per_task <r> questions <n>
+questions_per_run <r> cost_usd <c> cost_per_run_usd <c> unpriced <n>`. A spec run is a run of kind
+`spec` with a `spec` phase, and its model is that of its earliest spec phase. `tasks` counts the
+distinct tasks of those runs; `questions` counts the questions the runs asked (the length of a
+`questions` request's array, 1 for a `question` request, nothing for other kinds); `cost_usd` sums
+the reported cost of the runs' spec phases, and `unpriced` counts spec phases with no reported
+cost. Delivery runs and help phases are never counted. With no spec run in the window it prints
+`no spec runs`. The script only reads.
 
 **The whole-batch suggestion.** The `question` decision has a third mode, `suggest_all`
 (`helps_mode_known` and `helps_mode_of_decision` allow it; migration 014, whose `down` refuses
