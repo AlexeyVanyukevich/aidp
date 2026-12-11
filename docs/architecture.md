@@ -1098,11 +1098,22 @@ phase and the card stay as they were, and `resume_message` is untouched. A press
 that mode is queued or running starts nothing more. The runner carries up to three helps beside
 the run it is carrying: `POST /api/runner/helps/claim` takes the oldest queued one, whether or not
 the run slot is busy, and each help process sends its own heartbeat. A help is its own Claude Code
-session, on Opus at high effort, in the asking run's worktree, with its own run directory and a
+session, in the asking run's worktree, with its own run directory and a
 token limited to the run (`run_tokens.help_id`) that reaches only the helper's tools: Read, Grep,
 Glob, `get_task`, `get_spec`, `list_projects`, `list_tasks`, `read_task`, `get_question`,
 `get_decision`, `get_phase_record` and `save_help_result`. The guard
-refuses everything else. `save_help_result` refuses an option the question does not offer, a
+refuses everything else. The model follows the help's mode (`helpModel` in
+`runner/src/phases/agents.ts`): the question helps (`suggest`, `suggest_all`, `explain`) run on
+Sonnet at high effort, the decision helps (`review`, `restate`, `recommend`, `check`, `advise`,
+`code_review`) on Opus at high effort. `carryHelp` passes the mode to `runProcess` for the first
+process and the resume alike, writes the Help phase's `phase_start` model from it, and writes the
+help's own `agents.json` with the helper's `model` set to the mode's, so the agent definition never
+contradicts `--model`; `AGENTS.helper` and `PHASES.help` themselves stay on Opus. To measure a change
+of model, run `recommendation-rate` (below) over a window before and one after it. It counts only how
+often a `suggest` or `suggest_all` help picks the asking agent's recommendation: it is neither a
+measure of quality nor of the owner's use of a suggestion, and a rise can mean the helper is less
+independent of the asking agent. It does not count failed helps either; compare those by mode with
+the `helps` rows whose status is `failed`, grouped by `mode`, in each window. `save_help_result` refuses an option the question does not offer, a
 suggestion with neither option nor words, an explanation carrying an option, and, on a `plan`
 request, a suggestion with both an option and words (`text: not allowed`, the help stays running
 so the helper can save again), naming the field;
