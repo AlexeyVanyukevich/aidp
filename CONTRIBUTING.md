@@ -72,6 +72,14 @@ in `.claude/settings.json` puts the skill's text into the owner's session whenev
 for such a review, and the owner can load the skill by hand with `/gate-review`. The hook does
 nothing in a board run's sessions, where `BOARD_RUN_ID` is set.
 
+The hook is a Node script, `.claude/hooks/gate-review-prompt.mjs`. Claude Code runs the hook
+commands of the checked-in `.claude/settings.json` files (the root's, `server/`'s, `runner/`'s
+and `web/`'s) through `sh` on macOS and Ubuntu and through Git Bash on Windows. Write those
+commands in POSIX sh, and start their programs with `node`, never with an interpreter the README
+does not ask for. `runner/tests/integration/gate-review-prompts.test.ts` runs the gate-review
+command as it is written there. The hooks the runner writes into a board run's worktree are
+another matter: they are exec form, as `docs/architecture.md` describes.
+
 ## Placing tasks by priority
 
 `.claude/skills/board-priority/` says what a task's priority is (its place in Backlog, between two
