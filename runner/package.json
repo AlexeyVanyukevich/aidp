@@ -10,6 +10,7 @@
   },
   "scripts": {
     "daemon": "node bin/board-cli.mjs daemon",
+    "record-stream": "tsx scripts/record-stream.ts",
     "test": "vitest run"
   },
   "devDependencies": {
