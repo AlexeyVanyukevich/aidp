@@ -324,7 +324,7 @@ export async function until(check: () => Promise<boolean>, what: string, ms = 20
   }
 }
 
-// Slice 3: a spec run, from Draft spec to Spec review (spec §5), on Opus's recordings.
+// Slice 3: a spec run, from Draft spec to Spec review (spec §5), on the spec-writer's recordings.
 export const DESCRIPTION = 'Retry failed webhooks, backing off between tries.'
 
 export const QUESTIONS = {

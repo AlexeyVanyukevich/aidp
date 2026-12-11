@@ -20,7 +20,7 @@ export interface PhaseConfig {
 export const PHASES: Record<PhaseName, PhaseConfig> = {
   spec: {
     agent: 'spec-writer',
-    model: 'opus',
+    model: 'sonnet',
     effort: 'high',
     permissionMode: 'default',
     tools: [
@@ -311,7 +311,7 @@ export const AGENTS: Record<
 > = {
   'spec-writer': {
     description: 'Drafts a task’s spec from its description and the code.',
-    model: 'opus',
+    model: 'sonnet',
     tools: PHASES.spec.tools,
     prompt: [
       'You write the spec for one task of a board, from its description and the code of the repository you are in. The handoff carries the task; for a redraft it also carries the version to redraft and the owner’s note on what to change.',

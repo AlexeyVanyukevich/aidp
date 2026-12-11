@@ -10,7 +10,7 @@ import {
 } from './helpers'
 
 // Slice 3: a spec drafted from the task's description, its questions answered in one go,
-// redrafted with a note (spec §11). The fake spec-writer replays Opus's recordings.
+// redrafted with a note (spec §11). The fake spec-writer replays its own recordings.
 const RUN = { timeout: 30_000 }
 const draft = () => ({ key: 'DFT', name: 'Drafts', path: runtime().draftPath, repo: 'owner/draft' })
 const DESCRIPTION = 'Failed webhook deliveries should be retried with a growing delay.'

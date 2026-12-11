@@ -528,7 +528,7 @@ function targetRepository(root: string, name: string): string {
 
 /** The model the recorded stream names, priced with fixture numbers so the Cost tab has dollars. */
 function fixtureModels(): string[] {
-  // The planner's, builder's and verifier's streams, and the spec-writer's on Opus.
+  // The planner's, builder's and verifier's streams, and the spec-writer's.
   const models = ['plain', 'spec-plain'].flatMap((fixture) => {
     const lines = readFileSync(join(REPO, `runner/tests/fixtures/stream/${fixture}.ndjson`), 'utf8')
       .split('\n')

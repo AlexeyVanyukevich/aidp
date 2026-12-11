@@ -167,18 +167,19 @@ for (const step of steps) {
 }
 
 // The recorded stream that matches what the call did: a pause, a resumed process, or neither —
-// Opus's own for the spec-writer, the others' for every other model.
-const opus = flag('--model') === 'opus'
+// the spec-writer's own for the spec-writer, the others' for every other agent. The helper, which
+// once got the spec-writer's by also being Opus, replays the others' too.
+const specWriter = agent === 'spec-writer'
 replay(
   paused
-    ? opus
+    ? specWriter
       ? 'spec-1'
       : 'pause-1'
     : resumed
-      ? opus
+      ? specWriter
         ? 'spec-2'
         : 'pause-2'
-      : opus
+      : specWriter
         ? 'spec-plain'
         : 'plain',
 )
