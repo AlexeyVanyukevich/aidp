@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { ROOT, runPromptHook } from './prompt-hook.js'
 
-const HOOK = join(ROOT, '.claude/hooks/gate-review-prompt.py')
+const HOOK = join(ROOT, '.claude/hooks/gate-review-prompt.mjs')
 const SKILL = join(ROOT, '.claude/skills/gate-review/SKILL.md')
 
 const skillText = readFileSync(SKILL, 'utf8')
@@ -28,7 +28,7 @@ function tempDir(): string {
 function hookWithoutSkill(): string {
   const hooks = join(tempDir(), '.claude/hooks')
   mkdirSync(hooks, { recursive: true })
-  const hook = join(hooks, 'gate-review-prompt.py')
+  const hook = join(hooks, 'gate-review-prompt.mjs')
   cpSync(HOOK, hook)
   return hook
 }
@@ -40,7 +40,7 @@ interface Case {
   hook: 'real' | 'without-skill'
   exit: number
   output: 'context' | 'none'
-  stderr?: string
+  stderr?: RegExp
 }
 
 const matching = JSON.stringify({ prompt: 'review AIDP-169' })
@@ -69,7 +69,7 @@ const CASES: Case[] = [
     hook: 'without-skill',
     exit: 1,
     output: 'none',
-    stderr: 'SKILL.md',
+    stderr: /^gate-review hook: cannot read .*SKILL\.md: .+\n$/,
   },
 ]
 
@@ -77,7 +77,7 @@ interface HookOutput {
   hookSpecificOutput: { hookEventName: string; additionalContext: string }
 }
 
-describe('gate-review-prompt.py', () => {
+describe('gate-review-prompt.mjs', () => {
   it('the skill is hidden from the model', () => {
     expect(frontmatter).toMatch(/^disable-model-invocation: true$/m)
   })
@@ -87,14 +87,14 @@ describe('gate-review-prompt.py', () => {
     const env: NodeJS.ProcessEnv = { ...process.env }
     delete env['BOARD_RUN_ID']
     if (c.boardRunId !== undefined) env['BOARD_RUN_ID'] = c.boardRunId
-    const result = spawnSync('python3', [hook], {
+    const result = spawnSync(process.execPath, [hook], {
       input: c.stdin,
       cwd: tempDir(),
       env,
       encoding: 'utf8',
     })
     expect(result.status).toBe(c.exit)
-    if (c.stderr !== undefined) expect(result.stderr).toContain(c.stderr)
+    if (c.stderr !== undefined) expect(result.stderr).toMatch(c.stderr)
     if (c.output === 'none') {
       expect(result.stdout).toBe('')
       return

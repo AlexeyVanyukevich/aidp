@@ -15,7 +15,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/gate-review-prompt.py\"",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/gate-review-prompt.mjs\"",
             "timeout": 10
           }
         ]
