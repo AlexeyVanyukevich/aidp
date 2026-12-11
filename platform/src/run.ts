@@ -725,9 +725,18 @@ function inTurn(steps: (() => number)[]): number {
   return 0
 }
 
+/**
+ * The checks' database: a container, so Docker, unless `TEST_DATABASE_URL` names a PostgreSQL
+ * server the suites make their databases on (CI's Windows and macOS runners, which have no Linux
+ * containers). A blank value counts as unset, as the suites' helper reads it.
+ */
+function needDatabase(m: Machine): void {
+  if (!m.env.TEST_DATABASE_URL?.trim()) m.core.needDocker()
+}
+
 function test(m: Machine): number {
   prepare(m)
-  m.core.needDocker()
+  needDatabase(m)
   return inTurn(
     (
       [
@@ -745,7 +754,7 @@ function test(m: Machine): number {
 
 function testUi(m: Machine): number {
   prepare(m)
-  m.core.needDocker()
+  needDatabase(m)
   m.core.step(JOURNEYS)
   return m.core.run('npx', ['playwright', 'test'])
 }
@@ -790,7 +799,7 @@ function needChromium(m: Machine): void {
 function checkAll(m: Machine): number {
   m.core.needNode()
   m.core.needDeps()
-  m.core.needDocker()
+  needDatabase(m)
   needChromium(m)
   const checked = check(m)
   if (checked !== 0) return checked

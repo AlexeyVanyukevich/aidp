@@ -90,6 +90,8 @@ export class World {
   readonly env: NodeJS.ProcessEnv
   /** Each command the core ran, and the `DATABASE_URL` it was given, if any. */
   readonly commands: { line: string; database?: string }[] = []
+  /** How many times the core was asked to check for Docker. */
+  dockerChecks = 0
   /** Each command the core asked. */
   readonly asked: string[] = []
   readonly envFile = join(this.dir, '.env')
@@ -197,7 +199,9 @@ export class World {
     },
     loadEnvFile: () => {},
     needEnv: () => this.o.envCreated ?? false,
-    needDocker: () => {},
+    needDocker: () => {
+      this.dockerChecks++
+    },
     needNode: () => {},
     needDeps: () => {},
     needPlugins: () => {},

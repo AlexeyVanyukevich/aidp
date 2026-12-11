@@ -265,6 +265,32 @@ describe('the scenarios run what they run today', () => {
   })
 })
 
+describe('the checks need Docker only without a test database server', () => {
+  const VALUES: { name: string; value: string | undefined; docker: boolean }[] = [
+    { name: 'unset', value: undefined, docker: true },
+    { name: 'empty', value: '', docker: true },
+    { name: 'blank', value: '  ', docker: true },
+    { name: 'a server', value: 'postgres://postgres:root@localhost:5432/postgres', docker: false },
+  ]
+  const rows = ['check', 'test', 'test:ui', 'check:all'].flatMap((name) =>
+    VALUES.map((v) => ({ scenario: name, ...v })),
+  )
+  it.each(rows)('$scenario with TEST_DATABASE_URL $name: Docker checked $docker', async (row) => {
+    const env = row.value === undefined ? {} : { TEST_DATABASE_URL: row.value }
+    const { w, died } = await scenario([row.scenario], { env })
+    expect(died).toBeUndefined()
+    if (row.docker) expect(w.dockerChecks).toBeGreaterThan(0)
+    else expect(w.dockerChecks).toBe(0)
+  })
+
+  it('migrate still checks for Docker with a test database server: it uses compose', async () => {
+    const { w } = await scenario(['migrate'], {
+      env: { TEST_DATABASE_URL: 'postgres://postgres:root@localhost:5432/postgres' },
+    })
+    expect(w.dockerChecks).toBeGreaterThan(0)
+  })
+})
+
 describe('the usage list', () => {
   it.each([[[]], [['-h']], [['--help']]])('%j prints it and gives 0', async (argv) => {
     const { w, code } = await scenario(argv)
