@@ -201,15 +201,15 @@ describe('the spec-writer', () => {
     'mcp__board__request_approval',
   ]
 
-  it('drafts on Opus at high effort, with read tools and the board alone', () => {
+  it('drafts on Sonnet at high effort, with read tools and the board alone', () => {
     expect(PHASES.spec).toEqual({
       agent: 'spec-writer',
-      model: 'opus',
+      model: 'sonnet',
       effort: 'high',
       permissionMode: 'default',
       tools: TOOLS,
     })
-    expect(AGENTS['spec-writer']).toMatchObject({ model: 'opus', tools: TOOLS })
+    expect(AGENTS['spec-writer']).toMatchObject({ model: 'sonnet', tools: TOOLS })
   })
 
   it('asks every open question in one batch, saves, and leaves Open questions empty', () => {
