@@ -63,6 +63,30 @@ Rows skipped on Windows, because it has no process groups, signals or execute bi
 rows of `runner/tests/integration/board-cli-wrapper.test.ts` (AC3, AC11) and the POSIX block of
 `platform/tests/unit/executable.test.ts`. `long-paths.test.ts` runs on Windows alone.
 
+## Checks in CI
+
+`.github/workflows/check.yml` runs `./run check:all` on every push, and on demand, on GitHub's
+`ubuntu-latest`, `windows-latest` and `macos-latest` runners. A job failing on one OS does not
+stop the others, and each job has 60 minutes. The workflow uses no secret: it reads the git
+dependencies (`charter`, `@zellige/core`, `@zellige/react`), locked as `git+ssh` URLs, over
+HTTPS, which works while their repositories are public.
+
+The suites need a real PostgreSQL, never a mock. They get one from
+`server/tests/test-database.ts`. When `TEST_DATABASE_URL` is unset or blank, the helper
+starts a `postgres:16-alpine` container, as on the owner's machines and on Ubuntu in CI. When
+`TEST_DATABASE_URL` names a PostgreSQL server, the helper makes a database there for the run
+instead (`aidp_test_` and 32 hex digits, UTF-8 with the C locale, as the container's sorts) and
+drops it at the end. In CI that server is PostgreSQL 17, preinstalled, on Windows, and PostgreSQL
+16 from Homebrew on macOS: those runners cannot run a Linux container. This departs on purpose
+from charter's rule that the database is started by Testcontainers, and keeps its point, a real
+database (CHR-19).
+
+To run the checks against a server of your own, set `TEST_DATABASE_URL` in the environment
+(`.env` is not read for the checks) to a URL whose user may create databases, for example
+`postgres://postgres:secret@localhost:5432/postgres`. `./run check`, `test`, `test:ui` and
+`check:all` then need no Docker. A run that is killed leaves its `aidp_test_…` databases
+behind; drop them by hand. Use a server of its own for this, not the board's database server.
+
 ## Reviewing at the board's gates
 
 `.claude/skills/gate-review/` says how a session reviews a task waiting at a gate (a spec, a
@@ -97,7 +121,7 @@ when the change is repository-wide.
 ## Before committing
 
 `./run check` — types, formatting, the web app's lint, and every workspace's suite. It needs
-Docker running, which it checks first. `./run` starts the same way from bash, Git Bash and PowerShell;
+Docker running, unless `TEST_DATABASE_URL` is set (see "Checks in CI"), which it checks first. `./run` starts the same way from bash, Git Bash and PowerShell;
 from cmd it is `.\run check`, and `node run check` works from any shell. Every step runs whatever the earlier ones returned, and a failed run ends with a `Failed steps:` block and the first failed step's exit code. A change to the web app also runs `./run test:ui`, the browser journeys; `./run check:all`
 runs both, the journeys whatever the check returned, and is what `npm test` runs.
 

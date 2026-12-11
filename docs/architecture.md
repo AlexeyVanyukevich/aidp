@@ -1020,9 +1020,24 @@ change the task's test command on its card, or the project's in Settings, then R
 takes the task's chosen command, else the project's default, and checks it again. The `tests`
 stage runs the command as before, with no static check.
 
+**The suites' database.** The server suite, the runner's scenarios and the browser journeys
+each get a real PostgreSQL from `server/tests/test-database.ts`. The runner's scenarios take one
+database from it in their global setup (`runner/tests/scenario-database.ts`), migrate it once as
+a template, and each scenario file copies it into a database named after the template and the
+file, which the file drops when it ends. The helper gives a `postgres:16-alpine`
+container, or, when `TEST_DATABASE_URL` names a PostgreSQL server, a database of their own made
+on it (`aidp_test_` and 32 hex digits, UTF-8 with the C locale) and dropped when they end. The
+server suite's startup tests name their extra databases after the suite's and drop them too, and
+the tests that end connections end only their own database's, so a shared server keeps nothing
+of a run and loses nothing to it. `.github/workflows/check.yml` runs `./run check:all` on every
+push on GitHub's Ubuntu, Windows and macOS runners; Ubuntu uses containers, and Windows
+(PostgreSQL 17, preinstalled) and macOS (PostgreSQL 16, from Homebrew) use `TEST_DATABASE_URL`,
+since those runners cannot run a Linux container. CONTRIBUTING, "Checks in CI", says more.
+
 **`check:all` and the browser journeys.** `./run check:all` is the root `npm test`, the AIDP
 project's default test command, and passes on Windows, macOS and Ubuntu; CONTRIBUTING says how
-the tests stay portable. It checks `needNode`, `needDeps` and `needDocker`, then
+the tests stay portable. It checks `needNode`, `needDeps` and, unless `TEST_DATABASE_URL` is set,
+`needDocker` (as do `test` and `test:ui`; `dev`, `migrate` and `price:set` always check it), then
 that Chromium starts (it launches and closes `chromium` from `@playwright/test`); when it does not,
 the scenario exits non-zero naming `npx playwright install chromium`, before any step, so `Types`
 is never printed. Every step of `./run test`, `./run check` and `./run check:all` runs whatever the

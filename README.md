@@ -72,7 +72,7 @@ path. Start a cancelled task's run again from its card. In this repository
 `npm test` runs `node run check:all`, the full check (Types, Lint, Formatting and the suites)
 followed by the browser journeys, every step run whatever the earlier ones returned, so the project's default test command, `npm test`, covers all
 of them; `./run check` is the check without the journeys, and `./run test` runs the suites
-alone. A run of this project needs Docker running and Chromium installed
+alone. A run of this project needs Docker running, unless `TEST_DATABASE_URL` is set (CONTRIBUTING, "Checks in CI"), and Chromium installed
 (`npx playwright install chromium`). A project with a slower suite sets `TEST_TIMEOUT_MS` in
 `.env`; the default is 30 minutes. A new
 project starts with the test command `npm test`; its test commands
@@ -110,7 +110,7 @@ pauses and blocks have defaults, and can be set in `.env`:
 | `MARKER_POLL_MS` | 500     | How often the runner looks for the paused marker              |
 | `RUN_SLOTS`      | 1       | How many runs the runner carries at once, one per project     |
 
-    ./run check          # types, lint, formatting, every suite, each run whatever the earlier ones returned (needs Docker)
+    ./run check          # types, lint, formatting, every suite, each run whatever the earlier ones returned (needs Docker, unless TEST_DATABASE_URL is set)
     ./run check:all      # check, then, whatever it returned, the browser journeys with one retry (needs Chromium too); a failure ends with a Failed steps block
     ./run test:ui        # the browser journeys, with a fake claude
     ./run smoke          # one real task against a throwaway repository; spends tokens
