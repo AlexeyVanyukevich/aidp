@@ -6,8 +6,8 @@ import {
   PHASES,
   TEST_KIND_CHECK,
   helpModel,
+  type HelpMode,
 } from '../../src/phases/agents.js'
-import type { HelpWork } from '../../src/contract.js'
 import { GENERATED_SUFFIXES, LOCKFILES } from '../../src/pr-diff.js'
 
 // The fake claude calls the board's MCP server directly, past Claude Code's tool lists, so the
@@ -852,25 +852,23 @@ describe('the title phase', () => {
 })
 
 describe('the model of a help', () => {
-  const rows: { mode: HelpWork['mode']; model: string; effort: string }[] = [
-    { mode: 'suggest', model: 'sonnet', effort: 'high' },
-    { mode: 'suggest_all', model: 'sonnet', effort: 'high' },
-    { mode: 'explain', model: 'sonnet', effort: 'high' },
-    { mode: 'review', model: 'opus', effort: 'high' },
-    { mode: 'restate', model: 'opus', effort: 'high' },
-    { mode: 'recommend', model: 'opus', effort: 'high' },
-    { mode: 'check', model: 'opus', effort: 'high' },
-    { mode: 'advise', model: 'opus', effort: 'high' },
-    { mode: 'code_review', model: 'opus', effort: 'high' },
-  ]
-  // A mode added to HelpWork without a row here fails the type check.
-  const covered: Record<HelpWork['mode'], true> = Object.fromEntries(
-    rows.map((row) => [row.mode, true as const]),
-  ) as Record<HelpWork['mode'], true>
+  // A mode missing here is a type error: the table is a Record over every mode.
+  const table: Record<HelpMode, { model: string; effort: string }> = {
+    suggest: { model: 'sonnet', effort: 'high' },
+    suggest_all: { model: 'sonnet', effort: 'high' },
+    explain: { model: 'sonnet', effort: 'high' },
+    review: { model: 'opus', effort: 'high' },
+    review_plan: { model: 'opus', effort: 'high' },
+    restate: { model: 'opus', effort: 'high' },
+    check: { model: 'opus', effort: 'high' },
+    recommend: { model: 'opus', effort: 'high' },
+    advise: { model: 'opus', effort: 'high' },
+    code_review: { model: 'opus', effort: 'high' },
+  }
+  const rows = (Object.keys(table) as HelpMode[]).map((mode) => ({ mode, ...table[mode] }))
 
-  it('AC1: has a row for every mode', () => {
-    expect(Object.keys(covered).toSorted()).toEqual(rows.map((row) => row.mode).toSorted())
-    expect(rows).toHaveLength(9)
+  it('AC1: names a model for the review_plan the board sends', () => {
+    expect(helpModel('review_plan')).toEqual({ model: 'opus', effort: 'high' })
   })
 
   it.each(rows)('AC1: $mode runs on $model at $effort effort', ({ mode, model, effort }) => {

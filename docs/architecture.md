@@ -1104,7 +1104,7 @@ Glob, `get_task`, `get_spec`, `list_projects`, `list_tasks`, `read_task`, `get_q
 `get_decision`, `get_phase_record` and `save_help_result`. The guard
 refuses everything else. The model follows the help's mode (`helpModel` in
 `runner/src/phases/agents.ts`): the question helps (`suggest`, `suggest_all`, `explain`) run on
-Sonnet at high effort, the decision helps (`review`, `restate`, `recommend`, `check`, `advise`,
+Sonnet at high effort, the decision helps (`review`, `review_plan`, `restate`, `recommend`, `check`, `advise`,
 `code_review`) on Opus at high effort. `carryHelp` passes the mode to `runProcess` for the first
 process and the resume alike, writes the Help phase's `phase_start` model from it, and writes the
 help's own `agents.json` with the helper's `model` set to the mode's, so the agent definition never

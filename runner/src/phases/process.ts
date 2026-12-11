@@ -3,11 +3,11 @@ import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 
 import { basename, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { Readable } from 'node:stream'
-import type { HelpWork, PhaseName, SessionTotals } from '../contract.js'
+import type { PhaseName, SessionTotals } from '../contract.js'
 import { newEvent, type EventSink } from '../sink.js'
 import { StreamNormalizer } from '../stream/normalize.js'
 import { childEnv } from '../child-env.js'
-import { PHASES, helpModel } from './agents.js'
+import { PHASES, helpModel, type HelpMode } from './agents.js'
 import { addDirsOf, buildClaudeArgs } from './claude-args.js'
 import { CODE_MOVED_MARKER, PAUSED_MARKER } from './run-dir.js'
 
@@ -27,7 +27,7 @@ export interface ProcessInput {
   baseline: Record<string, SessionTotals>
   token: string
   /** A help's mode: its model and effort come from the mode, for the first process and a resume. */
-  helpMode?: HelpWork['mode']
+  helpMode?: HelpMode
 }
 
 export interface ProcessTiming {

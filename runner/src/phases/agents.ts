@@ -494,11 +494,15 @@ export const AGENTS: Record<
  * The model and effort of a help, by its mode: the owner's question helps run on Sonnet, the
  * decision helps on Opus. A mode added to `HelpWork` is a type error until it is placed here.
  */
-const HELP_MODELS: Record<HelpWork['mode'], { model: string; effort: string }> = {
+/** The board also sends `review_plan`, which the runner's `HelpWork` leaves out. */
+export type HelpMode = HelpWork['mode'] | 'review_plan'
+
+const HELP_MODELS: Record<HelpMode, { model: string; effort: string }> = {
   suggest: { model: 'sonnet', effort: 'high' },
   suggest_all: { model: 'sonnet', effort: 'high' },
   explain: { model: 'sonnet', effort: 'high' },
   review: { model: 'opus', effort: 'high' },
+  review_plan: { model: 'opus', effort: 'high' },
   restate: { model: 'opus', effort: 'high' },
   recommend: { model: 'opus', effort: 'high' },
   check: { model: 'opus', effort: 'high' },
@@ -506,6 +510,6 @@ const HELP_MODELS: Record<HelpWork['mode'], { model: string; effort: string }> =
   code_review: { model: 'opus', effort: 'high' },
 }
 
-export function helpModel(mode: HelpWork['mode']): { model: string; effort: string } {
+export function helpModel(mode: HelpMode): { model: string; effort: string } {
   return { ...HELP_MODELS[mode] }
 }
