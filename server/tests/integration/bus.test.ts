@@ -41,7 +41,7 @@ describe('the bus', () => {
   it('reconnects after its connection is ended, says so, and delivers again', async () => {
     const resynced = app.bus.next('resync', 10_000)
     await sql`select pg_terminate_backend(pid) from pg_stat_activity
-      where query ilike 'listen%'`.execute(getTestDb())
+      where query ilike 'listen%' and datname = current_database()`.execute(getTestDb())
     expect(await resynced).toEqual({ topic: 'resync' })
 
     const received = app.bus.next('run.queued', 5_000)

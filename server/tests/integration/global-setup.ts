@@ -1,11 +1,11 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql'
 import { createDb } from '../../src/db/client.js'
 import { runMigrations } from '../../src/db/migrate.js'
+import { startTestDatabase, type TestDatabase } from '../test-database.js'
 
-let container: StartedPostgreSqlContainer
+let database: TestDatabase | undefined
 let home: string | undefined
 
 declare module 'vitest' {
@@ -19,8 +19,8 @@ interface GlobalSetupContext {
 }
 
 export async function setup({ provide }: GlobalSetupContext): Promise<void> {
-  container = await new PostgreSqlContainer('postgres:16-alpine').start()
-  const databaseUrl = container.getConnectionUri()
+  database = await startTestDatabase()
+  const databaseUrl = database.url
   const db = createDb(databaseUrl)
   try {
     await runMigrations(db)
@@ -28,12 +28,12 @@ export async function setup({ provide }: GlobalSetupContext): Promise<void> {
     await db.destroy()
   }
   provide('databaseUrl', databaseUrl)
-  // After the container starts, so a failed start leaves no directory behind.
+  // After the database is made, so a failed start leaves no directory behind.
   home = mkdtempSync(join(tmpdir(), 'aidp-suite-'))
   process.env.BOARD_HOME = home
 }
 
 export async function teardown(): Promise<void> {
   if (home !== undefined) rmSync(home, { recursive: true, force: true })
-  await container?.stop()
+  await database?.stop()
 }

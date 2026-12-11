@@ -14,7 +14,6 @@ import { loadRunnerConfig } from '../../../src/config.js'
 import { pushToMain, targetRepository, useTestGitIdentity } from '../target-repo.js'
 import { endTree, nodeHost, STOP_REQUEST } from '@board/platform'
 import { fakeClaude, fakeGh } from '../../fake/programs.js'
-import { TEMPLATE_DATABASE } from '../../scenario-database.js'
 
 /** The server's clock runs ahead of real time by this much; a test moves it, then resets it. */
 export const clock = { offsetMs: 0 }
@@ -40,11 +39,13 @@ export function useScenarioBoard(file: string): void {
   beforeAll(async () => {
     useTestGitIdentity()
     const maintenanceUrl = inject('scenarioMaintenanceUrl')
-    // A name unique within the run: the file's base name, as a SQL identifier.
-    name = `scenario_${basename(file, '.test.ts').replaceAll('-', '_')}`
+    const template = inject('scenarioTemplate')
+    // Unique within the run, and on a shared server: the template's name, cut to keep within
+    // PostgreSQL's 63 bytes, and the file's base name, as a SQL identifier.
+    name = `${template.slice(0, 26)}_${basename(file, '.test.ts').replaceAll('-', '_')}`
     maintenance = createDb(maintenanceUrl)
     await sql.raw(`drop database if exists ${name} with (force)`).execute(maintenance)
-    await copyTemplate(maintenance, name)
+    await copyTemplate(maintenance, name, template)
     const url = new URL(maintenanceUrl)
     url.pathname = `/${name}`
     databaseUrl = url.toString()
@@ -109,10 +110,14 @@ export function useScenarioBoard(file: string): void {
 }
 
 /** Copies the template; it fails while another connection to the template is still closing. */
-async function copyTemplate(maintenance: Kysely<Database>, name: string): Promise<void> {
+async function copyTemplate(
+  maintenance: Kysely<Database>,
+  name: string,
+  template: string,
+): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     try {
-      await sql.raw(`create database ${name} template ${TEMPLATE_DATABASE}`).execute(maintenance)
+      await sql.raw(`create database ${name} template ${template}`).execute(maintenance)
       return
     } catch (error) {
       if (attempt >= 20) throw error

@@ -9,7 +9,18 @@ import { migrations } from '../../src/db/migrations/index.js'
 import { closeTestDb, getTestDb, TEST_RUNNER_KEY } from './helpers.js'
 import { inject } from 'vitest'
 
-afterAll(closeTestDb)
+/** The suite's own database name: each database here is named after it, so runs never collide. */
+const SUITE = new URL(inject('databaseUrl')).pathname.slice(1)
+const SUFFIXES = ['pending', 'gh_bin', 'failing', 'migrate'] as const
+
+afterAll(async () => {
+  // On a server shared between runs, nothing of this file may stay behind.
+  for (const suffix of SUFFIXES)
+    await sql`drop database if exists ${sql.id(`${SUITE}_${suffix}`)} with (force)`.execute(
+      getTestDb(),
+    )
+  await closeTestDb()
+})
 
 const SERVER_DIR = fileURLToPath(new URL('../..', import.meta.url))
 
@@ -24,7 +35,11 @@ const freePort = () =>
   })
 
 /** A database of its own, migrated up to `upTo` only, so the latest migration is pending. */
-async function pendingDatabase(name: string, breakLatest: boolean): Promise<string> {
+async function pendingDatabase(
+  suffix: (typeof SUFFIXES)[number],
+  breakLatest: boolean,
+): Promise<string> {
+  const name = `${SUITE}_${suffix}`
   await sql`create database ${sql.id(name)}`.execute(getTestDb())
   const url = new URL(inject('databaseUrl'))
   url.pathname = `/${name}`
@@ -67,7 +82,7 @@ const listening = async (port: number) =>
 
 describe('starting the server', () => {
   it('applies a pending migration before it answers', async () => {
-    const databaseUrl = await pendingDatabase('startup_pending', false)
+    const databaseUrl = await pendingDatabase('pending', false)
     const port = await freePort()
     const child = spawn(process.execPath, ['--import', 'tsx', 'src/server.ts'], {
       cwd: SERVER_DIR,
@@ -87,7 +102,7 @@ describe('starting the server', () => {
 
   // AC11: a gh the server cannot find is a warning, not a reason not to start.
   it('AC11: starts and answers when GH_BIN names nothing, logging one line about it', async () => {
-    const databaseUrl = await pendingDatabase('startup_gh_bin', false)
+    const databaseUrl = await pendingDatabase('gh_bin', false)
     const port = await freePort()
     const missing = fileURLToPath(new URL('../../no-such-gh/gh.exe', import.meta.url))
     const child = spawn(process.execPath, ['--import', 'tsx', 'src/server.ts'], {
@@ -113,7 +128,7 @@ describe('starting the server', () => {
 
   it('exits without listening when a migration fails, naming it and the database’s error', () => {
     return (async () => {
-      const databaseUrl = await pendingDatabase('startup_failing', true)
+      const databaseUrl = await pendingDatabase('failing', true)
       const port = await freePort()
       const result = spawnSync(process.execPath, ['--import', 'tsx', 'src/server.ts'], {
         cwd: SERVER_DIR,
@@ -132,7 +147,7 @@ describe('starting the server', () => {
   })
 
   it('names the migration under `npm run migrate` too', async () => {
-    const databaseUrl = await pendingDatabase('startup_migrate', true)
+    const databaseUrl = await pendingDatabase('migrate', true)
     const result = spawnSync(process.execPath, ['--import', 'tsx', 'src/db/migrate.ts'], {
       cwd: SERVER_DIR,
       env: env(databaseUrl, 0),

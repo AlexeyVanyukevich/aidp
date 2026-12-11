@@ -4,10 +4,10 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { endTree, nodeHost } from '@board/platform'
-import { PostgreSqlContainer } from '@testcontainers/postgresql'
 import pg from 'pg'
 import type { Core } from '../../platform/src/run.js'
 import { fakeClaude, fakeGh } from '../../runner/tests/fake/programs.js'
+import { startTestDatabase } from '../../server/tests/test-database.js'
 
 const REPO = resolve(import.meta.dirname, '../..')
 const WINDOWS = process.platform === 'win32'
@@ -596,8 +596,8 @@ function labelled(child: ChildProcess, label: string): ChildProcess {
 
 export default async function globalSetup(): Promise<() => Promise<void>> {
   const PORT = await freePort()
-  const db = await new PostgreSqlContainer('postgres:16-alpine').start()
-  const databaseUrl = db.getConnectionUri()
+  const db = await startTestDatabase()
+  const databaseUrl = db.url
   const root = mkdtempSync(join(tmpdir(), 'board-ui-'))
   const repoPath = targetRepository(root, 'pay')
   const opsPath = targetRepository(root, 'ops')
