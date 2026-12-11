@@ -12,6 +12,7 @@
     "migrate": "tsx src/db/migrate.ts",
     "price:set": "tsx scripts/set-price.ts",
     "recommendation-rate": "tsx scripts/recommendation-rate.ts",
+    "spec-model-rate": "tsx scripts/spec-model-rate.ts",
     "test": "vitest run"
   },
   "dependencies": {
