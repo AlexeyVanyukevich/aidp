@@ -2,7 +2,9 @@
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-// What Python's `\b` counts as a word character, so "reviews" and "review_x" do not match.
+// A word goes on while a letter, number, mark or connector follows, so "reviews", "review_x" and
+// "review" with a combining accent do not match. Python's `\b`, which the hook once used, ended
+// the word before a mark or a connector other than `_`; no prompt in the dataset tells them apart.
 const WORD = '[\\p{L}\\p{N}\\p{Mn}\\p{Mc}\\p{Pc}]'
 
 const GATE = new RegExp(
