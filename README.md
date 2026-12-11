@@ -20,13 +20,32 @@ resuming correctly from the answer. What the board does today is in
 
 ## Running it
 
-Needs Node 24, Docker, Claude Code 2.1.295 or later signed in (`claude update` brings an older
-one up to date), and the GitHub CLI signed in (`gh auth login`). On Windows it also needs Git for
-Windows, whose bash runs each project's setup and test commands, and the runner takes Claude Code
-and the GitHub CLI only as `.exe` files: Claude Code's native installer gives `claude.exe`, and
-the GitHub CLI's installer `gh.exe`. A `.cmd` shim, as an npm install of either leaves, is
-refused. When Git for Windows is installed somewhere the runner does not find, set
-`CLAUDE_CODE_GIT_BASH_PATH` to its `bash.exe`.
+The board runs on Windows 11, macOS and Ubuntu, natively: on Windows it runs as Windows programs,
+not inside a WSL distribution, though Docker Desktop, which it needs for PostgreSQL, runs its own
+engine on WSL 2 (or Hyper-V). Every one of them needs:
+
+- Node 24;
+- git;
+- Docker with Compose v2: Docker Desktop on Windows and macOS, Docker Engine with the Compose
+  plugin on Ubuntu, usable without `sudo`;
+- Claude Code 2.1.295 or later, signed in (`claude update` brings an older one up to date);
+- the GitHub CLI, signed in (`gh auth login`).
+
+On Windows it also needs Git for Windows, whose bash runs each project's setup and test commands,
+and the runner takes Claude Code and the GitHub CLI only as `.exe` files: Claude Code's native
+installer gives `claude.exe`, and the GitHub CLI's installer `gh.exe`. A `.cmd` shim, as an npm
+install of either leaves, is refused. When Git for Windows is installed somewhere the runner does
+not find, set `CLAUDE_CODE_GIT_BASH_PATH` to its `bash.exe`. Long paths need nothing from you for
+git: the runner gives git `core.longpaths=true` on Windows. That covers git only, not other tools
+a project's commands run.
+
+How far each is checked: CI (`.github/workflows/check.yml`) runs `./run check:all` on every push
+on GitHub's Windows, macOS and Ubuntu runners, with the fake `claude` and `gh`, and on Windows and
+macOS against a native PostgreSQL instead of Docker; it never runs `./run dev` or real Claude
+Code. By hand, `./run check:all` ran on Windows 11 and on Ubuntu 22.04 under WSL on 2026-12-11
+(under WSL one journey fails 2 runs in 3, AIDP-274), and `./run dev` and `./run stop` ran on both
+on 2026-12-08. A real task, with real Claude Code, has run only on macOS so far, and native Ubuntu
+with Docker Engine has not been tried.
 
 `./run` is a Node script, the same on every OS. Start it as `./run` from bash, zsh, Git Bash or
 PowerShell; from cmd as `.\run`, or as `run` where cmd searches the current directory (it does

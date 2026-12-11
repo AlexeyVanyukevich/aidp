@@ -3,6 +3,9 @@
 What the board does today. This document is authoritative; a task's spec, on the board, is a
 decision record and says why, not what.
 
+The board runs on Windows 11, macOS and Ubuntu. The README says what each needs and how far each
+is checked; CONTRIBUTING says how the tests stay portable.
+
 ## The parts
 
 | Part     | Where         | What it does                                                                                                                                                                                                                                |
@@ -1035,7 +1038,8 @@ push on GitHub's Ubuntu, Windows and macOS runners; Ubuntu uses containers, and 
 since those runners cannot run a Linux container. CONTRIBUTING, "Checks in CI", says more.
 
 **`check:all` and the browser journeys.** `./run check:all` is the root `npm test`, the AIDP
-project's default test command, and passes on Windows, macOS and Ubuntu; CONTRIBUTING says how
+project's default test command, and runs on Windows, macOS and Ubuntu (the README says how far
+each is checked); CONTRIBUTING says how
 the tests stay portable. It checks `needNode`, `needDeps` and, unless `TEST_DATABASE_URL` is set,
 `needDocker` (as do `test` and `test:ui`; `dev`, `migrate` and `price:set` always check it), then
 that Chromium starts (it launches and closes `chromium` from `@playwright/test`); when it does not,

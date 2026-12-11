@@ -38,7 +38,8 @@ are what catches the two drifting apart. Change both in the same commit.
 
 ## Tests that run on every OS
 
-The suites and the journeys pass on Windows, macOS and Ubuntu. Four habits keep them there:
+The suites and the journeys are written to pass on Windows, macOS and Ubuntu; the README says how
+far each is checked. Four habits keep them there:
 
 - **A fake program goes through `runner/tests/fake/programs.ts`.** The runner starts only an
   `.exe` on Windows, so there `fakeProgram` copies a launcher built from
