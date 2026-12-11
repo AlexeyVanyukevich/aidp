@@ -1104,6 +1104,19 @@ step under them runs, and `runner/scripts/flaky-journeys.ts` runs only when the 
 `Everything is clean`, `Failed steps:` and the exit code concern the steps that ran. `./run test`
 on its own chooses among its three suites.
 
+**How the stream fixtures are recorded.** The `.ndjson` files under `runner/tests/fixtures/stream/`
+are real `claude` output, which the fake claude replays and the normalizer's tests read. They are
+recorded on the owner's subscription, never the API, with `npm run record-stream --workspace
+runner -- [slice1|pauses|specs|all]` (`runner/scripts/record-stream.ts`); its `limit` steps are
+the owner's, run when an account is refused. `claude`'s output goes to a temporary directory
+first, and only a copy scrubbed of the home directory reaches the repository: the home directory
+as written, JSON-escaped, with forward slashes on Windows, and in Claude Code's project-directory
+form, all replaced by `~`. If the user name, or the home folder's own name, is still in a
+recording afterwards, on a line or split across a streamed block, the program says where and
+exits 1. Windows records `slice1` and `limit` only: `term-1` and `term-2` need a graceful SIGTERM,
+which Windows cannot send, and the `specs` recordings stream paths under the home directory in
+pieces too small to scrub. `interrupted.ndjson` is recorded by nothing (AIDP-289).
+
 **What the verifier counts as a test having run.** A passing test command is evidence for a test
 inside a suite it runs, once the branch's files show the test exists, whether or not the diff
 changes it; the verifier reads which suites ran from the step lines in the test output
