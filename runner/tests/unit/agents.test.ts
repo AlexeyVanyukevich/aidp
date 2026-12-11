@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   AFFECTED_TESTS_SEARCH,
   AGENTS,
+  LIVE_CODE_CHECK,
   LONG_PROOF_FORM,
   PHASES,
   TEST_KIND_CHECK,
@@ -1475,6 +1476,146 @@ describe('the test-kind check', () => {
     [
       'the three choices',
       'move the criterion to a named test the repository can run, add the test tooling as a requirement, or make it an owner check',
+    ],
+  ])('AC5: the review: mode has %s', (_name, clause) => {
+    expect(reviewMode()).toContain(clause)
+  })
+})
+
+describe('the live-code check', () => {
+  const part = (agent: string, start: string): string =>
+    AGENTS[agent]!.prompt.split('\n\n').find((p) => p.startsWith(start)) ?? ''
+  const reviewMode = (): string =>
+    AGENTS.helper!.prompt.split('\n\n').find((p) => p.startsWith('review:')) ?? ''
+
+  it.each(['spec-writer', 'planner', 'helper'])('AC1: the %s prompt holds the check', (agent) => {
+    expect(LIVE_CODE_CHECK).not.toContain('\n')
+    expect(LIVE_CODE_CHECK.length).toBeGreaterThan(0)
+    expect(AGENTS[agent]!.prompt).toContain(LIVE_CODE_CHECK)
+  })
+  it('AC1: the helper holds the check inside the review: mode', () => {
+    expect(reviewMode()).toContain(LIVE_CODE_CHECK)
+  })
+  it.each([
+    [
+      'board processes run from the board’s checkout',
+      'run from the board’s own checkout, never the branch under build',
+    ],
+    [
+      'they change on update and restart',
+      'change only when the owner updates that checkout and restarts them',
+    ],
+    ['a live-only criterion cannot pass Verify', 'can never pass Verify by a change on the branch'],
+    [
+      'the branch’s code runs in commands on its tree',
+      'runs only in commands run on the branch’s tree',
+    ],
+    ['the check is made from the code', 'the check is made from the code each time'],
+  ])('AC2: the check says %s', (_name, clause) => {
+    expect(LIVE_CODE_CHECK).toContain(clause)
+  })
+  it.each(['runner/', 'server/', 'web/', 'test-output.txt', 'agents.ts', 'tests/ui'])(
+    'AC2: the check never holds %s',
+    (word) => {
+      expect(LIVE_CODE_CHECK).not.toContain(word)
+    },
+  )
+
+  const CLAUSES: { agent: string; rule: string; clause: string }[] = [
+    {
+      agent: 'spec-writer',
+      rule: 'moves a failing criterion to a test of the branch’s code',
+      clause:
+        'moves it to a test of the branch’s code that the test command runs, and names where that test goes',
+    },
+    {
+      agent: 'spec-writer',
+      rule: 'asks the owner to choose, never alone',
+      clause:
+        'the choice is to make the criterion an owner check or to drop it. The writer never chooses alone',
+    },
+    {
+      agent: 'spec-writer',
+      rule: 'says in Context that the test is the evidence',
+      clause: 'says that the test, not that process’s output, is the evidence',
+    },
+    {
+      agent: 'planner',
+      rule: 'applies the check to each criterion not withdrawn',
+      clause: 'Before save_plan, apply the live-code check to each criterion that is not withdrawn',
+    },
+    {
+      agent: 'planner',
+      rule: 'names the criterion and the process',
+      clause: 'names the criterion, says which process makes what it reads',
+    },
+    {
+      agent: 'planner',
+      rule: 'offers the three options',
+      clause:
+        'move the criterion to a named test of the branch’s code that the test command runs, make it an owner check, or drop it',
+    },
+    {
+      agent: 'planner',
+      rule: 'asks for words at the plan gate, never high',
+      clause:
+        'asks the owner to answer in words at the plan gate, not with Approve plan. A plan that names such a criterion never has confidence high',
+    },
+    {
+      agent: 'planner',
+      rule: 'waits on the owner in the check row',
+      clause:
+        'cannot be settled as written and waits on the owner’s choice; the row never names the live artefact',
+    },
+    {
+      agent: 'planner',
+      rule: 'withdraws by quoting the answer',
+      clause: 'puts it in `withdrawn`, quoting that answer',
+    },
+    {
+      agent: 'planner',
+      rule: 'names the moved test in a step',
+      clause: 'new test is in a named step of the plan',
+    },
+    {
+      agent: 'planner',
+      rule: 'says the owner checks by hand at the pull request',
+      clause: 'the owner checks it by hand at the pull request',
+    },
+  ]
+  it.each(CLAUSES)('AC3/AC4: the $agent prompt $rule', ({ agent, clause }) => {
+    expect(AGENTS[agent]!.prompt).toContain(clause)
+  })
+  it('AC3: the earlier spec-writer clauses stay', () => {
+    const prompt = AGENTS['spec-writer']!.prompt
+    expect(prompt).toContain(TEST_KIND_CHECK)
+    expect(prompt).toContain('Prefer a criterion a run can check')
+  })
+  it('AC4: the planner has no request_approval clause for the live-code check', () => {
+    const own = AGENTS.planner!.prompt.split('\n\n').filter(
+      (p) => p.includes(LIVE_CODE_CHECK) || p.includes('live-code check'),
+    )
+    expect(own.length).toBeGreaterThan(0)
+    for (const p of own)
+      expect(p.replace('does not ask about it through request_approval', '')).not.toContain(
+        'request_approval',
+      )
+    expect(part('planner', 'Before save_plan, apply the live-code check')).toContain(
+      'does not ask about it through request_approval',
+    )
+  })
+  it.each([
+    [
+      'an uncheckable finding',
+      'fails the live-code check is an `uncheckable` finding with destination blocker',
+    ],
+    [
+      'the criterion’s id as evidence',
+      'the criterion’s id and the place in the code, as path:line, where a board process makes what the Then reads',
+    ],
+    [
+      'the three choices',
+      'move the criterion to a test of the branch’s code that the test command runs, make it an owner check, or drop it',
     ],
   ])('AC5: the review: mode has %s', (_name, clause) => {
     expect(reviewMode()).toContain(clause)

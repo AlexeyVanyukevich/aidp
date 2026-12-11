@@ -31,6 +31,10 @@ still catch what matters.
   driving a browser, check in the code that the named workspace can run a test of that kind that
   does the act: an existing test that does it, or the dependency that allows it. A criterion that
   fails this check is a blocker.
+- For each criterion whose Then reads something a board process makes or does while the run is in
+  progress, check in the code whether that process runs the branch's code or the base's. A
+  criterion that can be seen only through the base's code can never pass Verify by a change on the
+  branch, and is a blocker.
 
 ## Sort every finding
 
