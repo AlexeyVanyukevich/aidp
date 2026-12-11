@@ -2,8 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { CLI_PATH } from '../self.js'
-import { AGENTS, helpModel } from './agents.js'
-import type { HelpWork } from '../contract.js'
+import { AGENTS, helpModel, type HelpMode } from './agents.js'
 import { configDir } from './config-dir.js'
 
 const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`
@@ -59,7 +58,7 @@ export function prepareRunDir(
  * A help's own `agents.json`: a copy of the agents with only the helper's model set to the mode's,
  * so the agent definition never contradicts `--model`. The shared `AGENTS` is left as it is.
  */
-export function writeHelpAgents(dir: string, mode: HelpWork['mode']): void {
+export function writeHelpAgents(dir: string, mode: HelpMode): void {
   const helper = AGENTS.helper
   if (helper === undefined) throw new Error('the helper agent is missing')
   const agents = { ...AGENTS, helper: { ...helper, model: helpModel(mode).model } }
