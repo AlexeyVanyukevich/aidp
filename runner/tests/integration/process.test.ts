@@ -410,3 +410,66 @@ describe('runProcess start failures', () => {
     expect(readFileSync(join(runDir, 'build-1.stderr.log'), 'utf8')).toContain('late kill failure')
   })
 })
+
+describe('the model of a help process', () => {
+  const rows: {
+    name: string
+    helpMode: NonNullable<ProcessInput['helpMode']>
+    resume: boolean
+    model: string
+    effort: string
+  }[] = [
+    { name: 'a suggest help', helpMode: 'suggest', resume: false, model: 'sonnet', effort: 'high' },
+    {
+      name: 'a resumed suggest help',
+      helpMode: 'suggest',
+      resume: true,
+      model: 'sonnet',
+      effort: 'high',
+    },
+    {
+      name: 'an explain help',
+      helpMode: 'explain',
+      resume: false,
+      model: 'sonnet',
+      effort: 'high',
+    },
+    {
+      name: 'a code_review help',
+      helpMode: 'code_review',
+      resume: false,
+      model: 'opus',
+      effort: 'high',
+    },
+    {
+      name: 'a resumed code_review help',
+      helpMode: 'code_review',
+      resume: true,
+      model: 'opus',
+      effort: 'high',
+    },
+  ]
+  it.each(rows)('AC2: starts $name on $model at $effort effort', async (row) => {
+    const { input, deps } = setUp('exit 0')
+    let args: string[] = []
+    mocked.override = (...a) => {
+      args = a[1] as string[]
+      return (spawn as (...x: unknown[]) => ChildProcess)(...a)
+    }
+    await runProcess({ ...input, phase: 'help', helpMode: row.helpMode, resume: row.resume }, deps)
+    const after = (flag: string) => args[args.indexOf(flag) + 1]
+    expect(after('--model')).toBe(row.model)
+    expect(after('--effort')).toBe(row.effort)
+  })
+
+  it('AC2: a help with no mode keeps the phase’s own model', async () => {
+    const { input, deps } = setUp('exit 0')
+    let args: string[] = []
+    mocked.override = (...a) => {
+      args = a[1] as string[]
+      return (spawn as (...x: unknown[]) => ChildProcess)(...a)
+    }
+    await runProcess({ ...input, phase: 'help' }, deps)
+    expect(args[args.indexOf('--model') + 1]).toBe(PHASES.help.model)
+  })
+})

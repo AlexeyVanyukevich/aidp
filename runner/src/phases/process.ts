@@ -3,11 +3,11 @@ import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 
 import { basename, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { Readable } from 'node:stream'
-import type { PhaseName, SessionTotals } from '../contract.js'
+import type { HelpWork, PhaseName, SessionTotals } from '../contract.js'
 import { newEvent, type EventSink } from '../sink.js'
 import { StreamNormalizer } from '../stream/normalize.js'
 import { childEnv } from '../child-env.js'
-import { PHASES } from './agents.js'
+import { PHASES, helpModel } from './agents.js'
 import { addDirsOf, buildClaudeArgs } from './claude-args.js'
 import { CODE_MOVED_MARKER, PAUSED_MARKER } from './run-dir.js'
 
@@ -26,6 +26,8 @@ export interface ProcessInput {
   /** The session's totals as its previous process's result reported them (spec §7). */
   baseline: Record<string, SessionTotals>
   token: string
+  /** A help's mode: its model and effort come from the mode, for the first process and a resume. */
+  helpMode?: HelpWork['mode']
 }
 
 export interface ProcessTiming {
@@ -153,6 +155,8 @@ function asyncOutput(error: NodeJS.ErrnoException, input: ProcessInput, deps: Pr
 /** One `claude -p` launch: starting or resuming the phase's session (slice 2 spec, §6). */
 export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promise<ProcessResult> {
   const config = PHASES[input.phase]
+  const { model, effort } =
+    input.phase === 'help' && input.helpMode !== undefined ? helpModel(input.helpMode) : config
   const label = `${input.phase}-${input.attempt}`
   await endLeftover(input, deps)
   rmSync(join(input.runDir, PAUSED_MARKER), { force: true })
@@ -170,8 +174,8 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
     sessionId: input.sessionId,
     resume: input.resume,
     role: config.agent,
-    model: config.model,
-    effort: config.effort,
+    model,
+    effort,
     permissionMode: config.permissionMode,
     tools: config.tools,
     agentsJson: readFileSync(join(input.runDir, 'agents.json'), 'utf8'),
