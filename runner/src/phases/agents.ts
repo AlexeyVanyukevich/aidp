@@ -1,4 +1,4 @@
-import type { PhaseName } from '../contract.js'
+import type { HelpWork, PhaseName } from '../contract.js'
 import { GENERATED_SUFFIXES, LOCKFILES } from '../pr-diff.js'
 
 const BOARD = (tools: string[]) => tools.map((tool) => `mcp__board__${tool}`)
@@ -488,4 +488,24 @@ export const AGENTS: Record<
     prompt:
       'Answer the question you are given from the code. Be brief: paths, line numbers, and what you found. Do not speculate.',
   },
+}
+
+/**
+ * The model and effort of a help, by its mode: the owner's question helps run on Sonnet, the
+ * decision helps on Opus. A mode added to `HelpWork` is a type error until it is placed here.
+ */
+const HELP_MODELS: Record<HelpWork['mode'], { model: string; effort: string }> = {
+  suggest: { model: 'sonnet', effort: 'high' },
+  suggest_all: { model: 'sonnet', effort: 'high' },
+  explain: { model: 'sonnet', effort: 'high' },
+  review: { model: 'opus', effort: 'high' },
+  restate: { model: 'opus', effort: 'high' },
+  recommend: { model: 'opus', effort: 'high' },
+  check: { model: 'opus', effort: 'high' },
+  advise: { model: 'opus', effort: 'high' },
+  code_review: { model: 'opus', effort: 'high' },
+}
+
+export function helpModel(mode: HelpWork['mode']): { model: string; effort: string } {
+  return { ...HELP_MODELS[mode] }
 }

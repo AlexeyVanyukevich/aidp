@@ -5,7 +5,9 @@ import {
   LONG_PROOF_FORM,
   PHASES,
   TEST_KIND_CHECK,
+  helpModel,
 } from '../../src/phases/agents.js'
+import type { HelpWork } from '../../src/contract.js'
 import { GENERATED_SUFFIXES, LOCKFILES } from '../../src/pr-diff.js'
 
 // The fake claude calls the board's MCP server directly, past Claude Code's tool lists, so the
@@ -846,6 +848,33 @@ describe('the title phase', () => {
     expect(prompt).toContain('Read the code the task touches')
     expect(prompt).toContain('code’s own terms')
     expect(prompt).toContain('still suggest your best title')
+  })
+})
+
+describe('the model of a help', () => {
+  const rows: { mode: HelpWork['mode']; model: string; effort: string }[] = [
+    { mode: 'suggest', model: 'sonnet', effort: 'high' },
+    { mode: 'suggest_all', model: 'sonnet', effort: 'high' },
+    { mode: 'explain', model: 'sonnet', effort: 'high' },
+    { mode: 'review', model: 'opus', effort: 'high' },
+    { mode: 'restate', model: 'opus', effort: 'high' },
+    { mode: 'recommend', model: 'opus', effort: 'high' },
+    { mode: 'check', model: 'opus', effort: 'high' },
+    { mode: 'advise', model: 'opus', effort: 'high' },
+    { mode: 'code_review', model: 'opus', effort: 'high' },
+  ]
+  // A mode added to HelpWork without a row here fails the type check.
+  const covered: Record<HelpWork['mode'], true> = Object.fromEntries(
+    rows.map((row) => [row.mode, true as const]),
+  ) as Record<HelpWork['mode'], true>
+
+  it('AC1: has a row for every mode', () => {
+    expect(Object.keys(covered).toSorted()).toEqual(rows.map((row) => row.mode).toSorted())
+    expect(rows).toHaveLength(9)
+  })
+
+  it.each(rows)('AC1: $mode runs on $model at $effort effort', ({ mode, model, effort }) => {
+    expect(helpModel(mode)).toEqual({ model, effort })
   })
 })
 
