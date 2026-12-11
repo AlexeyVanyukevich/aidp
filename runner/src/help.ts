@@ -15,11 +15,11 @@ import {
 import { diffSections, type DiffSection } from './pr-diff.js'
 import { deleteRunDirectory, removeCheckout, type LogContext } from './worktree-log.js'
 import { newEvent, EventSink } from './sink.js'
-import { PHASES } from './phases/agents.js'
+import { PHASES, helpModel } from './phases/agents.js'
 import { attr, escape, linkedProjects } from './phases/handoff.js'
 import { runPaths } from './run-steps.js'
 import { runProcess, type ProcessResult, type ProcessTiming } from './phases/process.js'
-import { HELP_SAVED_MARKER, prepareRunDir } from './phases/run-dir.js'
+import { HELP_SAVED_MARKER, prepareRunDir, writeHelpAgents } from './phases/run-dir.js'
 import { PR_DIFF } from './hooks/guard.js'
 
 /** Helps a runner carries at once, beside its run. */
@@ -320,6 +320,7 @@ export async function carryHelp(work: HelpWork, deps: HelpDeps): Promise<void> {
       }
       runDir = join(config.home, 'helps', work.id)
       prepareRunDir(runDir)
+      writeHelpAgents(runDir, work.mode)
     } else {
       const removals: LogContext = { home: config.home, runId, clock: () => new Date() }
       try {
@@ -336,6 +337,7 @@ export async function carryHelp(work: HelpWork, deps: HelpDeps): Promise<void> {
       }
       worktree = made.worktree
       runDir = made.runDir
+      writeHelpAgents(runDir, work.mode)
     }
     token = await api.issueHelpToken(work.id)
     const sink = new EventSink(api, join(runDir, 'events.ndjson'), () => token)
@@ -354,7 +356,13 @@ export async function carryHelp(work: HelpWork, deps: HelpDeps): Promise<void> {
     const sessionId = randomUUID()
     await sink.send([
       newEvent(
-        { runId, phaseId: work.phase_id, agent, type: 'phase_start', model: PHASES.help.model },
+        {
+          runId,
+          phaseId: work.phase_id,
+          agent,
+          type: 'phase_start',
+          model: helpModel(work.mode).model,
+        },
         { payload: { name: 'help', attempt: work.attempt, session_id: sessionId } },
       ),
     ])
@@ -367,6 +375,7 @@ export async function carryHelp(work: HelpWork, deps: HelpDeps): Promise<void> {
       runId,
       phaseId: work.phase_id,
       phase: 'help' as const,
+      helpMode: work.mode,
       attempt: work.attempt,
       prompt,
       sessionId: session,

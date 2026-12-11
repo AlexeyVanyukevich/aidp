@@ -407,6 +407,7 @@ async function carried(
     marker?: boolean
     heartbeat?: 'ok' | 'stop' | 'reject'
     signal?: { on: number; kind: 'restart' | 'shutdown' }
+    mode?: HelpWork['mode']
   } = {},
 ) {
   const home = mkdtempSync(join(tmpdir(), 'carry-home-'))
@@ -436,8 +437,10 @@ async function carried(
     retire: async () => undefined,
   }
   processes.calls = []
+  const agentsSeen: string[] = []
   processes.script = (input, call) => {
     const shape = shapes[call - 1] ?? {}
+    agentsSeen.push(readFileSync(join(input.runDir, 'agents.json'), 'utf8'))
     if (shape.saves === true) writeFileSync(join(input.runDir, 'help-saved'), '')
     if (options.signal?.on === call)
       (options.signal.kind === 'restart' ? restart : shutdown).abort()
@@ -458,7 +461,7 @@ async function carried(
   await carryHelp(
     {
       id: 'help-1',
-      mode: 'suggest',
+      mode: options.mode ?? 'suggest',
       decision: 'question',
       approval_id: null,
       question_index: null,
@@ -487,7 +490,7 @@ async function carried(
     },
   )
   processes.script = null
-  return { calls: processes.calls.map((c) => c.input), sent, failed, heartbeats }
+  return { calls: processes.calls.map((c) => c.input), sent, failed, heartbeats, agentsSeen }
 }
 
 describe('carryHelp asks a helper that did not save once', () => {
@@ -645,5 +648,89 @@ describe('carryHelp asks a helper that did not save once', () => {
       session_id: 'session-from-process',
       interrupted: true,
     })
+  })
+})
+
+describe('the model of a help, by its mode', () => {
+  const rows: { mode: HelpWork['mode']; model: string }[] = [
+    { mode: 'suggest', model: 'sonnet' },
+    { mode: 'suggest_all', model: 'sonnet' },
+    { mode: 'explain', model: 'sonnet' },
+  ]
+  it.each(rows)('AC3: a $mode help starts on $model, first and resumed', async (row) => {
+    const done = await carried([{}, {}], { mode: row.mode })
+    const start = done.sent.find((event) => event.type === 'phase_start')
+    expect(start?.model).toBe(row.model)
+    expect(done.calls).toHaveLength(2)
+    expect(done.calls.map((call) => call.helpMode)).toEqual([row.mode, row.mode])
+    expect(done.calls.map((call) => call.resume)).toEqual([false, true])
+    for (const text of done.agentsSeen) {
+      const agents = JSON.parse(text) as Record<string, { model: string }>
+      expect(agents.helper?.model).toBe(row.model)
+      expect(agents.builder?.model).toBe('sonnet')
+    }
+  })
+
+  it('AC3: a code_review help starts on opus, with its checkout', async () => {
+    const { project, home, work } = setup()
+    sh(['checkout', '-q', '-b', 'feat/x'], project.repo)
+    writeFileSync(join(project.repo, 'x.txt'), 'x\n')
+    sh(['add', '-A'], project.repo)
+    sh(['commit', '-q', '-m', 'pr'], project.repo)
+    sh(['push', '-q', 'origin', 'feat/x'], project.repo)
+    sh(['checkout', '-q', 'main'], project.repo)
+    const sent: RunnerEvent[] = []
+    const api = {
+      helpHeartbeat: async () => ({ stop: [] }),
+      issueHelpToken: async () => 'token',
+      sendEvents: async (_token: string, events: RunnerEvent[]) => {
+        sent.push(...events)
+        return events.length
+      },
+      failHelp: async () => undefined,
+      retire: async () => undefined,
+    }
+    const agentsSeen: string[] = []
+    processes.calls = []
+    processes.script = (input) => {
+      agentsSeen.push(readFileSync(join(input.runDir, 'agents.json'), 'utf8'))
+      writeFileSync(join(input.runDir, 'help-saved'), '')
+      return {
+        exitCode: 0,
+        stopped: 'no',
+        interrupted: false,
+        stderrTail: '',
+        normalizer: {
+          result: { isError: false, text: 'done' },
+          sessionId: 's',
+          totals: () => ({}),
+          reportedCost: () => ({}),
+        },
+      }
+    }
+    await carryHelp(
+      {
+        ...work({ source: 'pull_request', branch: 'feat/x' }),
+        mode: 'code_review',
+        decision: 'pull_request',
+      },
+      {
+        api: api as unknown as BoardApi,
+        git,
+        config: {
+          runnerId: 'r',
+          heartbeatMs: 600_000,
+          home,
+          claudeBin: 'claude',
+          boardUrl: 'http://b',
+        } as never,
+        runnerCode: 'code',
+      },
+    )
+    processes.script = null
+    expect(sent.find((event) => event.type === 'phase_start')?.model).toBe('opus')
+    expect(processes.calls.map((call) => call.input.helpMode)).toEqual(['code_review'])
+    const agents = JSON.parse(agentsSeen[0]!) as Record<string, { model: string }>
+    expect(agents.helper?.model).toBe('opus')
   })
 })
