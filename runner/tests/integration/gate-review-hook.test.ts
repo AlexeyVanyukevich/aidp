@@ -1,10 +1,10 @@
 import { spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
+import { ROOT, runPromptHook } from './prompt-hook.js'
 
-const ROOT = resolve(import.meta.dirname, '../../..')
 const HOOK = join(ROOT, '.claude/hooks/gate-review-prompt.py')
 const SKILL = join(ROOT, '.claude/skills/gate-review/SKILL.md')
 
@@ -106,5 +106,17 @@ describe('gate-review-prompt.py', () => {
     expect(context).not.toContain('disable-model-invocation')
     expect(context).not.toContain('description:')
     expect(context).not.toContain('Skill tool')
+  })
+
+  // AIDP-268 R4: the command in .claude/settings.json, run as Claude Code runs it.
+  it('gives the rules through its settings command, and nothing for another prompt', () => {
+    const matched = runPromptHook('review AIDP-268')
+    expect(matched.status).toBe(0)
+    const context = (JSON.parse(matched.stdout) as HookOutput).hookSpecificOutput.additionalContext
+    expect(context).toContain(body)
+    expect(context).not.toContain('disable-model-invocation')
+    const other = runPromptHook('what does this file do')
+    expect(other.status).toBe(0)
+    expect(other.stdout).toBe('')
   })
 })
