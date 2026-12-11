@@ -46,8 +46,8 @@ alone. A run of this project needs Docker running and Chromium installed
 `.env`; the default is 30 minutes. A new
 project starts with the test command `npm test`; its test commands
 are added, changed and chosen on its settings page, linked from its board. Then record the price of each model the phases
-use, from Anthropic's price list, in USD per million tokens — the spec-writer runs on Opus
-(`claude-opus-5-5`), the other phases on Sonnet, Claude Code's own calls on Haiku:
+use, from Anthropic's price list, in USD per million tokens — the helper runs on Opus
+(`claude-opus-5-5`), every other phase, the spec-writer included, on Sonnet, Claude Code's own calls on Haiku:
 
     ./run price:set <model id> <input> <output> <cache read> <cache write>
 
