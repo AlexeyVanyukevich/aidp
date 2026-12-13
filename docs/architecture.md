@@ -691,7 +691,11 @@ when <v> is not 1), where <v> counts the distinct phases among the run's `verify
 so a Verify that saved its report twice counts once, and <ids> are the failing report's criteria
 whose status is `fail`, in report order (the first 20, then `, and <k> more`). When any note entry
 is `dropped`, `1 note point dropped` or `<n> note points dropped` follows the ids after `; `, and
-stands alone when no criterion failed. A build with no
+stands alone when no criterion failed. A Build round that a failed Verify started and that changed
+nothing ends the run `failed` before the tests stage (conditions in "The tests stage on the current
+base"), with that reason followed by `; the build on attempt <n+1> changed nothing: <summary>`, the
+round's summary cut to its first 1,000 characters, or `changed nothing and gave no summary` when
+the summary is empty. A build with no
 commit that ends the run gives `the build made no commit on attempt <n>`. A failing test command is
 not a criterion failure: see "The tests stage on the current base". The owner sees what is left to
 them as a sentence — "1 criterion is yours to check: AC5." or "2 criteria are yours to check:
@@ -1861,6 +1865,13 @@ reviewed run has its own run directory, so its first round has no file and runs 
   command again. The Build phase ends as succeeded and the run is blocked at `tests`, attempt
   unchanged, with the first line below and the instruction. This check is made when a Build ends,
   never by the `tests` stage.
+- A Build that a failed Verify started and that changed nothing: when a Build ends ok on an attempt
+  whose failing report is a Verify report, the run ends `failed`, with no tests stage, Verify or
+  further Build, when all five hold: HEAD equals the commit in `gate-head.txt`; the Build phase saved
+  no `build_report` artifact; the `tested` mark exists; after the base is fetched `origin/<base>`
+  equals that mark; and no uncommitted path is absent from `excluded-paths.json`. If one does not
+  hold, the run goes on to the tests stage. The reason is the failed-Verify reason followed by
+  `; the build on attempt <n> changed nothing: <summary>`. The other runner causes are not checked.
 
 The blocks' first lines, and the line on a cause outside the code that only a timeout or a
 command that did not run adds before the instruction:
