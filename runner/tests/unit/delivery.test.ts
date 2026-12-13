@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -11,7 +19,7 @@ import {
   type DeliveryDeps,
   type Phases,
 } from '../../src/delivery.js'
-import { REMINDER_TEXT } from '../../src/failure-reason.js'
+import { REMINDER_TEXT, unchangedBuildReason } from '../../src/failure-reason.js'
 import { Git, GitError } from '../../src/git.js'
 import { StartFailure } from '../../src/phases/process.js'
 import type { Refusal } from '../../src/refusal.js'
@@ -62,7 +70,10 @@ describe('a run carried out from the start, as slice 1 did', () => {
   })
 
   it('hands a failing report to the next build, and gives up after the third', async () => {
-    const h = harness({ verdicts: ['fail', 'fail', 'fail'] })
+    const h = harness({
+      buildHeads: [undefined, 'head-2', 'head-3'],
+      verdicts: ['fail', 'fail', 'fail'],
+    })
     expect(await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)).toBe('failed')
     expect(h.calls.filter((c) => c.startsWith('start'))).toEqual([
       'start plan-1',
@@ -203,7 +214,7 @@ describe('a run carried out from the start, as slice 1 did', () => {
   ] as { key: string; tags: [string, number][] }[])(
     'hands $key the summary of every phase that succeeded before it',
     async ({ key, tags }) => {
-      const h = harness({ verdicts: ['fail', 'pass'] })
+      const h = harness({ buildHeads: [undefined, 'head-2'], verdicts: ['fail', 'pass'] })
       await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)
       for (const [phase, attempt] of tags)
         expect(h.handoffs[key]).toContain(
@@ -236,7 +247,10 @@ describe('a run carried out from the start, as slice 1 did', () => {
   })
 
   it('still fails after the third report that holds an owner and a fail', async () => {
-    const h = harness({ verdicts: ['owner-fail', 'owner-fail', 'owner-fail'] })
+    const h = harness({
+      buildHeads: [undefined, 'head-2', 'head-3'],
+      verdicts: ['owner-fail', 'owner-fail', 'owner-fail'],
+    })
     expect(await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)).toBe('failed')
     expect(h.calls.filter((c) => c.startsWith('start verify'))).toHaveLength(3)
     expect(h.runEnd()).toMatchObject({
@@ -390,7 +404,7 @@ describe('a run whose spec has an approval note', () => {
   })
 
   it('hands it to every attempt, a send-back’s included', async () => {
-    const h = harness({ verdicts: ['fail', 'pass'] })
+    const h = harness({ buildHeads: [undefined, 'head-2', 'head-3'], verdicts: ['fail', 'pass'] })
     await carryOut({ kind: 'start', run: WITH } as Extract<Work, { kind: 'start' }>, h.deps)
     expect(counts(h)).toMatchObject({ 'build-2': 1, 'verify-2': 1 })
   })
@@ -425,7 +439,10 @@ describe('the pass rule on the report’s notes', () => {
     { name: 'an empty notes array', notes: [], pushes: true },
   ]
   it.each(ROWS)('AC7: every criterion passing with $name', async ({ notes, pushes }) => {
-    const h = harness({ verdicts: ['pass', 'pass', 'pass'] })
+    const h = harness({
+      buildHeads: [undefined, 'head-2', 'head-3'],
+      verdicts: ['pass', 'pass', 'pass'],
+    })
     const push = h.artifacts.push.bind(h.artifacts)
     let reports = 0
     h.artifacts.push = (...added) => {
@@ -461,7 +478,7 @@ describe('a re-planning run', () => {
 describe('a run with a plan note', () => {
   const ELEMENT = '<plan_note>\nKeep tests in tests/unit.\n</plan_note>'
   it('AC7: both Build handoffs and the Verify handoff carry it, through a failed Verify', async () => {
-    const h = harness({ verdicts: ['fail', 'pass'] })
+    const h = harness({ buildHeads: [undefined, 'head-2', 'head-3'], verdicts: ['fail', 'pass'] })
     const work = {
       kind: 'start',
       run: { ...RUN, plan_note: 'Keep tests in tests/unit.' },
@@ -1376,6 +1393,7 @@ describe('the files gate', () => {
       const h = harness({
         trees: [{}, { uncommitted: ['coverage.txt'] }],
         testWrites: [['coverage.txt']],
+        buildHeads: [undefined, 'head-2'],
         verdicts: ['fail', 'pass'],
       })
       expect(await carryOut(start, h.deps)).toBe('review')
@@ -2900,6 +2918,111 @@ describe('the test command’s result', () => {
     expect(h.testRuns).toHaveLength(1)
   })
 
+  describe('a Build that a failed Verify started and that changed nothing', () => {
+    type H = ReturnType<typeof harness>
+    interface Row {
+      name: string
+      script: Script
+      /** Run on the end of Build 2, to change what the runner then finds. */
+      onBuild2?: (h: H, record: PhaseRecord) => void
+      stops: boolean
+    }
+    const ROWS: Row[] = [
+      { name: 'nothing changed', script: {}, stops: true },
+      {
+        name: 'the only uncommitted path is listed in excluded-paths.json',
+        script: { trees: [{}, { uncommitted: ['setup.out'] }] },
+        onBuild2: (h) => seed(h, { 'excluded-paths.json': '["setup.out"]' }),
+        stops: true,
+      },
+      {
+        name: 'the Build saves a build_report entry',
+        script: {},
+        onBuild2: (h, record) =>
+          h.artifacts.push({
+            id: 'br-2',
+            kind: 'build_report',
+            phase_id: record.phaseId,
+            body_md: '-',
+            uri: null,
+            data: { tests: [], base_runs: [] },
+          }),
+        stops: false,
+      },
+      {
+        name: 'the Build leaves an uncommitted path outside excluded-paths.json',
+        script: { trees: [{}, { uncommitted: ['src/retry.ts'] }] },
+        stops: false,
+      },
+      {
+        name: 'the Build makes a new commit',
+        script: { buildHeads: [undefined, 'head-2'] },
+        stops: false,
+      },
+      {
+        name: 'the base moved after the tested mark',
+        script: { fetchTo: [undefined, ORIGIN] },
+        stops: false,
+      },
+      {
+        name: 'no gate-head.txt',
+        script: {},
+        onBuild2: (h) => rmSync(file(h, 'gate-head.txt'), { force: true }),
+        stops: false,
+      },
+      {
+        name: 'no tested mark',
+        script: {},
+        onBuild2: (h) => {
+          for (const name of readdirSync(dir(h)))
+            if (name.includes('tested')) rmSync(file(h, name), { force: true })
+        },
+        stops: false,
+      },
+    ]
+    const file = (h: H, name: string) => join(dir(h), name)
+    const seed = (h: H, files: Record<string, string>) => {
+      mkdirSync(dir(h), { recursive: true })
+      for (const [name, text] of Object.entries(files)) writeFileSync(file(h, name), text)
+    }
+
+    const run = async (row: Row) => {
+      const h = harness({ verdicts: ['fail', 'pass'], ...row.script })
+      const end = h.deps.phases.end
+      h.deps.phases.end = async (record, ok, ...rest) => {
+        if (record.phase === 'build' && record.attempt === 2) row.onBuild2?.(h, record)
+        return end(record, ok, ...rest)
+      }
+      const outcome = await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)
+      return { h, outcome }
+    }
+
+    it.each(ROWS)('AC1, AC4, AC5: $name', async (row) => {
+      const { h, outcome } = await run(row)
+      if (row.stops) {
+        expect(outcome).toBe('failed')
+        expect(h.testRuns).toHaveLength(1)
+        expect(starts(h).filter((c) => c.startsWith('verify'))).toEqual(['verify-1'])
+      } else {
+        expect(outcome).toBe('review')
+        expect(h.testRuns).toHaveLength(2)
+        expect(starts(h).filter((c) => c.startsWith('verify'))).toEqual(['verify-1', 'verify-2'])
+      }
+    })
+
+    it('AC3, AC7: the run ends with the reason, and Build 2 is recorded succeeded', async () => {
+      const { h } = await run(ROWS[0] as Row)
+      expect(h.runEnd()).toMatchObject({
+        payload: {
+          outcome: 'failed',
+          reason: unchangedBuildReason(2, 1, [{ id: 'AC1', status: 'fail' }], 'build-2 done'),
+        },
+      })
+      expect(h.calls).toContain('end build-2 ok')
+      expect(starts(h)).not.toContain('build-3')
+    })
+  })
+
   describe('a Verify that finds the test command not passing', () => {
     const verifyAt = (attempt: number, phase?: string) =>
       resumed(checkpoint('verify', attempt, phase))
@@ -3088,7 +3211,10 @@ describe('the fourth attempt, and the reasons a run ends with', () => {
   })
 
   it('AC2: three failed Verify runs end the run on attempt 3', async () => {
-    const { h, done } = go({ verdicts: ['fail', 'fail', 'fail'] })
+    const { h, done } = go({
+      buildHeads: [undefined, 'head-2', 'head-3'],
+      verdicts: ['fail', 'fail', 'fail'],
+    })
     expect(await done).toBe('failed')
     expect(startsOf(h)).not.toContain('build-4')
     expect(reason(h)).toBe('verify failed on attempt 3, after 3 Verify runs: AC1')
