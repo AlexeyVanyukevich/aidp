@@ -62,7 +62,7 @@ import {
 import { ApiError } from './api.js'
 import { childEnv } from './child-env.js'
 import type { CheckTestCommand } from './command-check.js'
-import { REMINDER_TEXT, verifyFailedReason } from './failure-reason.js'
+import { REMINDER_TEXT, unchangedBuildReason, verifyFailedReason } from './failure-reason.js'
 import { linkedForHandoff, removeLinked } from './linked.js'
 import { newEvent } from './sink.js'
 import { removeCheckout, type LogContext } from './worktree-log.js'
@@ -855,6 +855,44 @@ export async function carryOut(
           state.stage = 'tests'
           // A Build that fixed nothing is not tested again: the same failure would come back.
           const gateHead = join(runDir, GATE_HEAD)
+          if (state.failingId !== null && !RUNNER_CAUSES.includes(state.failingId)) {
+            // A round a failed Verify started that changed nothing: another Verify would judge the same tree.
+            const tested = readMark(runDir, 'tested')
+            const failing = await artifact('verify_report', { id: state.failingId })
+            if (
+              failing !== undefined &&
+              tested !== null &&
+              existsSync(gateHead) &&
+              (await deps.git.head(worktree)) === readFileSync(gateHead, 'utf8').trim() &&
+              !(await getRun()).artifacts.some(
+                (a) => a.kind === 'build_report' && a.phase_id === result.record.phaseId,
+              )
+            ) {
+              await deps.git.fetchBase(project.repo_path, base)
+              const left = new Set(readExcluded(runDir))
+              if (
+                (await deps.git.revParse(worktree, `origin/${base}`)) === tested &&
+                (await uncommitted()).every((path) => left.has(path))
+              ) {
+                const verdicts = failing.data as ReportData
+                const runs = new Set(
+                  (await getRun()).artifacts
+                    .filter((a) => a.kind === 'verify_report')
+                    .map((a) => a.phase_id),
+                ).size
+                throw new End(
+                  'failed',
+                  unchangedBuildReason(
+                    state.attempt,
+                    runs,
+                    verdicts.criteria,
+                    result.record.summary,
+                    verdicts.notes,
+                  ),
+                )
+              }
+            }
+          }
           if (
             state.failingId === TEST_COMMAND &&
             existsSync(gateHead) &&
