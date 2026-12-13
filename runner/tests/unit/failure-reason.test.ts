@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { verifyFailedReason } from '../../src/failure-reason.js'
+import { unchangedBuildReason, verifyFailedReason } from '../../src/failure-reason.js'
 
 type Criteria = { id: string; status: string }[]
 const dropped = (n: number) => Array.from({ length: n }, () => ({ status: 'dropped' as const }))
@@ -94,5 +94,66 @@ const ROWS: {
 describe('verifyFailedReason', () => {
   it.each(ROWS)('$name', ({ attempt, runs, criteria, notes, text }) => {
     expect(verifyFailedReason(attempt, runs, criteria, notes)).toBe(text)
+  })
+})
+
+const AC13: Criteria = [{ id: 'AC13', status: 'fail' }]
+const BASE_TEXT = 'verify failed on attempt 1, after 1 Verify run: AC13'
+
+const UNCHANGED_ROWS: {
+  name: string
+  buildAttempt: number
+  runs: number
+  criteria: Criteria
+  notes?: { status: string }[]
+  summary: string
+  text: string
+}[] = [
+  {
+    name: 'the summary follows the failed criteria',
+    buildAttempt: 2,
+    runs: 1,
+    criteria: AC13,
+    summary: "AC13 depends on the runner's running code",
+    text: `${BASE_TEXT}; the build on attempt 2 changed nothing: AC13 depends on the runner's running code`,
+  },
+  {
+    name: 'a dropped note',
+    buildAttempt: 2,
+    runs: 1,
+    criteria: AC13,
+    notes: dropped(1),
+    summary: 'nothing to do',
+    text: `${BASE_TEXT}; 1 note point dropped; the build on attempt 2 changed nothing: nothing to do`,
+  },
+  {
+    name: 'an empty summary',
+    buildAttempt: 2,
+    runs: 1,
+    criteria: AC13,
+    summary: '',
+    text: `${BASE_TEXT}; the build on attempt 2 changed nothing and gave no summary`,
+  },
+  {
+    name: 'a summary over 1,000 characters is cut at 1,000',
+    buildAttempt: 2,
+    runs: 1,
+    criteria: AC13,
+    summary: 'x'.repeat(1200),
+    text: `${BASE_TEXT}; the build on attempt 2 changed nothing: ${'x'.repeat(1000)}`,
+  },
+  {
+    name: 'two Verify runs',
+    buildAttempt: 3,
+    runs: 2,
+    criteria: AC13,
+    summary: 'no code edit can meet it',
+    text: 'verify failed on attempt 2, after 2 Verify runs: AC13; the build on attempt 3 changed nothing: no code edit can meet it',
+  },
+]
+
+describe('unchangedBuildReason', () => {
+  it.each(UNCHANGED_ROWS)('$name', ({ buildAttempt, runs, criteria, notes, summary, text }) => {
+    expect(unchangedBuildReason(buildAttempt, runs, criteria, summary, notes)).toBe(text)
   })
 })

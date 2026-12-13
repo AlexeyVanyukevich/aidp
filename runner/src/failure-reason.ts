@@ -22,6 +22,21 @@ export function verifyFailedReason(
   return `verify failed on attempt ${attempt}, after ${verifyRuns} Verify ${runs}: ${reason}`
 }
 
+/** The reason a run ends with when a Build started by a failed Verify changed nothing. */
+export function unchangedBuildReason(
+  buildAttempt: number,
+  verifyRuns: number,
+  criteria: readonly { id: string; status: string }[],
+  summary: string,
+  notes: readonly { status: string }[] = [],
+): string {
+  const failed = verifyFailedReason(buildAttempt - 1, verifyRuns, criteria, notes)
+  const text = summary.slice(0, 1000)
+  return text === ''
+    ? `${failed}; the build on attempt ${buildAttempt} changed nothing and gave no summary`
+    : `${failed}; the build on attempt ${buildAttempt} changed nothing: ${text}`
+}
+
 /** The reason a title or rephrase run fails with when something outside it refused its process. */
 export function refusedReason(
   kind: string,
