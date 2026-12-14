@@ -73,6 +73,13 @@ export class StreamNormalizer {
   rejected: RejectedLimit | null = null
   /** The main session's synthetic message, while no ordinary message has followed it. */
   synthetic: SyntheticMessage | null = null
+  /**
+   * The last main-session message: its context (`input + cache_read + cache_write`) and the
+   * `stop_reason` of its delta. A new object per message, so a caller sees a message end.
+   */
+  lastMessage: { context: number; stopReason: string | null } | null = null
+  /** The text of the main session's last ordinary assistant message that had any. */
+  lastText: string | null = null
   private current: { model: string; usage: Usage } | undefined
   private readonly attributed = new Map<string, Usage>()
   private readonly clock: () => Date
@@ -137,6 +144,11 @@ export class StreamNormalizer {
           const usage = toUsage(record(event.usage) as ApiUsage | undefined)
           const model = this.current.model
           this.current = undefined
+          const stop = record(event.delta)?.stop_reason
+          this.lastMessage = {
+            context: usage.input + usage.cache_read + usage.cache_write,
+            stopReason: typeof stop === 'string' ? stop : null,
+          }
           return [this.emit(this.options.agent, model, usage, {})]
         }
         return []
@@ -186,6 +198,14 @@ export class StreamNormalizer {
         if (error === null && !apiError && message?.model !== '<synthetic>') {
           // An ordinary message after a synthetic one: Claude Code recovered from that refusal.
           this.synthetic = null
+          const content = Array.isArray(message?.content) ? message.content : []
+          const said = content
+            .map(record)
+            .map((block) =>
+              block?.type === 'text' && typeof block.text === 'string' ? block.text : '',
+            )
+            .join('')
+          if (said !== '') this.lastText = said
           return []
         }
         const content = Array.isArray(message?.content) ? message.content : []
