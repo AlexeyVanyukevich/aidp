@@ -1,6 +1,6 @@
-import type { ChildProcess, spawn as spawnType } from 'node:child_process'
+import { execFileSync, type ChildProcess, type spawn as spawnType } from 'node:child_process'
 import { EventEmitter, getEventListeners } from 'node:events'
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -8,7 +8,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { BoardApi } from '../../src/api.js'
 import { PHASES } from '../../src/phases/agents.js'
 import { runProcess, StartFailure, type ProcessInput } from '../../src/phases/process.js'
-import { CODE_MOVED_MARKER, prepareRunDir } from '../../src/phases/run-dir.js'
+import { CODE_MOVED_MARKER, prepareRunDir, writeExcluded } from '../../src/phases/run-dir.js'
+import { realExec, type Exec } from '../../src/exec.js'
+import { targetRepository, useTestGitIdentity } from './target-repo.js'
 import { EventSink } from '../../src/sink.js'
 
 // A pass-through: the real spawn, unless a test sets an override (reset after each test).
@@ -471,5 +473,227 @@ describe('the model of a help process', () => {
     }
     await runProcess({ ...input, phase: 'help' }, deps)
     expect(args[args.indexOf('--model') + 1]).toBe(PHASES.help.model)
+  })
+})
+
+// The context ceiling: a Build process ends at a clean commit once a message's context crossed it.
+describe('the context ceiling', () => {
+  const sh = (o: object) => `printf '%s\\n' '${JSON.stringify(o)}'`
+  const message = (context: number, stop: string) =>
+    [
+      sh({
+        type: 'stream_event',
+        parent_tool_use_id: null,
+        event: { type: 'message_start', message: { model: 'm', usage: {} } },
+      }),
+      sh({
+        type: 'stream_event',
+        parent_tool_use_id: null,
+        event: {
+          type: 'message_delta',
+          delta: { stop_reason: stop },
+          usage: { input_tokens: context },
+        },
+      }),
+    ].join('\n')
+  const said = (text: string) =>
+    sh({
+      type: 'assistant',
+      parent_tool_use_id: null,
+      message: { model: 'm', content: [{ type: 'text', text }] },
+    })
+  /** The stand-in waits for the runner's nth check: a handshake, never a sleep to a threshold. */
+  const waitRead = (n: number) => `while [ ! -f "$BOARD_RUN_DIR/read-${n}" ]; do sleep 0.01; done`
+  const COMMIT =
+    'c=$(git commit-tree "$(git rev-parse HEAD^{tree})" -p HEAD -m work); git update-ref HEAD "$c"'
+  const IDENTITY =
+    'export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@x GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@x'
+  const NO_TERM = "trap '' TERM"
+  const FINISH = 'touch "$BOARD_RUN_DIR/finished"'
+  const head = (cwd: string) =>
+    execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim()
+
+  function ceilingSetUp(body: string, overrides: Partial<ProcessInput> = {}) {
+    useTestGitIdentity()
+    const { repo } = targetRepository()
+    const set = setUp(`${IDENTITY}\n${body}`)
+    const calls: { args: string[]; cwd: string | undefined }[] = []
+    let reads = 0
+    const ceilingExec: Exec = async (cmd, args, options) => {
+      calls.push({ args, cwd: options?.cwd })
+      const out = await realExec(cmd, args, options)
+      if (args.includes('status')) {
+        reads += 1
+        writeFileSync(join(set.runDir, `read-${reads}`), '')
+      }
+      return out
+    }
+    const input = { ...set.input, worktree: repo, ...overrides }
+    const deps = { ...set.deps, contextCeiling: 150_000, ceilingExec }
+    return { ...set, repo, input, deps, calls }
+  }
+  const waitFor = async (file: string) => {
+    while (!existsSync(file)) await new Promise((done) => setTimeout(done, 10))
+  }
+
+  it('AC4: ends at a commit after the crossing, as a ceiling stop', async () => {
+    const { input, deps, repo } = ceilingSetUp(
+      [
+        message(60_000, 'tool_use'),
+        message(160_000, 'tool_use'),
+        said('last words'),
+        waitRead(1),
+        COMMIT,
+        message(170_000, 'tool_use'),
+        'exec sleep 30',
+      ].join('\n'),
+    )
+    const before = head(repo)
+    const result = await runProcess(input, deps)
+    expect(result).toMatchObject({ stopped: 'ceiling', interrupted: true })
+    expect(result.ceiling).toEqual({
+      context: 170_000,
+      reference: before,
+      head: head(repo),
+      lastText: 'last words',
+    })
+    expect(head(repo)).not.toBe(before)
+  })
+
+  const STAYS: [string, string[]][] = [
+    ['no commit after the crossing', [message(170_000, 'tool_use')]],
+    ['a commit followed by an end_turn message', [COMMIT, message(170_000, 'end_turn')]],
+    [
+      'a commit with a builder path left uncommitted',
+      ['echo x > dirty.txt', COMMIT, message(170_000, 'tool_use')],
+    ],
+  ]
+  it.each(STAYS)('AC5: %s leaves the process running', async (_name, lines) => {
+    const { input, deps, runDir } = ceilingSetUp(
+      [message(160_000, 'tool_use'), waitRead(1), ...lines, waitRead(2), FINISH].join('\n'),
+    )
+    const result = await runProcess(input, deps)
+    expect(result).toMatchObject({ stopped: 'no', interrupted: false, ceiling: null })
+    expect(existsSync(join(runDir, 'finished'))).toBe(true)
+  })
+
+  it('AC5: a path listed in excluded-paths.json does not hold the process', async () => {
+    const { input, deps, runDir } = ceilingSetUp(
+      [
+        message(160_000, 'tool_use'),
+        waitRead(1),
+        'echo x > setup.log',
+        COMMIT,
+        message(170_000, 'tool_use'),
+        'exec sleep 30',
+      ].join('\n'),
+    )
+    writeExcluded(runDir, ['setup.log'])
+    expect(await runProcess(input, deps)).toMatchObject({ stopped: 'ceiling' })
+  })
+
+  it.each(['plan', 'verify'] as const)('AC6: a %s process is never ended by it', async (phase) => {
+    const { input, deps, runDir, calls } = ceilingSetUp(
+      [message(160_000, 'tool_use'), COMMIT, message(170_000, 'tool_use'), FINISH].join('\n'),
+      { phase },
+    )
+    const result = await runProcess(input, deps)
+    expect(result).toMatchObject({ stopped: 'no', interrupted: false })
+    expect(existsSync(join(runDir, 'finished'))).toBe(true)
+    expect(calls).toEqual([])
+  })
+
+  it('AC6: no ceiling given, the process behaves as before', async () => {
+    const { input, deps, calls } = ceilingSetUp(
+      [message(160_000, 'tool_use'), COMMIT, message(170_000, 'tool_use'), 'exit 0'].join('\n'),
+    )
+    const { contextCeiling: _ignored, ...without } = deps
+    expect(await runProcess(input, without)).toMatchObject({ stopped: 'no' })
+    expect(calls).toEqual([])
+  })
+
+  it('AC7: a resumed process above the ceiling ends at its next clean commit', async () => {
+    const { input, deps } = ceilingSetUp(
+      [
+        message(200_000, 'tool_use'),
+        waitRead(1),
+        COMMIT,
+        message(201_000, 'tool_use'),
+        'exec sleep 30',
+      ].join('\n'),
+      { resume: true },
+    )
+    const result = await runProcess(input, deps)
+    expect(result).toMatchObject({ stopped: 'ceiling' })
+    expect(result.ceiling?.context).toBe(201_000)
+  })
+
+  it('AC8: reads without a lock while the stand-in holds index.lock', async () => {
+    const { input, deps, repo, calls } = ceilingSetUp(
+      [
+        'touch .git/index.lock',
+        message(160_000, 'tool_use'),
+        waitRead(1),
+        COMMIT,
+        message(170_000, 'tool_use'),
+        'exec sleep 30',
+      ].join('\n'),
+    )
+    const indexFile = join(repo, '.git', 'index')
+    const indexBefore = readFileSync(indexFile)
+    const staged = () => execFileSync('git', ['ls-files', '-s'], { cwd: repo, encoding: 'utf8' })
+    const stagedBefore = staged()
+    try {
+      const result = await runProcess(input, deps)
+      expect(result).toMatchObject({ stopped: 'ceiling' })
+      expect(result.ceiling?.head).toBe(head(repo))
+      // The exact commands: the runner's reads take no lock, so the builder's own git never meets one.
+      expect(calls.map((c) => c.args)).toEqual([
+        ['rev-parse', 'HEAD'],
+        ['--no-optional-locks', 'status', '--porcelain', '-z', '--untracked-files=all'],
+        ['rev-parse', 'HEAD'],
+        ['--no-optional-locks', 'status', '--porcelain', '-z', '--untracked-files=all'],
+      ])
+      expect(calls.every((c) => c.cwd === repo)).toBe(true)
+      expect(readFileSync(indexFile).equals(indexBefore)).toBe(true)
+      expect(staged()).toBe(stagedBefore)
+    } finally {
+      rmSync(join(repo, '.git', 'index.lock'), { force: true })
+    }
+  })
+
+  // The stand-in ignores SIGTERM, so the ceiling stop lingers until SIGKILL while the test acts.
+  const LINGERS = (n: number) => [
+    NO_TERM,
+    message(160_000, 'tool_use'),
+    waitRead(1),
+    COMMIT,
+    message(170_000, 'tool_use'),
+    `touch "$BOARD_RUN_DIR/ceiling-sent-${n}"`,
+    'exec sleep 30',
+  ]
+  const OVERRIDES = [
+    ['a cancel', 'cancelled'],
+    ['the daemon stopping', 'shutdown'],
+    ['a pause marker', 'paused'],
+    ['the heartbeat’s pause', 'paused'],
+  ] as const
+  it.each(OVERRIDES)('AC9: %s during a ceiling stop reports %s', async (name, stopped) => {
+    const { input, deps, runDir } = ceilingSetUp(LINGERS(2).join('\n'))
+    const cancel = new AbortController()
+    const shutdown = new AbortController()
+    let asked = false
+    const running = runProcess(input, {
+      ...deps,
+      signal: cancel.signal,
+      shutdown: shutdown.signal,
+      pauseRequested: () => asked,
+    })
+    await waitFor(join(runDir, 'read-2'))
+    if (name === 'a cancel') cancel.abort()
+    if (name === 'the daemon stopping') shutdown.abort()
+    if (name === 'a pause marker') writeFileSync(join(runDir, 'paused'), '')
+    if (name === 'the heartbeat’s pause') asked = true
+    expect(await running).toMatchObject({ stopped, interrupted: true })
   })
 })
