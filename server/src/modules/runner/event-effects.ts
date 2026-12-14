@@ -289,8 +289,9 @@ export function effectOf(event: RunnerEvent): Effect | undefined {
       const prNumber =
         typeof p.pr_number === 'number' && Number.isInteger(p.pr_number) ? p.pr_number : null
       const prUrl = text(p.pr_url)
-      if (outcome === 'review' && (prNumber === null || prUrl === null))
-        bad(event, 'a review needs pr_number and pr_url')
+      // A runner without the GitHub CLI ends on its pushed branch with neither (AIDP-298).
+      if (outcome === 'review' && (prNumber === null) !== (prUrl === null))
+        bad(event, 'a review needs both pr_number and pr_url, or neither')
       return {
         kind: 'run_end',
         outcome,

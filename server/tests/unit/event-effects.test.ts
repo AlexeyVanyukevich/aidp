@@ -283,6 +283,24 @@ describe('effectOf', () => {
     })
   })
 
+  // A runner without the GitHub CLI ends a delivery run on its pushed branch (AIDP-298).
+  it('reads a review end with its branch and no pull request', () => {
+    expect(
+      effectOf(
+        event('run_end', { outcome: 'review', branch: 'board/PAY-1-r1' }, { phase_id: null }),
+      ),
+    ).toEqual({
+      kind: 'run_end',
+      outcome: 'review',
+      reason: null,
+      prNumber: null,
+      prUrl: null,
+      branch: 'board/PAY-1-r1',
+      worktreePath: null,
+      at: new Date(TS),
+    })
+  })
+
   // Slice 3: a spec run's stage, and its end with a drafted spec.
   it('reads a checkpoint in a spec run’s Spec stage', () => {
     const drafting = { ...CHECKPOINT, stage: 'spec', plan_artifact_id: null }
@@ -371,7 +389,14 @@ describe('effectOf', () => {
       event('phase_end', { status: 'failed', reported_cost: { m: 'x' } }),
     ],
     ['a run end with an unknown outcome', event('run_end', { outcome: 'merged' })],
-    ['a review without a pull request', event('run_end', { outcome: 'review' })],
+    [
+      'a review with a pull request number and no URL',
+      event('run_end', { outcome: 'review', pr_number: 7 }),
+    ],
+    [
+      'a review with a pull request URL and no number',
+      event('run_end', { outcome: 'review', pr_url: 'https://github.com/o/r/pull/7' }),
+    ],
     ['a checkpoint at an unknown stage', event('checkpoint', { ...CHECKPOINT, stage: 'deploy' })],
     ['a checkpoint at attempt zero', event('checkpoint', { ...CHECKPOINT, attempt: 0 })],
     [

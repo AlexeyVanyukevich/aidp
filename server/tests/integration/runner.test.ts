@@ -575,6 +575,32 @@ describe('POST /api/runner/events', () => {
     expect(await announced).toEqual({ topic: 'run.event', runId, taskId })
   })
 
+  // A runner without the GitHub CLI pushes its branch and opens no pull request (AIDP-298).
+  it('moves the card to Review with its branch alone when no pull request was opened', async () => {
+    const { runId, taskId, token } = await claimed()
+    await send(token, [event(runId, 'run_end', { outcome: 'review', branch: 'board/PAY-1-r1' })])
+    expect(await state(taskId)).toBe('review')
+    const run = await getTestDb()
+      .selectFrom('runs')
+      .selectAll()
+      .where('id', '=', runId)
+      .executeTakeFirstOrThrow()
+    expect(run).toMatchObject({
+      status: 'succeeded',
+      pr_number: null,
+      pr_url: null,
+      branch: 'board/PAY-1-r1',
+    })
+    const artifacts = await getTestDb()
+      .selectFrom('artifacts')
+      .select('kind')
+      .where('run_id', '=', runId)
+      .execute()
+    expect(artifacts).toEqual([])
+    const task = (await app.inject({ method: 'GET', url: `/api/tasks/${taskId}` })).json()
+    expect(task).toMatchObject({ state: 'review', has_pull_request: false })
+  })
+
   it('moves the card to Failed with the reason', async () => {
     const { runId, taskId, token } = await claimed()
     await send(token, [
