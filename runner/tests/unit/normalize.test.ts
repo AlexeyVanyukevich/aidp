@@ -184,3 +184,86 @@ describe('StreamNormalizer, refusal fields', () => {
     expect(n.result).toMatchObject({ apiErrorStatus: 529, terminalReason: 'api_error' })
   })
 })
+
+const stopDelta = (usage: object, stop: string | null) => ({
+  type: 'stream_event',
+  parent_tool_use_id: null,
+  event: { type: 'message_delta', delta: { stop_reason: stop }, usage },
+})
+const said = (text: string, parent: string | null = null, model = 'm') => ({
+  type: 'assistant',
+  parent_tool_use_id: parent,
+  message: { id: 'a', model, content: [{ type: 'text', text }] },
+})
+const subagent = {
+  type: 'user',
+  message: { content: [{ type: 'tool_result', tool_use_id: 'tu' }] },
+  tool_use_result: { agentType: 'helper', agentId: 'h', usage: u(900_000, 5, 900_000, 900_000) },
+}
+
+interface LastRow {
+  name: string
+  lines: object[]
+  last: { context: number; stopReason: string | null } | null
+  text: string | null
+}
+const LAST_ROWS: LastRow[] = [
+  { name: 'no message yet', lines: [said('hello')], last: null, text: 'hello' },
+  {
+    name: 'a message with tool_use',
+    lines: [start('m', u(1, 1)), stopDelta(u(10, 250, 100, 5), 'tool_use')],
+    last: { context: 115, stopReason: 'tool_use' },
+    text: null,
+  },
+  {
+    name: 'the last of two messages, end_turn',
+    lines: [
+      start('m', u(1, 1)),
+      stopDelta(u(10, 250, 100, 5), 'tool_use'),
+      start('m', u(1, 1)),
+      stopDelta(u(20, 9, 200, 0), 'end_turn'),
+    ],
+    last: { context: 220, stopReason: 'end_turn' },
+    text: null,
+  },
+  {
+    name: 'a delta with no stop_reason',
+    lines: [start('m', u(1, 1)), stopDelta(u(10, 1), null), start('m', u(1, 1)), delta(u(7, 1))],
+    last: { context: 7, stopReason: null },
+    text: null,
+  },
+  {
+    name: 'a subagent’s usage, delta and text do not count',
+    lines: [
+      start('m', u(1, 1)),
+      stopDelta(u(10, 1, 100), 'tool_use'),
+      said('main text'),
+      subagent,
+      start('s', u(5, 1), 'tu'),
+      { ...stopDelta(u(500_000, 1), 'end_turn'), parent_tool_use_id: 'tu' },
+      said('subagent text', 'tu'),
+    ],
+    last: { context: 110, stopReason: 'tool_use' },
+    text: 'main text',
+  },
+  {
+    name: 'a synthetic message does not count as text',
+    lines: [said('first'), said('refused', null, '<synthetic>')],
+    last: null,
+    text: 'first',
+  },
+  {
+    name: 'the last ordinary text wins; an empty one is skipped',
+    lines: [said('one'), said('two'), said('')],
+    last: null,
+    text: 'two',
+  },
+]
+
+describe('the last message the normalizer saw', () => {
+  it.each(LAST_ROWS)('$name', ({ lines, last, text }) => {
+    const { n } = run(lines)
+    expect(n.lastMessage).toEqual(last)
+    expect(n.lastText).toBe(text)
+  })
+})
