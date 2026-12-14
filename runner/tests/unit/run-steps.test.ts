@@ -9,9 +9,11 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import type { Checkpoint, RunWork } from '../../src/contract.js'
+import type { Checkpoint, RunWork, Work } from '../../src/contract.js'
 import type { Git } from '../../src/git.js'
+import { carryOut } from '../../src/delivery.js'
 import { readUndone } from '../../src/phases/run-dir.js'
+import { RUN as HARNESS_RUN, START, checkpoint, harness, resume, withPlan } from './run-harness.js'
 import {
   baseMovedNote,
   End,
@@ -32,6 +34,7 @@ const at = (stage: Checkpoint['stage'], session: Checkpoint['session']): Checkpo
   plan_artifact_id: null,
   failing_report_id: null,
 })
+const INTERRUPTED_TEXT = 'You were interrupted. Continue from where you stopped.'
 const SESSION = { id: 'session-1', baseline: {}, reported: {} }
 
 // Where a resume starts: a phase stage with its session continues that phase; any other stage
@@ -311,6 +314,122 @@ describe('setup bookkeeping', () => {
         status: 'ok',
         agent: 'runner',
         payload: { paths: named },
+      })
+    }
+  })
+})
+
+// A Build session the context ceiling ended is followed by a new one in the same phase row.
+describe('phaseStep and the context ceiling', () => {
+  const START_RUN = START as Extract<Work, { kind: 'start' }>
+  const WITH_BUDGET: Extract<Work, { kind: 'start' }> = {
+    kind: 'start',
+    run: { ...HARNESS_RUN, task: { ...HARNESS_RUN.task, budget_usd: 7 } },
+  }
+  const API_ERROR = {
+    kind: 'api_error',
+    message: 'overloaded',
+    api_status: 529,
+    window: null,
+    resets_at: null,
+  } as const
+
+  it('AC11: starts one rollover per ceiling result, with the first session’s budget', async () => {
+    const h = harness({ acts: { 'build-1': ['ceiling', 'ceiling', 'ok'] } })
+    expect(await carryOut(WITH_BUDGET, h.deps)).toBe('review')
+    expect(h.rollovers).toHaveLength(2)
+    expect(h.rollovers.map((r) => r.budgetUsd)).toEqual([7, 7])
+    expect(h.budgets).toEqual([7])
+    expect(h.rollovers.every((r) => r.contextCeiling === 150_000)).toBe(true)
+    // One phase row: the same phase id, a new session each time.
+    const [first, second] = h.rollovers
+    expect(first?.record.phaseId).toBe(second?.record.phaseId)
+    expect(first?.record.sessionId).not.toBe(second?.record.sessionId)
+    expect(h.calls.filter((c) => c.startsWith('end build-1'))).toEqual(['end build-1 ok'])
+  })
+
+  it('AC11: a session a refusal retry started rolls over after the retry’s wait', async () => {
+    const h = harness({
+      acts: { 'build-1': ['ok', 'ceiling', 'ok'] },
+      refusals: { 'build-1': [API_ERROR, null, null] },
+    })
+    expect(await carryOut(WITH_BUDGET, h.deps)).toBe('review')
+    expect(h.sleeps).toEqual([60_000])
+    expect(h.rollovers).toHaveLength(1)
+    expect(h.rollovers[0]?.budgetUsd).toBe(7)
+    const order = h.calls
+      .filter((c) => /^(start|resume|rollover) build/.test(c))
+      .map((c) => c.split(':')[0])
+    expect(order).toEqual(['start build-1', 'resume build-1', 'rollover build-1'])
+  })
+
+  it('a rolled-over session that is refused is retried in place', async () => {
+    const h = harness({
+      acts: { 'build-1': ['ceiling', 'ok', 'ok'] },
+      refusals: { 'build-1': [null, API_ERROR, null] },
+    })
+    expect(await carryOut(START_RUN, h.deps)).toBe('review')
+    expect(h.sleeps).toEqual([60_000])
+    expect(h.rollovers).toHaveLength(1)
+  })
+
+  const LEAVES = [
+    ['a cancel', 'cancel', 'cancelled'],
+    ['the daemon stopping', 'shutdown', 'released'],
+    ['a pause', 'pause', 'released'],
+  ] as const
+  it.each(LEAVES)(
+    'AC9: %s asked before the next session leaves without one',
+    async (_n, after, outcome) => {
+      const h = harness({ acts: { 'build-1': ['ceiling'] }, afterCeiling: after })
+      expect(await carryOut(START_RUN, h.deps)).toBe(outcome)
+      expect(h.rollovers).toEqual([])
+      expect(h.of('tool_call').filter((e) => e.tool === 'context_ceiling')).toEqual([])
+      if (after === 'shutdown')
+        expect(h.of('error').at(-1)).toMatchObject({
+          payload: { blocks: true, cause: 'runner_stopped' },
+        })
+      if (after === 'pause') expect(h.of('error')).toEqual([])
+      expect(h.runEnd()?.payload).toMatchObject(
+        outcome === 'cancelled' ? { outcome: 'cancelled' } : {},
+      )
+      if (outcome === 'released') expect(h.runEnd()).toBeUndefined()
+    },
+  )
+
+  const RECORD = (over: Record<string, unknown> = {}) => ({
+    phaseId: 'ph',
+    sessionId: 's-1',
+    endedSessionId: 's-0',
+    head: 'old',
+    context: 170_000,
+    lastText: 'last words',
+    ...over,
+  })
+  const GONE: [string, Record<string, unknown> | null, string][] = [
+    ['a record naming the session', RECORD(), 'review'],
+    ['no record', null, 'failed'],
+    ['a record naming another session', RECORD({ sessionId: 's-other' }), 'failed'],
+    ['a record naming another phase', RECORD({ phaseId: 'other' }), 'failed'],
+  ]
+  it.each(GONE)('AC15: a gone session with %s', async (_name, record, outcome) => {
+    const h = withPlan(harness({ acts: { 'build-1': ['gone'] }, hasMessages: true }))
+    const runDir = join(h.home, 'runs', HARNESS_RUN.id)
+    mkdirSync(runDir, { recursive: true })
+    if (record !== null) writeFileSync(join(runDir, 'rollover.json'), JSON.stringify(record))
+    const work = resume(checkpoint('build', 1, 'ph'), INTERRUPTED_TEXT) as Extract<
+      Work,
+      { kind: 'resume' }
+    >
+    expect(await carryOut(work, h.deps)).toBe(outcome)
+    if (outcome === 'review') {
+      expect(h.rollovers).toHaveLength(1)
+      expect(h.rollovers[0]?.prompt).toContain('last words')
+      expect(h.of('tool_call').filter((e) => e.tool === 'context_ceiling')).toHaveLength(1)
+    } else {
+      expect(h.rollovers).toEqual([])
+      expect(h.runEnd()?.payload).toMatchObject({
+        reason: expect.stringContaining('session is gone'),
       })
     }
   })

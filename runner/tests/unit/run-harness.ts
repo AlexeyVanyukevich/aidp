@@ -57,6 +57,7 @@ export type Act =
   | 'moved-paused'
   | 'moved-cancelled'
   | 'moved-shutdown'
+  | 'ceiling'
 export type Verdict =
   'pass' | 'fail' | 'fail-twice' | 'owner-pass' | 'owner-fail' | 'withdrawn-pass' | 'no-report'
 export interface Script {
@@ -140,6 +141,10 @@ export interface Script {
   refusals?: Record<string, (Refusal | null)[]>
   /** Runs as each wait before a retry begins; the call's 1-based number and the run's two signals. */
   onSleep?: (n: number, signals: { cancel: AbortController; shutdown: AbortController }) => void
+  /** What happens as a process ends at the ceiling: the owner cancels, the daemon stops, or a pause is asked. */
+  afterCeiling?: 'cancel' | 'shutdown' | 'pause'
+  /** Every rollover the phase calls make is refused as a gone session, in turn. */
+  rolloverGone?: boolean
   /** The commits that arrived on the base after the tests, as the push stage lists them. */
   untested?: { sha: string; subject: string }[]
 }
@@ -295,6 +300,18 @@ export function harness(script: Script) {
           },
         })
     }
+    if (what === 'ceiling') {
+      if (script.afterCeiling === 'cancel') cancel.abort()
+      if (script.afterCeiling === 'shutdown') shutdown.abort()
+      if (script.afterCeiling === 'pause') pauseNow = true
+      return {
+        record: { ...record, summary: `${key} ceiling`, interrupted: true },
+        ok: false,
+        stopped: 'ceiling',
+        sessionGone: false,
+        ceiling: { context: 170_000, reference: 'ref', head: 'abc123', lastText: 'last words' },
+      }
+    }
     return {
       record: { ...record, summary: `${key} done` },
       ok: what === 'ok' || what === 'paused',
@@ -309,12 +326,22 @@ export function harness(script: Script) {
   const baseCommits: Record<string, readonly string[] | undefined> = {}
   const handoffs: Record<string, string> = {}
   const restarts: { phaseId: string; handoff: string }[] = []
+  const rollovers: {
+    record: PhaseRecord
+    prompt: string
+    budgetUsd: number | null
+    contextCeiling: number | undefined
+  }[] = []
+  let pauseNow = false
+  /** The budget each `start` call was given. */
+  const budgets: (number | null)[] = []
   const phases: Phases = {
     start: async (input, _deps, ids, commits) => {
       order.push('phase')
       baseCommits[`start ${input.phase}-${input.attempt}`] = commits
       if (script.startThrows !== undefined) throw script.startThrows
       calls.push(`start ${input.phase}-${input.attempt}`)
+      if (input.phase === 'build') budgets.push(input.budgetUsd)
       handoffs[`${input.phase}-${input.attempt}`] = input.handoff
       return act({
         runId: RUN.id,
@@ -341,6 +368,19 @@ export function harness(script: Script) {
       baseCommits[`restart ${record.phase}-${record.attempt}`] = commits
       calls.push(`restart ${record.phase}-${record.attempt}`)
       restarts.push({ phaseId: record.phaseId, handoff })
+      return act(record)
+    },
+    rollover: async (record, prompt, io, deps, commits) => {
+      order.push('phase')
+      baseCommits[`rollover ${record.phase}-${record.attempt}`] = commits
+      calls.push(`rollover ${record.phase}-${record.attempt}`)
+      rollovers.push({
+        record,
+        prompt,
+        budgetUsd: io.budgetUsd,
+        contextCeiling: deps.contextCeiling,
+      })
+      if (script.rolloverGone === true) return { ...act(record), sessionGone: true }
       return act(record)
     },
     end: async (record, ok) => {
@@ -525,7 +565,9 @@ export function harness(script: Script) {
       pauseGraceMs: 1000,
       stopGraceMs: 1000,
       markerPollMs: 50,
+      contextCeilingTokens: 150_000,
     },
+    pauseRequested: () => pauseNow,
     runnerCode: 'start-code',
     signal: cancel.signal,
     shutdown: shutdown.signal,
@@ -548,6 +590,8 @@ export function harness(script: Script) {
     handoffs,
     baseCommits,
     restarts,
+    rollovers,
+    budgets,
     sleeps,
     home,
     testRuns,

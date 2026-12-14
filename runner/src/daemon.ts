@@ -13,7 +13,7 @@ import { rephraseDescription } from './rephrase.js'
 import { suggestTitle } from './titling.js'
 import { Git } from './git.js'
 import { realKeepAwake, type KeepAwake } from './keep-awake.js'
-import { continuePhase, endPhase, restartPhase, startPhase } from './phases/phase.js'
+import { continuePhase, endPhase, restartPhase, rolloverPhase, startPhase } from './phases/phase.js'
 import { EventSink } from './sink.js'
 import { checkTestCommand, type CheckTestCommand } from './command-check.js'
 import { runTestCommand } from './test-command.js'
@@ -33,6 +33,7 @@ const PHASES: Phases = {
   start: startPhase,
   resume: continuePhase,
   restart: restartPhase,
+  rollover: rolloverPhase,
   end: endPhase,
 }
 

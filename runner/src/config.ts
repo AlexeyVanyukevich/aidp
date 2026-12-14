@@ -18,6 +18,8 @@ export interface RunnerConfig {
   stopGraceMs: number
   /** How often a running process's directory is checked for the paused marker. */
   markerPollMs: number
+  /** A Build session whose context reaches this ends at its next clean commit. */
+  contextCeilingTokens: number
 }
 
 /** A refusal of the start configuration: the daemon reports it in one line and exits 1. */
@@ -54,5 +56,6 @@ export function loadRunnerConfig(env: NodeJS.ProcessEnv): RunnerConfig {
     pauseGraceMs: positiveInt(env, 'PAUSE_GRACE_MS', 60_000),
     stopGraceMs: positiveInt(env, 'STOP_GRACE_MS', 10_000),
     markerPollMs: positiveInt(env, 'MARKER_POLL_MS', 500),
+    contextCeilingTokens: positiveInt(env, 'CONTEXT_CEILING_TOKENS', 150_000),
   }
 }

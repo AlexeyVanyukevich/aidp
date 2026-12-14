@@ -279,3 +279,46 @@ export function readPendingAnswer(dir: string): PendingAnswer | null {
 export function clearPendingAnswer(dir: string): void {
   rmSync(join(dir, PENDING_ANSWER), { force: true })
 }
+
+const ROLLOVER = 'rollover.json'
+
+/**
+ * A rollover in flight: the session that began after one ended at the context ceiling. It is
+ * written before the checkpoint names that session, and cleared when the phase ends, so a resume
+ * that finds the session gone knows to roll over again instead of failing.
+ */
+export interface RolloverRecord {
+  phaseId: string
+  /** The new session. */
+  sessionId: string
+  endedSessionId: string
+  /** The commit HEAD the ended session ended at. */
+  head: string
+  context: number
+  lastText: string | null
+}
+
+export function writeRollover(dir: string, record: RolloverRecord): void {
+  writeFileSync(join(dir, ROLLOVER), JSON.stringify(record))
+}
+export function clearRollover(dir: string): void {
+  rmSync(join(dir, ROLLOVER), { force: true })
+}
+/** Null when there is none, or it cannot be read. */
+export function readRollover(dir: string): RolloverRecord | null {
+  try {
+    const v = JSON.parse(readFileSync(join(dir, ROLLOVER), 'utf8')) as Record<string, unknown>
+    if (
+      typeof v.phaseId === 'string' &&
+      typeof v.sessionId === 'string' &&
+      typeof v.endedSessionId === 'string' &&
+      typeof v.head === 'string' &&
+      typeof v.context === 'number' &&
+      (v.lastText === null || typeof v.lastText === 'string')
+    )
+      return v as unknown as RolloverRecord
+    return null
+  } catch {
+    return null
+  }
+}

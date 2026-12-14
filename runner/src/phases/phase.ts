@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { BoardApi } from '../api.js'
+import type { Exec } from '../exec.js'
 import type { PhaseName, SessionTotals } from '../contract.js'
 import { runnerCode } from '../fingerprint.js'
 import { newEvent, type EventSink } from '../sink.js'
@@ -14,6 +15,7 @@ import {
   runProcess,
   StartFailure,
   type ProcessResult,
+  type CeilingStop,
   type ProcessTiming,
   type Stopped,
 } from './process.js'
@@ -41,6 +43,10 @@ export interface PhaseDeps {
   shutdown?: AbortSignal
   pauseRequested?: () => boolean
   timing?: ProcessTiming
+  /** The context ceiling of a Build process, in tokens; none for no ceiling. */
+  contextCeiling?: number
+  /** Runs the ceiling's git reads; the real one when absent. */
+  ceilingExec?: Exec
 }
 
 /**
@@ -79,6 +85,8 @@ export interface StepResult {
   codeMoved?: boolean
   /** Something outside the run refused the process (usage limit, sign-in, API error, ...). */
   refusal?: Refusal
+  /** Where the process was ended at the context ceiling, when `stopped` is `ceiling`. */
+  ceiling?: CeilingStop
 }
 
 const DEFAULT_TIMING: ProcessTiming = {
@@ -133,6 +141,8 @@ async function step(
         ...(deps.signal === undefined ? {} : { signal: deps.signal }),
         ...(deps.shutdown === undefined ? {} : { shutdown: deps.shutdown }),
         ...(deps.pauseRequested === undefined ? {} : { pauseRequested: deps.pauseRequested }),
+        ...(deps.contextCeiling === undefined ? {} : { contextCeiling: deps.contextCeiling }),
+        ...(deps.ceilingExec === undefined ? {} : { ceilingExec: deps.ceilingExec }),
         ...(deps.timing ?? DEFAULT_TIMING),
       },
     )
@@ -167,6 +177,7 @@ async function step(
     sessionGone: normalizer.sessionGone,
     ...(codeMoved ? { codeMoved } : {}),
     ...(refusal === null ? {} : { refusal }),
+    ...(result.stopped === 'ceiling' && result.ceiling !== null ? { ceiling: result.ceiling } : {}),
   }
 }
 
@@ -279,6 +290,42 @@ export async function restartPhase(
     newEvent(base, { payload: { ...payload, resumed: true } }),
   ])
   return step(fresh, handoff, false, input, deps)
+}
+
+/**
+ * Continues a phase on a new session after one ended at the context ceiling, in the same phase
+ * row: `record` already names the new session and an empty baseline, and keeps the costs reported
+ * and the interrupted flag. One `phase_start` records the new session; it is started afresh.
+ */
+export async function rolloverPhase(
+  record: PhaseRecord,
+  handoff: string,
+  input: Pick<PhaseInput, 'worktree' | 'runDir' | 'budgetUsd'>,
+  deps: PhaseDeps,
+  baseCommits?: readonly string[],
+): Promise<StepResult> {
+  const config = PHASES[record.phase]
+  await deps.sink.send([
+    newEvent(
+      {
+        runId: record.runId,
+        phaseId: record.phaseId,
+        agent: config.agent,
+        type: 'phase_start',
+        model: config.model,
+      },
+      {
+        payload: {
+          name: record.phase,
+          attempt: record.attempt,
+          session_id: record.sessionId,
+          resumed: true,
+          ...commitsOf(baseCommits),
+        },
+      },
+    ),
+  ])
+  return step(record, handoff, false, input, deps)
 }
 
 /** Ends a phase: its cost as the sum of its processes' shares, and whether one was stopped. */

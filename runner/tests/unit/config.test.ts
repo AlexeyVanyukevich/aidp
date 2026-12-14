@@ -20,6 +20,7 @@ describe('loadRunnerConfig', () => {
       pauseGraceMs: 60_000,
       stopGraceMs: 10_000,
       markerPollMs: 500,
+      contextCeilingTokens: 150_000,
     })
   })
 
@@ -28,6 +29,19 @@ describe('loadRunnerConfig', () => {
     ['an override', { TEST_TIMEOUT_MS: '60000' }, 60_000],
   ])('takes the test timeout from %s', (_name, extra, expected) => {
     expect(loadRunnerConfig({ ...BASE, ...extra }).testTimeoutMs).toBe(expected)
+  })
+
+  it.each([
+    ['no override', {}, 150_000],
+    ['an override', { CONTEXT_CEILING_TOKENS: '90000' }, 90_000],
+  ])('takes the context ceiling from %s', (_name, extra, expected) => {
+    expect(loadRunnerConfig({ ...BASE, ...extra }).contextCeilingTokens).toBe(expected)
+  })
+
+  it.each(['0', 'abc'])('refuses a context ceiling of %s', (value) => {
+    expect(() => loadRunnerConfig({ ...BASE, CONTEXT_CEILING_TOKENS: value })).toThrow(
+      'Invalid configuration: CONTEXT_CEILING_TOKENS must be a positive integer',
+    )
   })
 
   it('drops a trailing slash from the board URL', () => {
