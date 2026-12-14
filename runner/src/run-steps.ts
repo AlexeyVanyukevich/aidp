@@ -8,11 +8,16 @@ import type { Checkpoint, PhaseName as AnyPhaseName, Stage, Work } from './contr
 type PhaseName = Exclude<AnyPhaseName, 'help'>
 import type { RunnerConfig } from './config.js'
 import { GitError, type Git } from './git.js'
+import { rolloverNote } from './context-ceiling.js'
 import { prepareLinked, removeLinked, restoreLinked } from './linked.js'
 import { CODE_CHECK_COMMAND, CODE_CHECK_OUTPUT, StartFailure } from './phases/process.js'
 import type { PhaseDeps, PhaseInput, PhaseRecord, StepResult } from './phases/phase.js'
 import {
+  PAUSED_MARKER,
+  clearRollover,
   readBase,
+  readRollover,
+  writeRollover,
   addUndone,
   readExcluded,
   readMark,
@@ -59,6 +64,14 @@ export interface Phases {
   restart(
     record: PhaseRecord,
     handoff: string,
+    io: Io,
+    deps: PhaseDeps,
+    baseCommits?: readonly string[],
+  ): Promise<StepResult>
+  /** A new session of the same phase row, after one ended at the context ceiling. */
+  rollover(
+    record: PhaseRecord,
+    prompt: string,
     io: Io,
     deps: PhaseDeps,
     baseCommits?: readonly string[],
@@ -222,6 +235,7 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
     signal: deps.signal,
     ...(deps.shutdown === undefined ? {} : { shutdown: deps.shutdown }),
     ...(deps.pauseRequested === undefined ? {} : { pauseRequested: deps.pauseRequested }),
+    contextCeiling: deps.config.contextCeilingTokens,
     timing: {
       pauseGraceMs: deps.config.pauseGraceMs,
       stopGraceMs: deps.config.stopGraceMs,
@@ -598,6 +612,70 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
       if (name === 'plan' || name === 'spec')
         writeBase(io.runDir, name, await deps.git.head(io.worktree))
     }
+    /** A cancel, a stop or a pause asked since the process ended leaves before a session starts. */
+    const leaveIfStopped = async () => {
+      if (deps.signal.aborted) throw new End('cancelled', 'cancelled by the owner')
+      if (deps.shutdown?.aborted === true) {
+        if (endsFailed) throw new End('failed', STOPPED)
+        await block('runner_stopped')
+      }
+      if (
+        !endsFailed &&
+        (deps.pauseRequested?.() === true || existsSync(join(io.runDir, PAUSED_MARKER)))
+      )
+        throw new Release()
+    }
+    /**
+     * Starts a new session of the phase after the one of `from` ended at the context ceiling (or
+     * was lost before it wrote a message): the Build handoff again, with the note of what the
+     * commits and the tree hold now. The record of it is written before the checkpoint names the
+     * new session.
+     */
+    const rollOver = async (
+      from: PhaseRecord,
+      ended: { context: number; head: string; lastText: string | null },
+    ): Promise<StepResult> => {
+      await leaveIfStopped()
+      let commits: { sha: string; subject: string }[] = []
+      let uncommitted: string[] = []
+      if (options.baseBranch !== undefined) {
+        const changed = await deps.git.changedPaths(io.worktree, options.baseBranch)
+        commits = (await deps.git.logRange(io.worktree, changed.mergeBase, 'HEAD')).reverse()
+        const excluded = new Set(readExcluded(io.runDir))
+        uncommitted = changed.uncommitted.filter((p) => !excluded.has(p))
+      }
+      const note = rolloverNote({
+        commits,
+        uncommitted,
+        lastText: ended.lastText,
+        context: ended.context,
+      })
+      const prompt = `${await handoff()}\n\n${note}`
+      const fresh: PhaseRecord = { ...from, sessionId: randomUUID(), baseline: {} }
+      writeRollover(io.runDir, {
+        phaseId: fresh.phaseId,
+        sessionId: fresh.sessionId,
+        endedSessionId: from.sessionId,
+        head: ended.head,
+        context: ended.context,
+        lastText: ended.lastText,
+      })
+      state.phase = fresh
+      await checkpoint()
+      await runnerEvent({
+        tool: 'context_ceiling',
+        target: `a new session after the context reached ${ended.context} tokens`,
+        status: 'ok',
+        payload: {
+          context: ended.context,
+          ceiling: deps.config.contextCeilingTokens,
+          commit: ended.head,
+          session_id: fresh.sessionId,
+        },
+      })
+      await options.processBegins?.()
+      return deps.phases.rollover(fresh, prompt, io, phaseDeps, await baseCommits())
+    }
     /**
      * Continues the phase's session with `message`. A session that is gone fails the run when
      * the phase held messages, and otherwise starts the phase again in the same row.
@@ -607,6 +685,19 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
       await options.processBegins?.()
       const done = await deps.phases.resume(record, message, io, phaseDeps, await baseCommits())
       if (!done.sessionGone) return done
+      // A rolled-over session that is gone — its process never started, or was stopped before it
+      // wrote a message — is started again as a rollover, not failed.
+      const rolled = readRollover(io.runDir)
+      if (
+        rolled !== null &&
+        rolled.phaseId === record.phaseId &&
+        rolled.sessionId === record.sessionId
+      )
+        return rollOver(record, {
+          context: rolled.context,
+          head: await deps.git.head(io.worktree).catch(() => rolled.head),
+          lastText: rolled.lastText,
+        })
       if (await deps.api.phaseHasMessages(run.id, record.phaseId))
         throw new End('failed', SESSION_GONE)
       const prompt = await handoff()
@@ -652,7 +743,19 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
     result = await settle(result)
     // A refused process: blocked, or retried in place after a wait (R2, R3).
     let retries = 0
-    while (result.refusal !== undefined) {
+    for (;;) {
+      // A session the context ceiling ended: the next one carries on, however it began.
+      if (result.stopped === 'ceiling' && result.ceiling !== undefined) {
+        result = await settle(
+          await rollOver(result.record, {
+            context: result.ceiling.context,
+            head: result.ceiling.head,
+            lastText: result.ceiling.lastText,
+          }),
+        )
+        continue
+      }
+      if (result.refusal === undefined) return result
       const { refusal } = result
       if (endsFailed) throw new End('failed', refusedReason(run.kind, refusal))
       if (!IN_PLACE_KINDS.includes(refusal.kind) || retries >= RETRY_WAITS_MS.length)
@@ -678,11 +781,11 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
       if (state.phase === null) throw new End('failed', 'the refused phase has no session')
       result = await settle(await continueSession(state.phase, INTERRUPTED))
     }
-    return result
   }
 
   const endPhase = async (ok: boolean) => {
     if (state.phase !== null) await deps.phases.end(state.phase, ok, phaseDeps)
+    clearRollover(io.runDir)
     state.phase = null
   }
 
