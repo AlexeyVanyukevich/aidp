@@ -59,8 +59,9 @@ export function checkExecutable(
 
 /**
  * What a bare name nowhere on PATH gives: a refusal, or null for a program the caller can do
- * without. A null lookup also refuses a file of that name that cannot be executed, rather than
- * passing over it as a shell does: the owner installed something, and it does not work.
+ * without. A null lookup passes over a file of that name that cannot be executed, as a shell does,
+ * but when no later one can, it refuses rather than give null: the owner installed something, and
+ * it does not work.
  */
 type Missing = 'refuse' | 'null'
 
@@ -91,15 +92,18 @@ function lookUpPosix(
     if (why !== null) refuse(name, value, why, whose)
     return value
   }
+  let unusable: string | undefined
   for (const entry of (path ?? '').split(':')) {
     if (entry === '' || !isAbsolute(entry)) continue
     const candidate = join(entry, value)
     const why = problem(candidate)
     if (why === null) return candidate
-    if (missing === 'null' && why === 'not executable')
-      refuse(name, value, `${candidate} is not executable`, whose)
+    if (why === 'not executable') unusable ??= candidate
   }
-  if (missing === 'null') return null
+  if (missing === 'null') {
+    if (unusable !== undefined) refuse(name, value, `${unusable} is not executable`, whose)
+    return null
+  }
   refuse(name, value, `not found on the ${whose}'s PATH`, whose)
 }
 

@@ -369,8 +369,9 @@ describe('findExecutable on Windows', () => {
   })
 })
 
-// The same on a POSIX file system, where a gh found on PATH that cannot be executed is refused
-// rather than skipped: skipping it would start the runner without the gh the owner installed.
+// The same on a POSIX file system. A gh on PATH that cannot be executed is passed over, as before,
+// when a later one can; with no other it is refused, not taken for no gh at all: the owner
+// installed one, and starting without it would hide that it does not work.
 describe.runIf(process.platform !== 'win32')('findExecutable on POSIX', () => {
   let root = ''
   const at = (...parts: string[]) => join(root, ...parts)
@@ -404,10 +405,17 @@ describe.runIf(process.platform !== 'win32')('findExecutable on POSIX', () => {
       path: () => `${at('empty')}:${at('bin')}`,
       finds: () => at('bin', 'gh'),
     },
+    // As a shell does, and as resolveExecutable does: a later gh that works is the answer.
     {
-      name: 'a bare name found but not executable is refused',
+      name: 'a gh that cannot be executed is passed over for a later one that can',
       value: () => 'gh',
       path: () => `${at('plain')}:${at('bin')}`,
+      finds: () => at('bin', 'gh'),
+    },
+    {
+      name: 'a gh that cannot be executed, and no other, is refused',
+      value: () => 'gh',
+      path: () => `${at('empty')}:${at('plain')}`,
       finds: { refuses: 'not executable' },
     },
     {
