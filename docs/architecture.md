@@ -646,6 +646,37 @@ tests → Verify rounds, or four when a failed Verify on attempt 3 judged a Buil
 started. A report with no `fail` pushes the branch and opens the pull request, or takes one
 already open for the branch. The worktree is removed when the run ends.
 
+**The Build context ceiling.** A Build session that has grown long is ended and continued in a
+fresh one, so that every message does not read an ever larger context again. The runner reads
+`CONTEXT_CEILING_TOKENS` (a positive integer, default 150000; the other phases, helps and title
+runs are never ended by it). The context of a main-session message is its `input + cache_read +
+cache_write` tokens; a subagent's usage does not count. Once a message's context reaches the
+ceiling, the runner reads HEAD (the reference). A later message ends the process, as a pause does
+(SIGTERM, then SIGKILL after the stop grace), only when it asks for a tool (`stop_reason`
+`tool_use`), HEAD differs from the reference, and the worktree holds no uncommitted path other than
+those in `excluded-paths.json`: so a session ends after a commit, with a clean tree, at a message
+that asks for a tool, and a closing paragraph or result is never cut. The reads are
+`git rev-parse HEAD` and `git --no-optional-locks status --porcelain -z --untracked-files=all`, so
+they take no lock the builder's own git calls could meet; a read that fails leaves the process
+running. A resumed process follows the same rule, since no state passes between processes. A
+pause, a cancel or a shutdown wins over a pending ceiling stop, and each is checked again before
+the next session starts.
+
+The next session is a new session id in the same Build phase row (same phase id and attempt, an
+empty baseline, the reported costs and the interrupted flag kept; one `phase_start` with
+`resumed: true` records it). Its prompt is the Build handoff built again, then a note: the commits
+on the branch since the merge-base with the base branch (oldest first, at most 100), the builder's
+uncommitted paths (at most 100, with a warning that the cut tool may have left them half written
+or written them after the check), the ended session's last assistant text cut to its last 4000
+characters, and an instruction to continue from the first plan step the commits do not cover. The
+runner sends a `tool_call` event `context_ceiling` per rollover, and writes `rollover.json` in the
+run directory before the checkpoint that names the new session; it is cleared when the phase ends.
+When Resume finds that session gone (the runner's code moved during the ended session, or a
+shutdown stopped the new session before it wrote a message) and the record names it, the runner
+starts another rollover from what git shows then, and does not fail the run with `SESSION_GONE`;
+a gone session with no such record fails as before. The budget (`--max-budget-usd`) is per
+session, so a Build with rollovers can spend more than one budget in all.
+
 **How the lint reads Requirements and Acceptance criteria.** Items only: a list marker at column
 0 followed by text. A line that starts with whitespace continues the item above it, joined with a
 newline that keeps its indentation, and ids and parentheses are read from the item's first line
