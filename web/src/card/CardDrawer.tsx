@@ -197,16 +197,15 @@ export function CardDrawer() {
       lead.current = ''
     }
     // A finished draft names its version; the specs are read afresh, since the notice that
-    // moved the card may arrive before the one that refreshes them.
+    // moved the card may arrive before the one that refreshes them. The read bypasses the query
+    // cache: there it would join a fetch in flight, which the next notice's invalidation cancels.
     if (from === 'spec_draft' && state === 'spec_review' && draftFailure === null)
-      client
-        .fetchQuery({ queryKey: ['specs', taskId], queryFn: () => api.specs(taskId), staleTime: 0 })
-        .then(
-          (specs) => say(specs[0]?.version ?? null),
-          () => say(null),
-        )
+      api.specs(taskId).then(
+        (specs) => say(specs[0]?.version ?? null),
+        () => say(null),
+      )
     else say(null)
-  }, [task.data, client, taskId, setMessage])
+  }, [task.data, taskId, setMessage])
   useEffect(() => {
     if (problem) problemBox.current?.focus()
   }, [problem])
