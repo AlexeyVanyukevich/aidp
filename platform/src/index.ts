@@ -54,6 +54,37 @@ export function checkExecutable(
   path: string | undefined,
   whose: Whose = 'runner',
 ): string {
+  return lookUpPosix(name, value, path, whose, 'refuse')
+}
+
+/**
+ * What a bare name nowhere on PATH gives: a refusal, or null for a program the caller can do
+ * without. A null lookup also refuses a file of that name that cannot be executed, rather than
+ * passing over it as a shell does: the owner installed something, and it does not work.
+ */
+type Missing = 'refuse' | 'null'
+
+function lookUpPosix(
+  name: string,
+  value: string,
+  path: string | undefined,
+  whose: Whose,
+  missing: 'refuse',
+): string
+function lookUpPosix(
+  name: string,
+  value: string,
+  path: string | undefined,
+  whose: Whose,
+  missing: Missing,
+): string | null
+function lookUpPosix(
+  name: string,
+  value: string,
+  path: string | undefined,
+  whose: Whose,
+  missing: Missing,
+): string | null {
   if (value.includes('/')) {
     if (!isAbsolute(value)) refuse(name, value, 'relative path', whose)
     const why = problem(value)
@@ -63,8 +94,12 @@ export function checkExecutable(
   for (const entry of (path ?? '').split(':')) {
     if (entry === '' || !isAbsolute(entry)) continue
     const candidate = join(entry, value)
-    if (problem(candidate) === null) return candidate
+    const why = problem(candidate)
+    if (why === null) return candidate
+    if (missing === 'null' && why === 'not executable')
+      refuse(name, value, `${candidate} is not executable`, whose)
   }
+  if (missing === 'null') return null
   refuse(name, value, `not found on the ${whose}'s PATH`, whose)
 }
 
@@ -124,7 +159,24 @@ function resolveOnWindows(
   env: NodeJS.ProcessEnv,
   stat: (file: string) => FileKind | null,
   whose: Whose,
-): string {
+  missing: 'refuse',
+): string
+function resolveOnWindows(
+  name: string,
+  value: string,
+  env: NodeJS.ProcessEnv,
+  stat: (file: string) => FileKind | null,
+  whose: Whose,
+  missing: Missing,
+): string | null
+function resolveOnWindows(
+  name: string,
+  value: string,
+  env: NodeJS.ProcessEnv,
+  stat: (file: string) => FileKind | null,
+  whose: Whose,
+  missing: Missing,
+): string | null {
   if (/[\\/]/.test(value) || /^[a-z]:/i.test(value)) {
     if (!windowsAbsolute(value)) refuse(name, value, 'relative path', whose)
     const file = win32.normalize(value)
@@ -148,6 +200,7 @@ function resolveOnWindows(
       if (stat(file) === 'file') return startable(name, value, file, whose)
     }
   }
+  if (missing === 'null') return null
   refuse(name, value, `not found on the ${whose}'s PATH`, whose)
 }
 
@@ -165,8 +218,28 @@ export function resolveExecutable(
 ): string {
   const whose = options.whose ?? 'runner'
   if (options.platform === 'win32')
-    return resolveOnWindows(name, value, options.env, options.stat ?? realStat, whose)
-  return checkExecutable(name, value, envValue(options.env, 'PATH'), whose)
+    return resolveOnWindows(name, value, options.env, options.stat ?? realStat, whose, 'refuse')
+  return lookUpPosix(name, value, envValue(options.env, 'PATH'), whose, 'refuse')
+}
+
+/**
+ * `resolveExecutable` for a program the caller can do without: a bare name found nowhere on PATH
+ * is null. Every other refusal stands, a shim or a file that cannot be started included.
+ */
+export function findExecutable(
+  name: string,
+  value: string,
+  options: {
+    platform: NodeJS.Platform
+    env: NodeJS.ProcessEnv
+    stat?: (file: string) => FileKind | null
+    whose?: Whose
+  },
+): string | null {
+  const whose = options.whose ?? 'runner'
+  if (options.platform === 'win32')
+    return resolveOnWindows(name, value, options.env, options.stat ?? realStat, whose, 'null')
+  return lookUpPosix(name, value, envValue(options.env, 'PATH'), whose, 'null')
 }
 
 export interface Where {

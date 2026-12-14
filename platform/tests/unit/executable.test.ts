@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import {
   checkExecutable,
   ConfigurationError,
+  findExecutable,
   resolveExecutable,
   type FileKind,
 } from '../../src/index.js'
@@ -306,5 +307,130 @@ describe('resolveExecutable on Windows', () => {
     expect(message).toContain('without a shell')
     expect(message).toContain(names)
     expect(message).not.toContain(name === 'GH_BIN' ? 'claude.exe)' : 'gh.exe')
+  })
+})
+
+// A program the caller can do without (AIDP-298): a bare name nowhere on PATH is null, never a
+// refusal, while every other refusal stands, a shim and a file that cannot be started included.
+describe('findExecutable on Windows', () => {
+  const FILES: Record<string, FileKind> = {
+    'c:\\tools\\gh.exe': 'file',
+    'c:\\npm\\gh.cmd': 'file',
+    'c:\\bin\\gh.bat': 'file',
+  }
+  const stat = (file: string): FileKind | null => FILES[file.toLowerCase()] ?? null
+
+  interface Row {
+    name: string
+    value: string
+    path: string
+    /** The path found, null when there is none, or the refusal's reason. */
+    finds: string | null | { refuses: string }
+  }
+  const ROWS: Row[] = [
+    { name: 'a bare name nowhere is null', value: 'gh', path: 'C:\\empty', finds: null },
+    { name: 'an empty PATH is null', value: 'gh', path: '', finds: null },
+    {
+      name: 'a bare name found as an .exe',
+      value: 'gh',
+      path: 'C:\\empty;C:\\tools',
+      finds: 'C:\\tools\\gh.exe',
+    },
+    {
+      name: 'a .cmd found first is refused, naming it',
+      value: 'gh',
+      path: 'C:\\npm;C:\\tools',
+      finds: { refuses: 'C:\\npm\\gh.cmd' },
+    },
+    {
+      name: 'a .bat found is refused, naming it',
+      value: 'gh',
+      path: 'C:\\bin',
+      finds: { refuses: 'C:\\bin\\gh.bat' },
+    },
+    {
+      name: 'an absolute path that is missing is refused',
+      value: 'C:\\tools\\nope.exe',
+      path: 'C:\\tools',
+      finds: { refuses: 'does not exist' },
+    },
+  ]
+
+  it.each(ROWS)('$name', ({ value, path, finds }) => {
+    const find = () =>
+      findExecutable('GH_BIN', value, { platform: 'win32', env: { PATH: path }, stat })
+    if (finds === null || typeof finds === 'string') {
+      expect(find()).toBe(finds)
+      return
+    }
+    const message = refusal(find)
+    expect(message).toContain(`GH_BIN=${value}: `)
+    expect(message).toContain(finds.refuses)
+  })
+})
+
+// The same on a POSIX file system, where a gh found on PATH that cannot be executed is refused
+// rather than skipped: skipping it would start the runner without the gh the owner installed.
+describe.runIf(process.platform !== 'win32')('findExecutable on POSIX', () => {
+  let root = ''
+  const at = (...parts: string[]) => join(root, ...parts)
+
+  beforeAll(() => {
+    root = mkdtempSync(join(tmpdir(), 'find-'))
+    for (const dir of ['empty', 'bin', 'plain']) mkdirSync(at(dir))
+    writeFileSync(at('bin', 'gh'), '#!/bin/sh\n')
+    chmodSync(at('bin', 'gh'), 0o755)
+    writeFileSync(at('plain', 'gh'), 'x')
+    chmodSync(at('plain', 'gh'), 0o644)
+  })
+  afterAll(() => rmSync(root, { recursive: true, force: true }))
+
+  interface Row {
+    name: string
+    value: () => string
+    path: () => string
+    finds: (() => string) | null | { refuses: string }
+  }
+  const ROWS: Row[] = [
+    {
+      name: 'a bare name nowhere is null',
+      value: () => 'gh',
+      path: () => at('empty'),
+      finds: null,
+    },
+    {
+      name: 'a bare name found executable',
+      value: () => 'gh',
+      path: () => `${at('empty')}:${at('bin')}`,
+      finds: () => at('bin', 'gh'),
+    },
+    {
+      name: 'a bare name found but not executable is refused',
+      value: () => 'gh',
+      path: () => `${at('plain')}:${at('bin')}`,
+      finds: { refuses: 'not executable' },
+    },
+    {
+      name: 'an absolute path that is missing is refused',
+      value: () => at('nope'),
+      path: () => at('bin'),
+      finds: { refuses: 'does not exist' },
+    },
+  ]
+
+  it.each(ROWS)('$name', ({ value, path, finds }) => {
+    const find = () =>
+      findExecutable('GH_BIN', value(), { platform: 'linux', env: { PATH: path() } })
+    if (finds === null) {
+      expect(find()).toBeNull()
+      return
+    }
+    if (typeof finds === 'function') {
+      expect(find()).toBe(finds())
+      return
+    }
+    const message = refusal(find)
+    expect(message).toContain(`GH_BIN=${value()}: `)
+    expect(message).toContain(finds.refuses)
   })
 })
