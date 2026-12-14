@@ -71,6 +71,8 @@ export interface Script {
   /** What each push does, in turn. */
   push?: ('ok' | 'fails')[]
   prOpen?: boolean
+  /** The runner has no GitHub CLI: its `Git` opens no pull requests (AIDP-298). */
+  noGh?: boolean
   hasMessages?: boolean
   worktreeGone?: boolean
   /** What the board answers to the gate's event, instead of accepting it. */
@@ -466,6 +468,7 @@ export function harness(script: Script) {
       if (what === 'fails') throw new GitError(`git push -u origin ${branch}`, 'rejected')
       gitCalls.push(`push ${branch}`)
     },
+    opensPullRequests: script.noGh !== true,
     findPr: async () => {
       gitCalls.push('find pr')
       return script.prOpen === true

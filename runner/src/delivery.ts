@@ -3,7 +3,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { PlanData, ReportData, Work } from './contract.js'
 import type { RunnerConfig } from './config.js'
-import type { Git } from './git.js'
+import { GitError, type Git } from './git.js'
 import { foldBuildReports } from './build-reports.js'
 import {
   buildHandoff,
@@ -91,6 +91,10 @@ export interface DeliveryDeps extends RunDeps {
 const MAX_ATTEMPTS = 3
 const CHANGE_COMMAND =
   "Change this task's test command on its card, or the project's in Settings, then Resume. Resume takes the task's chosen command, else the project's default, and checks it again."
+
+/** Why a continuing run blocks on a runner without the GitHub CLI, and the two ways on. */
+const NO_GH =
+  'the GitHub CLI is not installed on this runner, and a continuing run needs it to check its pull request: install gh, then Resume; or Cancel, which returns the card to Review'
 /** Only a failed Verify on attempt 3 may start attempt 4, and only after a Build the runner started. */
 const RUNNER_CAUSES: readonly string[] = [
   'test_command',
@@ -622,6 +626,7 @@ export async function carryOut(
    */
   const notOpen = async () => {
     if (continuing === null) return null
+    if (!deps.git.opensPullRequests) throw new GitError('gh pr view', NO_GH)
     const state = await deps.git.prState(project.repo_path, {
       githubRepo: project.github_repo,
       number: continuing.pr_number,
@@ -1063,6 +1068,12 @@ export async function carryOut(
         }
         case 'pr': {
           await steps.checkpoint()
+          // Without the GitHub CLI the pushed branch is the run's end: no pull request is looked
+          // for or opened. A continuing run needs its pull request, and blocks (AIDP-298).
+          if (!deps.git.opensPullRequests) {
+            if (continuing !== null) throw new GitError('gh pr edit', NO_GH)
+            return { outcome: 'review' as const, extra: {} }
+          }
           const report = (await getRun()).artifacts.filter((a) => a.kind === 'verify_report').at(-1)
           const body = pullRequestBody({
             taskKey: task.key,

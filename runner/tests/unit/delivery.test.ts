@@ -752,6 +752,32 @@ describe('blocks', () => {
     expect(h.runEnd()).toMatchObject({ payload: { pr_number: 5 } })
   })
 
+  // A runner without the GitHub CLI pushes the branch and opens no pull request (AIDP-298).
+  it('without gh, pushes the branch and ends in Review with no pull request', async () => {
+    const h = harness({ noGh: true })
+    expect(await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)).toBe('review')
+    expect(h.gitCalls).toEqual([`worktree ${BRANCH}`, `push ${BRANCH}`, 'remove'])
+    const payload = h.runEnd()?.payload as Record<string, unknown>
+    expect(payload).toMatchObject({ outcome: 'review', branch: BRANCH })
+    expect(payload).not.toHaveProperty('pr_number')
+    expect(payload).not.toHaveProperty('pr_url')
+  })
+
+  it('without gh, a run resumed at its pr stage looks for no pull request and opens none', async () => {
+    const h = withPlan(harness({ noGh: true, prOpen: true }))
+    expect(
+      await carryOut(
+        resume(checkpoint('pr', 1), INTERRUPTED) as Extract<Work, { kind: 'resume' }>,
+        h.deps,
+      ),
+    ).toBe('review')
+    expect(h.gitCalls).not.toContain('find pr')
+    expect(h.gitCalls).not.toContain('create pr')
+    const payload = h.runEnd()?.payload as Record<string, unknown>
+    expect(payload).toMatchObject({ outcome: 'review', branch: BRANCH })
+    expect(payload).not.toHaveProperty('pr_number')
+  })
+
   // AC9: a test command that ends while the daemon stops is never judged, however it ended: a
   // command can fail on its own as the stop arrives.
   it('AC9: blocks the run, judging nothing, when the daemon stops during the tests stage', async () => {
@@ -3658,6 +3684,42 @@ describe('a continuing run (AIDP-59)', () => {
     const { h } = continuing({}, { viewFails: true })
     expect(await carryOut(START_CONT, h.deps)).toBe('released')
     expect(h.calls).toEqual([])
+  })
+
+  // A continuing run needs the pull request it continues; a runner without the GitHub CLI blocks
+  // it, saying how to go on (AIDP-298).
+  const NO_GH =
+    'the GitHub CLI is not installed on this runner, and a continuing run needs it to check its pull request: install gh, then Resume; or Cancel, which returns the card to Review'
+
+  it('without gh, blocks at prepare naming gh, and starts and sends nothing', async () => {
+    const { h, seen } = continuing({ noGh: true, buildHeads: [NEW] })
+    expect(await carryOut(START_CONT, h.deps)).toBe('released')
+    expect(h.calls).toEqual([])
+    expect(seen).toEqual([])
+    expect(h.of('error').at(-1)?.payload).toMatchObject({
+      blocks: true,
+      cause: 'step_failed',
+      stage: 'prepare',
+      command: 'gh pr view',
+      output: NO_GH,
+    })
+    expect(h.runEnd()).toBeUndefined()
+  })
+
+  it('without gh, a continuing run resumed at its pr stage blocks naming gh', async () => {
+    // The worktree the resume finds is on the branch the run continues.
+    const { h, seen } = continuing({ noGh: true, branchNow: 'board/PAY-1-r1' })
+    const work = { ...resume(checkpoint('pr', 1), INTERRUPTED), run: CONT }
+    expect(await carryOut(work as Extract<Work, { kind: 'resume' }>, h.deps)).toBe('released')
+    expect(seen.filter((c) => c.startsWith('pr edit'))).toEqual([])
+    expect(h.of('error').at(-1)?.payload).toMatchObject({
+      blocks: true,
+      cause: 'step_failed',
+      stage: 'pr',
+      command: 'gh pr edit',
+      output: NO_GH,
+    })
+    expect(h.runEnd()).toBeUndefined()
   })
 
   it('AC11/AC12: Build and Verify carry the note and the reports and summaries of run 1', async () => {

@@ -30,7 +30,8 @@ export class Git {
 
   constructor(
     private readonly exec: Exec,
-    private readonly ghBin: string,
+    /** The GitHub CLI, or null on a runner without one: it then opens no pull requests. */
+    private readonly ghBin: string | null,
     /** The disk repository paths are judged on; this machine's unless a test injects one. */
     private readonly disk: PathDisk = {
       platform: process.platform,
@@ -46,6 +47,20 @@ export class Git {
     const absolute = absolutePath(repo, process.cwd(), this.disk.platform)
     const canonical = canonicalPath(absolute, this.disk) ?? absolute
     return foldsCase(this.disk.platform) ? canonical.toLowerCase() : canonical
+  }
+
+  /** Whether this runner has the GitHub CLI, and so opens, reads and edits pull requests. */
+  get opensPullRequests(): boolean {
+    return this.ghBin !== null
+  }
+
+  /** A `gh` step; without the GitHub CLI, a GitError that starts nothing (AIDP-298). */
+  private gh(args: string[], options: { cwd?: string; input?: string } = {}): Promise<string> {
+    if (this.ghBin === null)
+      return Promise.reject(
+        new GitError(`gh ${args.join(' ')}`, 'gh is not installed on this runner'),
+      )
+    return this.run(this.ghBin, args, options)
   }
 
   /** Runs `step` once every step queued before it on `repo` has settled, whatever its outcome. */
@@ -437,8 +452,7 @@ export class Git {
 
   /** The state of a pull request on GitHub: OPEN, MERGED or CLOSED. */
   async prState(dir: string, pr: { githubRepo: string; number: number }): Promise<string> {
-    const out = await this.run(
-      this.ghBin,
+    const out = await this.gh(
       ['pr', 'view', String(pr.number), '--repo', pr.githubRepo, '--json', 'state'],
       { cwd: dir },
     )
@@ -450,19 +464,17 @@ export class Git {
     dir: string,
     pr: { githubRepo: string; number: number; body: string },
   ): Promise<void> {
-    await this.run(
-      this.ghBin,
-      ['pr', 'edit', String(pr.number), '--repo', pr.githubRepo, '--body-file', '-'],
-      { cwd: dir, input: pr.body },
-    )
+    await this.gh(['pr', 'edit', String(pr.number), '--repo', pr.githubRepo, '--body-file', '-'], {
+      cwd: dir,
+      input: pr.body,
+    })
   }
 
   async createPr(
     dir: string,
     pr: { githubRepo: string; base: string; branch: string; title: string; body: string },
   ): Promise<{ number: number; url: string }> {
-    const out = await this.run(
-      this.ghBin,
+    const out = await this.gh(
       [
         'pr',
         'create',
@@ -504,8 +516,7 @@ export class Git {
     dir: string,
     pr: { githubRepo: string; branch: string },
   ): Promise<{ number: number; url: string } | null> {
-    const out = await this.run(
-      this.ghBin,
+    const out = await this.gh(
       [
         'pr',
         'list',

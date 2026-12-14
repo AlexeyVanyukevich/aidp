@@ -38,3 +38,47 @@ describe('Git.run on the gh binary', () => {
     }
   })
 })
+
+// A runner without the GitHub CLI has no gh to start (AIDP-298): each pull-request step is a
+// GitError naming that, and nothing is started.
+describe('a Git without gh', () => {
+  const PR = { githubRepo: 'o/p', number: 7 }
+  const STEPS: [string, (git: Git) => Promise<unknown>][] = [
+    ['prState', (git) => git.prState('/wt', PR)],
+    ['editPrBody', (git) => git.editPrBody('/wt', { ...PR, body: 'b' })],
+    [
+      'createPr',
+      (git) =>
+        git.createPr('/wt', {
+          githubRepo: 'o/p',
+          base: 'main',
+          branch: 'b',
+          title: 't',
+          body: 'b',
+        }),
+    ],
+    ['findPr', (git) => git.findPr('/wt', { githubRepo: 'o/p', branch: 'b' })],
+  ]
+
+  it('opens no pull requests', () => {
+    expect(new Git(async () => ({ code: 0, stdout: '', stderr: '' }), null).opensPullRequests).toBe(
+      false,
+    )
+    expect(new Git(async () => ({ code: 0, stdout: '', stderr: '' }), 'gh').opensPullRequests).toBe(
+      true,
+    )
+  })
+
+  it.each(STEPS)('refuses %s without starting anything', async (_name, step) => {
+    const calls: string[] = []
+    const exec: Exec = async (cmd) => {
+      calls.push(cmd)
+      return { code: 0, stdout: '', stderr: '' }
+    }
+    const error = await step(new Git(exec, null)).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(GitError)
+    expect((error as GitError).command).toMatch(/^gh pr /)
+    expect((error as GitError).output).toBe('gh is not installed on this runner')
+    expect(calls).toEqual([])
+  })
+})

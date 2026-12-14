@@ -190,6 +190,8 @@ export const NO_HOLD: KeepAwake = { take: () => () => {} }
 export function daemon(
   script: object,
   overrides: ConstructorParameters<typeof Daemon>[1] = {},
+  /** False for a runner without the GitHub CLI: no GH_BIN, so its config holds none (AIDP-298). */
+  withGh = true,
 ): Daemon {
   const dir = mkdtempSync(join(tmpdir(), 'scenario-'))
   const scriptPath = join(dir, 'script.json')
@@ -201,7 +203,7 @@ export function daemon(
       BOARD_URL: base,
       RUNNER_ID: 'test-runner',
       CLAUDE_BIN: FAKE_CLAUDE,
-      GH_BIN: FAKE_GH,
+      ...(withGh ? { GH_BIN: FAKE_GH } : {}),
       BOARD_HOME: join(dir, 'home'),
       CLAIM_WAIT_MS: '1',
       HEARTBEAT_MS: '200',

@@ -7,7 +7,13 @@ import { carryOut, cleanUp, type Outcome, type Phases } from './delivery.js'
 import { draftSpec } from './drafting.js'
 import { realExec } from './exec.js'
 import { checkClaudeVersion } from './claude-version.js'
-import { projectShell, resolveExecutable, STOP_REQUEST } from '@board/platform'
+import {
+  findExecutable,
+  projectShell,
+  resolveExecutable,
+  STOP_REQUEST,
+  type Where,
+} from '@board/platform'
 import { runnerCode } from './fingerprint.js'
 import { carryHelp, clearEndedHelps, HELP_SLOTS, helpLeftovers } from './help.js'
 import { rephraseDescription } from './rephrase.js'
@@ -524,16 +530,40 @@ export class Daemon {
   }
 }
 
+/**
+ * The runner's GitHub CLI (AIDP-298). A `GH_BIN` the owner set must name one, as before. Unset, a
+ * `gh` on PATH is taken; with none, the runner starts without it and says so in `line`. A `gh`
+ * found that cannot be started is refused either way.
+ */
+export function ghForRunner(
+  ghBin: string | null,
+  where: Where,
+): { bin: string | null; line: string | null } {
+  if (ghBin !== null) return { bin: resolveExecutable('GH_BIN', ghBin, where), line: null }
+  const bin = findExecutable('GH_BIN', 'gh', where)
+  return {
+    bin,
+    line:
+      bin === null
+        ? "board-cli: gh not found on the runner's PATH: delivery runs push their branch and open no pull request"
+        : null,
+  }
+}
+
 export async function main(): Promise<void> {
   let config: RunnerConfig
+  let ghLine: string | null
   try {
     const loaded = loadRunnerConfig(process.env)
     const where = { platform: process.platform, env: process.env }
     // Every later start uses the path the check found, never the bare name again.
+    const claudeBin = resolveExecutable('CLAUDE_BIN', loaded.claudeBin, where)
+    const gh = ghForRunner(loaded.ghBin, where)
+    ghLine = gh.line
     config = {
       ...loaded,
-      claudeBin: resolveExecutable('CLAUDE_BIN', loaded.claudeBin, where),
-      ghBin: resolveExecutable('GH_BIN', loaded.ghBin, where),
+      claudeBin,
+      ghBin: gh.bin,
       projectShell: projectShell(where),
     }
     await checkClaudeVersion(config.claudeBin)
@@ -542,6 +572,7 @@ export async function main(): Promise<void> {
     console.error(`board-cli: ${error.message}`)
     process.exit(1)
   }
+  if (ghLine !== null) console.log(ghLine)
   const stop = new AbortController()
   const unwatch = watchStop({ platform: process.platform, home: config.home, controller: stop })
   console.log(`board-cli: runner ${config.runnerId} claiming from ${config.boardUrl}`)

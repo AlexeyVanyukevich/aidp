@@ -1,5 +1,10 @@
 import { execFileSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { nodeProgram } from '../../fake/programs.js'
 import {
   useScenarioBoard,
   PLAN,
@@ -30,6 +35,55 @@ interface CostJson {
 }
 
 describe('a delivery run end to end', () => {
+  // AC2 of AIDP-298: a runner without the GitHub CLI pushes the branch and stops in Review with no
+  // pull request. A program named gh is put first on PATH meanwhile, logging every call: nothing
+  // may fall back to a bare `gh`.
+  it('without gh, pushes the branch and stops in Review with no pull request', async () => {
+    const taskId = await approvedTask()
+    const dir = mkdtempSync(join(tmpdir(), 'gh-on-path-'))
+    nodeProgram(dir, 'gh', fileURLToPath(new URL('../../fake/fake-gh.ts', import.meta.url)))
+    const log = join(dir, 'gh.log')
+    const savedPath = process.env.PATH
+    const savedLog = process.env.FAKE_GH_LOG
+    process.env.PATH = `${dir}${delimiter}${savedPath ?? ''}`
+    process.env.FAKE_GH_LOG = log
+    try {
+      const ran = await daemon(
+        {
+          planner: [[{ tool: 'save_plan', args: PLAN }]],
+          builder: [
+            [
+              { edit: 'src/retry.ts', content: 'export const delays = [1, 2, 4]\n' },
+              { commit: 'back off' },
+            ],
+          ],
+          verifier: [[report('pass')]],
+        },
+        {},
+        false,
+      ).runOnce()
+
+      expect(ran).toBe('review')
+      expect(await state(taskId)).toBe('review')
+      const [run] = await runs(taskId)
+      expect(run).toMatchObject({
+        status: 'succeeded',
+        pr_number: null,
+        branch: 'board/PAY-1-r1',
+      })
+      expect(
+        execFileSync('git', ['-C', target.remote, 'show', 'board/PAY-1-r1:src/retry.ts'], {
+          encoding: 'utf8',
+        }),
+      ).toContain('[1, 2, 4]')
+      expect(existsSync(log) ? readFileSync(log, 'utf8') : '').toBe('')
+    } finally {
+      process.env.PATH = savedPath
+      if (savedLog === undefined) delete process.env.FAKE_GH_LOG
+      else process.env.FAKE_GH_LOG = savedLog
+    }
+  })
+
   it('goes from an approved spec to a pull request, with every step on the card', async () => {
     const taskId = await approvedTask()
     const ran = await daemon({

@@ -12,7 +12,7 @@ describe('loadRunnerConfig', () => {
       runnerKey: BASE.RUNNER_KEY,
       runnerId: hostname(),
       claudeBin: 'claude',
-      ghBin: 'gh',
+      ghBin: null,
       home: join(homedir(), '.aidp'),
       testTimeoutMs: 1_800_000,
       claimWaitMs: 30_000,
@@ -68,6 +68,18 @@ describe('loadRunnerConfig', () => {
         'Invalid configuration: RUN_SLOTS must be a positive integer',
       )
     } else expect(loadRunnerConfig(env).runSlots).toBe(slots)
+  })
+
+  // An unset or empty GH_BIN is kept as unset, not as `gh`: the runner may then start without
+  // the GitHub CLI, while a value the owner set must name one (AIDP-298).
+  it.each([
+    ['unset', {}, null],
+    ['empty', { GH_BIN: '' }, null],
+    ['blank', { GH_BIN: '  ' }, null],
+    ['a bare name', { GH_BIN: 'gh' }, 'gh'],
+    ['a path, trimmed', { GH_BIN: ' C:\\tools\\gh.exe ' }, 'C:\\tools\\gh.exe'],
+  ])('keeps GH_BIN %s', (_name, extra, expected) => {
+    expect(loadRunnerConfig({ ...BASE, ...extra }).ghBin).toBe(expected)
   })
 
   it('drops a trailing slash from the board URL', () => {
