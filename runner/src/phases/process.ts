@@ -9,7 +9,9 @@ import { StreamNormalizer } from '../stream/normalize.js'
 import { childEnv } from '../child-env.js'
 import { PHASES, helpModel, type HelpMode } from './agents.js'
 import { addDirsOf, buildClaudeArgs } from './claude-args.js'
-import { CODE_MOVED_MARKER, PAUSED_MARKER } from './run-dir.js'
+import { CODE_MOVED_MARKER, PAUSED_MARKER, readExcluded } from './run-dir.js'
+import { decide, needsRead, readGit, startCeiling } from '../context-ceiling.js'
+import { realExec, type Exec } from '../exec.js'
 
 export interface ProcessInput {
   runId: string
@@ -50,9 +52,25 @@ export interface ProcessDeps extends ProcessTiming {
   shutdown?: AbortSignal
   /** The heartbeat's backstop for a pause the marker never showed. */
   pauseRequested?: () => boolean
+  /** A Build process whose context reaches this ends at its next clean commit; none for no ceiling. */
+  contextCeiling?: number
+  /** Runs the ceiling's git reads; the real one when absent. */
+  ceilingExec?: Exec
 }
 
-export type Stopped = 'no' | 'paused' | 'cancelled' | 'shutdown'
+export type Stopped = 'no' | 'paused' | 'cancelled' | 'shutdown' | 'ceiling'
+
+/** Where a process ended at the ceiling (R6). */
+export interface CeilingStop {
+  /** The context of the message it was ended at. */
+  context: number
+  /** HEAD as the crossing message ended. */
+  reference: string
+  /** HEAD as it was ended. */
+  head: string
+  /** The main session's last assistant text, when it had any. */
+  lastText: string | null
+}
 
 export interface ProcessResult {
   exitCode: number
@@ -62,6 +80,8 @@ export interface ProcessResult {
   interrupted: boolean
   normalizer: StreamNormalizer
   stderrTail: string
+  /** Set when the process was ended at the context ceiling, even if a later stop changed `stopped`. */
+  ceiling: CeilingStop | null
 }
 
 const STDERR_LINES = 50
@@ -234,7 +254,12 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
   const timers: NodeJS.Timeout[] = []
   /** SIGTERM lets Claude Code finish the message it has and write its result; SIGKILL if not. */
   const stop = (why: Exclude<Stopped, 'no'>) => {
-    if (interrupted || exited) return
+    if (exited) return
+    // A pause, a cancel or a shutdown wins over a ceiling stop already in progress.
+    if (interrupted) {
+      if (stopped === 'ceiling' && why !== 'ceiling') stopped = why
+      return
+    }
     stopped = why
     interrupted = true
     child.kill('SIGTERM')
@@ -253,7 +278,7 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
     if (pausing) return
     if (existsSync(join(input.runDir, PAUSED_MARKER)) || deps.pauseRequested?.() === true) {
       pausing = true
-      if (stopped === 'no') stopped = 'paused'
+      if (stopped === 'no' || stopped === 'ceiling') stopped = 'paused'
       timers.push(setTimeout(() => stop('paused'), deps.pauseGraceMs))
     }
   }, deps.markerPollMs)
@@ -264,6 +289,35 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
     stderr.push(line)
     if (stderr.length > STDERR_LINES) stderr.shift()
   })
+
+  // The ceiling's check runs as each main-session message ends, one at a time, in order (R3).
+  const ceiling = input.phase === 'build' ? deps.contextCeiling : undefined
+  let ceilingState = startCeiling()
+  let ceilingStop: CeilingStop | null = null
+  let lastSeen: unknown = null
+  let checks = Promise.resolve()
+  const checkCeiling = async (message: { context: number; stopReason: string | null }) => {
+    if (ceiling === undefined || interrupted || exited) return
+    try {
+      const read = needsRead(ceilingState, ceiling, message.context)
+        ? await readGit(input.worktree, deps.ceilingExec ?? realExec)
+        : null
+      if (interrupted || exited) return
+      const out = decide(ceilingState, ceiling, message, read, readExcluded(input.runDir))
+      ceilingState = out.state
+      if (out.end && ceilingState.reference !== null && out.head !== null) {
+        ceilingStop = {
+          context: message.context,
+          reference: ceilingState.reference,
+          head: out.head,
+          lastText: normalizer.lastText,
+        }
+        stop('ceiling')
+      }
+    } catch {
+      // A check that fails leaves the process running.
+    }
+  }
 
   // Lines are handled in order; a slow send never reorders two events.
   let pending = Promise.resolve()
@@ -277,6 +331,11 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
     }
     const events = normalizer.push(parsed)
     if (events.length > 0) pending = pending.then(() => deps.sink.send(events))
+    const message = normalizer.lastMessage
+    if (message !== null && message !== lastSeen) {
+      lastSeen = message
+      checks = checks.then(() => checkCeiling(message))
+    }
   })
 
   const settled = await ended
@@ -288,8 +347,10 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
   if ('failure' in settled) throw settled.failure
   const exitCode = settled.code
   // A marker that went down as the process ended still means it paused.
-  if (stopped === 'no' && existsSync(join(input.runDir, PAUSED_MARKER))) stopped = 'paused'
+  if ((stopped === 'no' || stopped === 'ceiling') && existsSync(join(input.runDir, PAUSED_MARKER)))
+    stopped = 'paused'
   await pending
+  await checks
 
   const closing = [...normalizer.finish()]
   const result = normalizer.result
@@ -309,5 +370,12 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
     )
   }
   await deps.sink.send(closing)
-  return { exitCode, stopped, interrupted, normalizer, stderrTail: stderr.join('\n') }
+  return {
+    exitCode,
+    stopped,
+    interrupted,
+    normalizer,
+    stderrTail: stderr.join('\n'),
+    ceiling: ceilingStop,
+  }
 }
