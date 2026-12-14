@@ -37,9 +37,8 @@ pushes its branch, but the board opens, reads, merges and closes no pull request
 Review with its branch pushed, you open the pull request yourself and then mark the card done, and
 Send back with changes, which continues a pull request, cannot be used. The runner says so in one
 line when it starts. Setting `GH_BIN` to a program that is not there is still an error. The first
-`./run` installs the `charter` and `@zellige/*` packages from GitHub, which are public: it uses
-the GitHub CLI's login when there is one, and otherwise git needs to reach GitHub itself, with an
-SSH key or with
+`./run` installs the `charter` and `@zellige/*` packages from GitHub, which are public, through
+`git+ssh` URLs: git needs to reach GitHub for them, with an SSH key or with
 `git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"`.
 
 On Windows it also needs Git for Windows, whose bash runs each project's setup and test commands,

@@ -1763,8 +1763,9 @@ A continuing run's `prepare` first reads the pull request (`gh pr view <n> --rep
 state`). On a runner without the GitHub CLI it cannot, and the run blocks there as `step_failed`
 (`gh pr view`), before anything is made or sent, with the output "the GitHub CLI is not installed
 on this runner, and a continuing run needs it to check its pull request: install gh, then Resume;
-or Cancel, which returns the card to Review"; a continuing run resumed at its `pr` stage blocks the
-same way (`gh pr edit`). Otherwise it then fetches the branch and makes its worktree on the local branch set to origin's head,
+or Cancel, which returns the card to Review"; one resumed past `prepare` blocks the same way at its
+next pull-request step, the push (`gh pr view`) or the `pr` stage (`gh pr edit`), so nothing is
+sent. Otherwise it then fetches the branch and makes its worktree on the local branch set to origin's head,
 never cut from the base, and records that head as the start head. Its Build and Verify handoffs
 carry the owner's words in one escaped `<changes_note>` element (and no `<rerun_note>`), and the
 build reports and succeeded Build summaries of every run on the branch, each labelled with its run
@@ -2529,8 +2530,9 @@ each name an executable, and from then on starts each by the absolute path the c
 GitHub CLI is optional (`ghForRunner`): with `GH_BIN` unset or empty the daemon looks `gh` up on
 its `PATH` (`findExecutable`), and when there is none it starts without one and prints "board-cli:
 gh not found on the runner's PATH: delivery runs push their branch and open no pull request". A
-`gh` found that cannot be started (a `.cmd` shim, or on macOS and Ubuntu a file it may not
-execute) is still refused, and so is a `GH_BIN` the owner set that names nothing. On
+`gh` found that cannot be started is still refused: a `.cmd` shim, or on macOS and Ubuntu a file
+it may not execute when no later `PATH` entry holds one it may (it passes over the first, as a
+shell does). So is a `GH_BIN` the owner set that names nothing. On
 macOS and Ubuntu it accepts an absolute path to an existing regular file, symlinks followed, that
 the daemon's user may execute, or a bare name (no `/`) that an absolute entry of the runner's
 `PATH` holds as one; empty and relative `PATH` entries are skipped and a relative path with a
