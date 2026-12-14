@@ -57,12 +57,15 @@ export class PrPoller {
         'projects.github_repo',
       ])
       .where('tasks.state', '=', 'review')
-      .where('runs.pr_number', 'is not', null)
+      // Each card's latest delivery run, whether or not it opened a pull request: an older run's
+      // pull request is not this card's any more (AIDP-298).
+      .where('runs.kind', '=', 'delivery')
       .distinctOn('tasks.id')
       .orderBy('tasks.id')
       .orderBy('runs.created_at', 'desc')
       .execute()
     for (const row of rows) {
+      if (row.pr_number === null) continue
       const result = await this.gh([
         'pr',
         'view',

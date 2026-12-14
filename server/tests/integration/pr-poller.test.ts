@@ -9,6 +9,10 @@ afterAll(closeTestDb)
 
 const quiet = { warn: () => undefined }
 
+/** When the seeded delivery run was made: every later run of a row is made after it. */
+const FIRST = new Date('2026-12-14T09:00:00Z')
+const LATER = new Date('2026-12-14T10:00:00Z')
+
 async function inReview(prNumber: number) {
   const ids = await seedQueuedRun(getTestDb(), { state: 'review' })
   await getTestDb()
@@ -17,11 +21,36 @@ async function inReview(prNumber: number) {
       status: 'succeeded',
       pr_number: prNumber,
       pr_url: `https://github.com/owner/pay/pull/${prNumber}`,
+      created_at: FIRST,
     })
     .where('id', '=', ids.runId)
     .execute()
   return ids
 }
+
+/** A newer run of the task, without a pull request: a delivery run's own number is 2. */
+async function laterRun(taskId: string, kind: 'delivery' | 'title' | 'rephrase' | 'help' | 'spec') {
+  await getTestDb()
+    .insertInto('runs')
+    .values({
+      task_id: taskId,
+      kind,
+      number: kind === 'delivery' ? 2 : 1,
+      spec_version: kind === 'delivery' ? 1 : null,
+      status: 'succeeded',
+      queued_at: LATER,
+      created_at: LATER,
+      ...(kind === 'delivery' ? { branch: 'board/PAY-1-r2' } : {}),
+    })
+    .execute()
+}
+
+const answering =
+  (prState: string, calls: string[][]): Gh =>
+  async (args) => {
+    calls.push(args)
+    return { code: 0, stdout: JSON.stringify({ state: prState }), stderr: '' }
+  }
 
 const state = async (taskId: string) =>
   (
@@ -57,6 +86,31 @@ describe('PrPoller', () => {
     expect(await state(taskId)).toBe('review')
     expect(warnings).toEqual(['could not read a pull request'])
   })
+})
+
+// Only each Review card's latest delivery run is read (AIDP-298): a run that opened no pull
+// request is not polled through an older run's, and no other kind of run hides a delivery run's.
+describe('PrPoller and each card’s latest delivery run', () => {
+  it('skips a card whose latest delivery run has no pull request, though an older one was closed', async () => {
+    const { taskId } = await inReview(7)
+    await laterRun(taskId, 'delivery')
+    const calls: string[][] = []
+    await new PrPoller(getTestDb(), answering('CLOSED', calls), quiet).tick()
+    expect(calls).toEqual([])
+    expect(await state(taskId)).toBe('review')
+  })
+
+  it.each(['title', 'rephrase', 'help', 'spec'] as const)(
+    'polls a delivery run’s pull request past a newer %s run',
+    async (kind) => {
+      const { taskId } = await inReview(7)
+      await laterRun(taskId, kind)
+      const calls: string[][] = []
+      await new PrPoller(getTestDb(), answering('MERGED', calls), quiet).tick()
+      expect(calls).toEqual([['pr', 'view', '7', '--repo', 'owner/pay', '--json', 'state']])
+      expect(await state(taskId)).toBe('done')
+    },
+  )
 })
 
 describe('PrPoller under a concurrent move', () => {
