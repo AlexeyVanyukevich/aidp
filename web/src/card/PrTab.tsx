@@ -163,7 +163,14 @@ export function PrTab({
     <Loaded query={runs} failure="The runs could not be loaded.">
       {(list) => {
         const latest = latestDeliveryRun(list)
-        if (latest === undefined || latest.pr_url === null)
+        // A runner without the GitHub CLI ends on its pushed branch, with no pull request
+        // (AIDP-298): the tab names the branch and keeps the run's reports.
+        const branchOnly =
+          latest !== undefined &&
+          latest.pr_url === null &&
+          latest.branch !== null &&
+          task.state === 'review'
+        if (latest === undefined || (latest.pr_url === null && !branchOnly))
           return task.state === 'done' ? (
             <Empty title="Closed without a pull request." />
           ) : (
@@ -178,13 +185,21 @@ export function PrTab({
         )
         return (
           <div className="pr-tab">
-            <p>
-              <a href={latest.pr_url} target="_blank" rel="noreferrer">
-                Pull request #{latest.pr_number}
-                <span className="zl-visually-hidden"> (opens in a new tab)</span>
-              </a>{' '}
-              on <code>{latest.branch}</code> · {prStatus(task.state, latest.failure_reason)}
-            </p>
+            {latest.pr_url === null ? (
+              <p>
+                No pull request was opened: the runner has no GitHub CLI. The branch{' '}
+                <code>{latest.branch}</code> is pushed; open a pull request from it, then mark the
+                card done.
+              </p>
+            ) : (
+              <p>
+                <a href={latest.pr_url} target="_blank" rel="noreferrer">
+                  Pull request #{latest.pr_number}
+                  <span className="zl-visually-hidden"> (opens in a new tab)</span>
+                </a>{' '}
+                on <code>{latest.branch}</code> · {prStatus(task.state, latest.failure_reason)}
+              </p>
+            )}
             {task.state === 'review' && latest.failure_reason !== null && (
               <p>The last run did not finish: {latest.failure_reason}</p>
             )}
@@ -200,7 +215,7 @@ export function PrTab({
                 />
               </>
             )}
-            {sendBackShown(task.state, true) && latest.branch !== null && (
+            {sendBackShown(task.state, task.has_pull_request) && latest.branch !== null && (
               <SendBack
                 branch={latest.branch}
                 review={latestPrReview(helps.data ?? [])}
@@ -209,23 +224,25 @@ export function PrTab({
                 onAnnounce={onAnnounce}
               />
             )}
-            <section aria-labelledby={filesId}>
-              <h3 id={filesId}>Files changed</h3>
-              {files.isError || files.data?.files === null ? (
-                <p>GitHub did not list the files; they are on the pull request.</p>
-              ) : files.data === undefined ? (
-                <Loading />
-              ) : (
-                <ul>
-                  {files.data.files.map((f) => (
-                    <li key={f.path}>
-                      <code>{f.path}</code> <Badge tone="success">+{f.additions}</Badge>{' '}
-                      <Badge tone="danger">−{f.deletions}</Badge>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
+            {latest.pr_url !== null && (
+              <section aria-labelledby={filesId}>
+                <h3 id={filesId}>Files changed</h3>
+                {files.isError || files.data?.files === null ? (
+                  <p>GitHub did not list the files; they are on the pull request.</p>
+                ) : files.data === undefined ? (
+                  <Loading />
+                ) : (
+                  <ul>
+                    {files.data.files.map((f) => (
+                      <li key={f.path}>
+                        <code>{f.path}</code> <Badge tone="success">+{f.additions}</Badge>{' '}
+                        <Badge tone="danger">−{f.deletions}</Badge>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            )}
             {owned !== undefined && <p>{owned}</p>}
             {report?.withdrawn !== undefined && report.withdrawn.length > 0 && (
               <>

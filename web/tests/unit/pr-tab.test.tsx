@@ -396,3 +396,89 @@ describe('the Build proofs section on the PR tab (AC3, AC4)', () => {
     for (const s of hasNot) expect(out).not.toContain(s)
   })
 })
+
+// A runner without the GitHub CLI pushes the branch and opens no pull request (AIDP-298): the tab
+// says so and names the branch, and keeps the run's reports; what needs a pull request goes.
+describe('the PR tab of a card whose run opened no pull request', () => {
+  const REPORT = {
+    id: 'a1',
+    kind: 'verify_report',
+    phase_id: 'p',
+    body_md: 'x',
+    uri: null,
+    data: { summary: 's', criteria: [{ id: 'AC1', status: 'pass', evidence: 'ok' }] },
+  }
+  const render = (
+    run: { pr_number: number | null; pr_url: string | null },
+    task: { state: TaskView['state']; has_pull_request: boolean },
+  ) => {
+    const client = new QueryClient()
+    client.setQueryData(
+      ['runs', 't1'],
+      [
+        {
+          id: 'r1',
+          number: 1,
+          kind: 'delivery',
+          status: 'succeeded',
+          branch: 'board/PAY-1-r1',
+          failure_reason: null,
+          phases: [],
+          artifacts: [REPORT],
+          ...run,
+        },
+      ],
+    )
+    client.setQueryData(['helps', 't1'], [])
+    client.setQueryData(['pr-files', 'r1'], { files: [] })
+    return renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <PrTab
+          task={{ id: 't1', key: 'PAY-1', block: null, ...task } as unknown as TaskView}
+          onProblem={() => undefined}
+          onAnnounce={() => undefined}
+          onMoved={() => undefined}
+        />
+      </QueryClientProvider>,
+    )
+  }
+  const NONE = { pr_number: null, pr_url: null }
+  const PR = { pr_number: 7, pr_url: 'https://github.com/o/p/pull/7' }
+
+  it('in Review, says why, names the pushed branch, and keeps the Verify report and proofs', () => {
+    const out = render(NONE, { state: 'review', has_pull_request: false })
+    expect(out).toContain(
+      'No pull request was opened: the runner has no GitHub CLI. The branch <code>board/PAY-1-r1</code> is pushed; open a pull request from it, then mark the card done.',
+    )
+    expect(out).toContain('<caption>Verify report</caption>')
+    expect(out).toMatch(/<h3[^>]*>Build proofs<\/h3>/)
+    expect(out).not.toContain('Files changed')
+    expect(out).not.toContain('Send back with changes')
+    expect(out).not.toContain('Review pull request')
+    expect(out).not.toContain('<a ')
+    expect(out.indexOf('No pull request was opened')).toBeLessThan(
+      out.indexOf('<caption>Verify report</caption>'),
+    )
+  })
+
+  // Send back follows the card's pull request, not the tab's having a run to show.
+  it('offers no Send back when the card has no pull request, whatever the run holds', () => {
+    expect(render(PR, { state: 'review', has_pull_request: false })).not.toContain(
+      'Send back with changes',
+    )
+  })
+
+  it('with a pull request in Review, is as before: the link, Files changed, Send back', () => {
+    const out = render(PR, { state: 'review', has_pull_request: true })
+    expect(out).toContain('href="https://github.com/o/p/pull/7"')
+    expect(out).toMatch(/<h3[^>]*>Files changed<\/h3>/)
+    expect(out).toMatch(/<h3[^>]*>Send back with changes<\/h3>/)
+    expect(out).not.toContain('No pull request was opened')
+  })
+
+  it('in Done with no pull request, still reads Closed without a pull request.', () => {
+    const out = render(NONE, { state: 'done', has_pull_request: false })
+    expect(out).toContain('Closed without a pull request.')
+    expect(out).not.toContain('No pull request was opened')
+  })
+})
