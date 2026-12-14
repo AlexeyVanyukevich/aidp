@@ -42,10 +42,10 @@ a project's commands run.
 How far each is checked: CI (`.github/workflows/check.yml`) runs `./run check:all` on every push
 on GitHub's Windows, macOS and Ubuntu runners, with the fake `claude` and `gh`, and on Windows and
 macOS against a native PostgreSQL instead of Docker; it never runs `./run dev` or real Claude
-Code. By hand, `./run check:all` ran on Windows 11 and on Ubuntu 22.04 under WSL on 2026-12-11
-(under WSL one journey fails 2 runs in 3, AIDP-274), and `./run dev` and `./run stop` ran on both
-on 2026-12-08. A real task, with real Claude Code, has run only on macOS, before the port to
-Windows, and native Ubuntu with Docker Engine has not been tried.
+Code. It first passed on all three on 2026-12-14. By hand, `./run check:all` ran on Windows 11 and
+on Ubuntu 22.04 under WSL on 2026-12-11, and `./run dev` and `./run stop` ran on both on
+2026-12-08. A real task, with real Claude Code, has run only on macOS, before the port to Windows,
+and `./run dev` on native Ubuntu with Docker Engine has not been tried.
 
 `./run` is a Node script, the same on every OS. Start it as `./run` from bash, zsh, Git Bash or
 PowerShell; from cmd as `.\run`, or as `run` where cmd searches the current directory (it does
