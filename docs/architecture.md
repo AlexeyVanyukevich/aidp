@@ -176,7 +176,10 @@ conflicts with one committed meanwhile waits and then fails with a `409 conflict
 overwriting it. The same transaction settles the task's decision helps (`settleHelps`). This holds
 for the PR poller's merge and close and for the owner's drag to Done and Mark done as for every
 other move; the poller logs a `ConflictError` on one card ("the PR poller could not move a card",
-with the task's id, its key and the move) and goes on to the next card in the tick.
+with the task's id, its key and the move) and goes on to the next card in the tick. Each tick reads
+only each Review card's latest delivery run: a card whose latest delivery run opened no pull request
+is not polled, whatever an earlier run's pull request says, and a newer title, rephrase, help or
+spec run does not hide a delivery run's.
 
 Every move goes through `server/src/modules/tasks/transitions.ts`, a pure table; nothing else
 writes `tasks.state`. Where a destination depends on the latest run's kind or on whether the task
@@ -794,7 +797,11 @@ hooks, the MCP configuration, the event buffer and the files Build may change. A
 stages — `prepare`, `plan`, `build`, `tests`, `verify`, `push`, `pr` — with up to three Build →
 tests → Verify rounds, or four when a failed Verify on attempt 3 judged a Build the runner
 started. A report with no `fail` pushes the branch and opens the pull request, or takes one
-already open for the branch. The worktree is removed when the run ends.
+already open for the branch. On a runner without the GitHub CLI (see "The start check") the `pr`
+stage looks for no pull request and opens none: the run ends `review` with its branch and no
+`pr_number` or `pr_url`, which the board accepts (a `review` end with one of the two and not the
+other is refused), and the card waits in Review on its pushed branch until the owner marks it
+done. The worktree is removed when the run ends.
 
 **The Build context ceiling.** A Build session that has grown long is ended and continued in a
 fresh one, so that every message does not read an ever larger context again. The runner reads
@@ -1731,7 +1738,11 @@ with no window of its own. When it cannot be resolved the server still starts, l
 poller logs it, and a merge, close or pull request read from the card answers with the error those
 routes give for a failed `gh`. The runner runs `pr view`, `pr list`, `pr create` and, for a continuing run, `pr edit`
 (`--body-file -`, to rewrite the continued pull request's body). Any other is refused before it
-runs.
+runs. A runner without the GitHub CLI runs none of them: its `Git` has no `gh`
+(`opensPullRequests` is false), and each of its pull-request steps is a `GitError` "gh is not
+installed on this runner" that starts nothing. Without `gh` the board opens, reads, merges and
+closes no pull request, a delivery run stops in Review on its pushed branch, and Send back with
+changes, which continues a pull request, is neither offered nor accepted.
 
 **Send back with changes.** A card in Review can be sent back to a builder on the same branch and
 pull request. `POST /api/tasks/:id/actions/send-back` takes `{ note, help_id? }` (`note` required,
@@ -1749,7 +1760,11 @@ files, every file allowed out of plan and every approved migration of the contin
 the chain.
 
 A continuing run's `prepare` first reads the pull request (`gh pr view <n> --repo <repo> --json
-state`), then fetches the branch and makes its worktree on the local branch set to origin's head,
+state`). On a runner without the GitHub CLI it cannot, and the run blocks there as `step_failed`
+(`gh pr view`), before anything is made or sent, with the output "the GitHub CLI is not installed
+on this runner, and a continuing run needs it to check its pull request: install gh, then Resume;
+or Cancel, which returns the card to Review"; a continuing run resumed at its `pr` stage blocks the
+same way (`gh pr edit`). Otherwise it then fetches the branch and makes its worktree on the local branch set to origin's head,
 never cut from the base, and records that head as the start head. Its Build and Verify handoffs
 carry the owner's words in one escaped `<changes_note>` element (and no `<rerun_note>`), and the
 build reports and succeeded Build summaries of every run on the branch, each labelled with its run
@@ -2510,7 +2525,12 @@ sent on any resume, a pause's as well as a block's. The branch is never moved th
 in-place retry adds no note.
 
 **The start check.** Before it claims anything, the daemon checks that `CLAUDE_BIN` and `GH_BIN`
-each name an executable, and from then on starts each by the absolute path the check found. On
+each name an executable, and from then on starts each by the absolute path the check found. The
+GitHub CLI is optional (`ghForRunner`): with `GH_BIN` unset or empty the daemon looks `gh` up on
+its `PATH` (`findExecutable`), and when there is none it starts without one and prints "board-cli:
+gh not found on the runner's PATH: delivery runs push their branch and open no pull request". A
+`gh` found that cannot be started (a `.cmd` shim, or on macOS and Ubuntu a file it may not
+execute) is still refused, and so is a `GH_BIN` the owner set that names nothing. On
 macOS and Ubuntu it accepts an absolute path to an existing regular file, symlinks followed, that
 the daemon's user may execute, or a bare name (no `/`) that an absolute entry of the runner's
 `PATH` holds as one; empty and relative `PATH` entries are skipped and a relative path with a
@@ -2960,7 +2980,13 @@ pull request review: <reason>". The tab's focus order is the pull request link, 
 request, then what follows; the result holds no control, and a refused request uses the card's
 problem notice through the tab's `onProblem`. The status region announces "Pull request review
 ready for <short commit>." or "No pull request review: <reason>." on any tab. The review shows only
-while the card is in Review. Every help button is
+while the card is in Review. A card in Review whose latest delivery run opened no pull request
+(a runner without the GitHub CLI) shows on the PR tab, first, "No pull request was opened: the
+runner has no GitHub CLI. The branch <branch> is pushed; open a pull request from it, then mark the
+card done.", the branch in `code` and not a link, then the failure reason, the owner sentence, the
+Verify report, the owner's notes and Build proofs, as with a pull request, and no Files changed,
+review help or Send back; it adds no control, so the tab's focus order is what follows, and the
+card's status region announces its move to Review as for any card. Every help button is
 busy while its help runs and stays focusable, and focus stays on the button pressed. A refused or failed request shows the problem notice with
 focus moved to it: "This card changed meanwhile; its latest state is shown." for a 409, else "That
 did not work. Try again." The card's status region announces each decision help that ends,

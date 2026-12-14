@@ -2,7 +2,8 @@
 
 A Jira-style board where Claude carries out each task through Spec → Plan → Build → Verify. The
 owner approves every spec, answers the questions a run cannot settle itself, and sees every step
-and token a run spent. Every run ends in a pull request a person reviews.
+and token a run spent. Every run ends in a pull request a person reviews, or, on a machine without
+the GitHub CLI, in a pushed branch a person opens one from.
 
 It runs on the owner's machine: a web app and API server over PostgreSQL, and a runner daemon
 that drives Claude Code in git worktrees of the owner's repositories.
@@ -29,7 +30,17 @@ engine on WSL 2 (or Hyper-V). Every one of them needs:
 - Docker with Compose v2: Docker Desktop on Windows and macOS, Docker Engine with the Compose
   plugin on Ubuntu, usable without `sudo`;
 - Claude Code 2.1.295 or later, signed in (`claude update` brings an older one up to date);
-- the GitHub CLI, signed in (`gh auth login`).
+- optionally, the GitHub CLI, signed in (`gh auth login`).
+
+Without the GitHub CLI the board still drafts specs and builds tasks, and a delivery run still
+pushes its branch, but the board opens, reads, merges and closes no pull request: a run stops in
+Review with its branch pushed, you open the pull request yourself and then mark the card done, and
+Send back with changes, which continues a pull request, cannot be used. The runner says so in one
+line when it starts. Setting `GH_BIN` to a program that is not there is still an error. The first
+`./run` installs the `charter` and `@zellige/*` packages from GitHub, which are public: it uses
+the GitHub CLI's login when there is one, and otherwise git needs to reach GitHub itself, with an
+SSH key or with
+`git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"`.
 
 On Windows it also needs Git for Windows, whose bash runs each project's setup and test commands,
 and the runner takes Claude Code and the GitHub CLI only as `.exe` files: Claude Code's native
