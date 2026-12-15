@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { checkTestCommand } from '../../src/command-check.js'
+import { scriptProgram } from '../fake/programs.js'
 
 interface Row {
   name: string
@@ -141,5 +142,30 @@ describe('checkTestCommand', () => {
     await checkTestCommand('true;./npm', dir, { ...process.env })
     await checkTestCommand('./nothing&&./npm', dir, { ...process.env })
     expect(await import('node:fs').then((fs) => fs.existsSync(marker))).toBe(false)
+  })
+})
+
+// The check asks `command -v` in the shell the runner runs project commands in: Git for Windows'
+// bash on Windows, whose `sh` is not on PATH in a default install. A shell that cannot start
+// leaves the check unable to tell, and a check that cannot tell lets the command through.
+describe('the shell checkTestCommand asks in', () => {
+  it('is the one it is given', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'aidp-check-'))
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ scripts: { test: 'x' } }))
+    // A shell that finds nothing: `npm` then does not resolve, which only this shell can say.
+    const none = scriptProgram(dir, 'no-commands', 'process.exit(1)\n')
+    const result = await checkTestCommand('npm test', dir, { ...process.env }, none)
+    expect(result?.message).toBe(NO_COMMAND('npm'))
+  })
+
+  it('lets the command through when the shell cannot start', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'aidp-check-'))
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
+    const missing = join(dir, 'no-such-shell')
+    // Not npm, so only the shell's answer is at stake.
+    expect(
+      await checkTestCommand('nothing-here --all', dir, { ...process.env }, missing),
+    ).toBeNull()
   })
 })

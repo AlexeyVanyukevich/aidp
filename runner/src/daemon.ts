@@ -355,7 +355,10 @@ export class Daemon {
             const shell = this.config.projectShell
             return runTestCommand(command, cwd, { ...options, ...(shell ? { shell } : {}) })
           }),
-        checkCommand: this.overrides.checkCommand ?? checkTestCommand,
+        checkCommand:
+          this.overrides.checkCommand ??
+          ((command, worktree, env) =>
+            checkTestCommand(command, worktree, env, this.config.projectShell ?? 'sh')),
         config: this.config,
         runnerCode: this.startCode,
         currentCode: this.fingerprint,

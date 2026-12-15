@@ -1019,8 +1019,10 @@ Build, with the test command's own environment and the worktree as the working d
 passes, without looking further, when the first word is a `NAME=value` assignment, begins with
 `(`, `{` or `!`, is a shell reserved word, or holds quoting or expansion (`'`, `"`, `$`, a
 backtick or `\`). Otherwise the first word, cut at the first `;`, `&`, `|`, `<` or `>`, must
-resolve with `command -v`, which runs through `sh` with the word as an argument, never in the
-script's text; the command itself never runs. When that word is `npm`, and its second word is
+resolve with `command -v`, which runs in the shell project commands run in (`sh`, or Git for
+Windows' bash on Windows, whose `sh` a default install leaves off PATH) with the word as an
+argument, never in the script's text; the command itself never runs, and a shell that cannot
+start counts the word as found. When that word is `npm`, and its second word is
 `test` or `t`, or `run` or `run-script` followed by a word that does not begin with `-`, the
 worktree's `package.json` must have a `scripts` entry of that name (cut at the same five
 characters). The npm rule is skipped when any word is `--workspaces`, `-ws`, `--workspace`,

@@ -11,6 +11,8 @@ export type CheckTestCommand = (
   command: string,
   worktree: string,
   env: NodeJS.ProcessEnv,
+  /** The shell project commands run in: `sh`, or Git for Windows' bash on Windows. */
+  shell?: string,
 ) => Promise<MissingCommand | null>
 
 const RESERVED = new Set([
@@ -44,15 +46,25 @@ const WORKSPACE_FLAGS = new Set(['--workspaces', '-ws', '--workspace', '-w', '--
 /** A word cut at the first shell operator, so `./check&&echo` is `./check`. */
 const cut = (word: string): string => word.split(OPERATORS)[0] ?? ''
 
-/** True when `command -v` finds the word. The word is an argument, never part of the script. */
-function resolves(word: string, cwd: string, env: NodeJS.ProcessEnv): Promise<boolean> {
+/**
+ * True when `command -v`, in the shell project commands run in, finds the word. The word is an
+ * argument, never part of the script. A shell that cannot start cannot tell, and then the word
+ * counts as found: the check never blocks a run it could not judge.
+ */
+function resolves(
+  word: string,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  shell: string,
+): Promise<boolean> {
   return new Promise((resolve) => {
-    const child = spawn('sh', ['-c', 'command -v -- "$1"', 'sh', word], {
+    const child = spawn(shell, ['-c', 'command -v -- "$1"', 'sh', word], {
       cwd,
       env,
       stdio: 'ignore',
+      windowsHide: true,
     })
-    child.on('error', () => resolve(false))
+    child.on('error', () => resolve(true))
     child.on('close', (code) => resolve(code === 0))
   })
 }
@@ -84,7 +96,7 @@ function npmScript(words: string[]): string | null {
  * first word must resolve with `command -v`, and an `npm test` or `npm run <name>` must name a
  * script of the worktree's package.json. A command whose shape the check cannot read passes.
  */
-export const checkTestCommand: CheckTestCommand = async (command, worktree, env) => {
+export const checkTestCommand: CheckTestCommand = async (command, worktree, env, shell = 'sh') => {
   const words = command.trim().split(/\s+/)
   const first = words[0] ?? ''
   if (first === '') return null
@@ -92,7 +104,7 @@ export const checkTestCommand: CheckTestCommand = async (command, worktree, env)
     return null
   const word = cut(first)
   if (word === '' || RESERVED.has(word)) return null
-  if (!(await resolves(word, worktree, env)))
+  if (!(await resolves(word, worktree, env, shell)))
     return { message: `No command \`${word}\` resolves in the worktree.` }
   if (word !== 'npm') return null
   if (words.some((w) => QUOTING.test(w))) return null
