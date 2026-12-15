@@ -1,12 +1,4 @@
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -25,61 +17,54 @@ import {
 import { prepareRunDir, readRollover, writeExcluded } from '../../src/phases/run-dir.js'
 import { runSteps, type Phases, type RunDeps } from '../../src/run-steps.js'
 import { EventSink } from '../../src/sink.js'
+import { scriptProgram } from '../fake/programs.js'
 import { targetRepository, useTestGitIdentity } from './target-repo.js'
 
 const RUN_ID = '00000000-0000-4000-8000-000000000001'
-const sh = (o: object) => `printf '%s\\n' '${JSON.stringify(o)}'`
-const message = (context: number, stop: string) =>
-  [
-    sh({
-      type: 'stream_event',
-      parent_tool_use_id: null,
-      event: { type: 'message_start', message: { model: 'm', usage: {} } },
-    }),
-    sh({
-      type: 'stream_event',
-      parent_tool_use_id: null,
-      event: {
-        type: 'message_delta',
-        delta: { stop_reason: stop },
-        usage: { input_tokens: context },
-      },
-    }),
-  ].join('\n')
-const said = (text: string) =>
-  sh({
-    type: 'assistant',
+const message = (context: number, stop: string) => [
+  {
+    type: 'stream_event',
     parent_tool_use_id: null,
-    message: { model: 'm', content: [{ type: 'text', text }] },
-  })
-const result = (text: string, cost: number) =>
-  sh({
-    type: 'result',
-    subtype: 'success',
-    is_error: false,
-    result: text,
-    total_cost_usd: cost,
-    modelUsage: {
-      m: {
-        inputTokens: 1,
-        outputTokens: 1,
-        cacheReadInputTokens: 0,
-        cacheCreationInputTokens: 0,
-        costUSD: cost,
-      },
+    event: { type: 'message_start', message: { model: 'm', usage: {} } },
+  },
+  {
+    type: 'stream_event',
+    parent_tool_use_id: null,
+    event: {
+      type: 'message_delta',
+      delta: { stop_reason: stop },
+      usage: { input_tokens: context },
     },
-  })
-const GONE = sh({
+  },
+]
+const said = (text: string) => ({
+  type: 'assistant',
+  parent_tool_use_id: null,
+  message: { model: 'm', content: [{ type: 'text', text }] },
+})
+const result = (text: string, cost: number) => ({
+  type: 'result',
+  subtype: 'success',
+  is_error: false,
+  result: text,
+  total_cost_usd: cost,
+  modelUsage: {
+    m: {
+      inputTokens: 1,
+      outputTokens: 1,
+      cacheReadInputTokens: 0,
+      cacheCreationInputTokens: 0,
+      costUSD: cost,
+    },
+  },
+})
+const GONE = {
   type: 'result',
   subtype: 'error_during_execution',
   is_error: true,
   num_turns: 0,
   result: '',
-})
-const INIT = `printf '{"type":"system","subtype":"init","session_id":"%s"}\\n' "$4"`
-const waitRead = (n: number) => `while [ ! -f "$BOARD_RUN_DIR/read-${n}" ]; do sleep 0.01; done`
-const COMMIT =
-  'c=$(git commit-tree "$(git rev-parse HEAD^{tree})" -p HEAD -m "first session work"); git update-ref HEAD "$c"'
+}
 
 type Second = 'ok' | 'shutdown'
 interface Options {
@@ -90,38 +75,75 @@ interface Options {
 }
 
 /**
- * One stand-in for `claude`, by the number of its call. The first crosses the ceiling, commits,
- * and when ended leaves a path uncommitted and an excluded one, with a result of its own. A
- * resumed session is gone. Any other call ends by itself.
+ * One stand-in for `claude`, by the number of its call: a Node program, as Claude Code is spoken
+ * to, its prompt the first stdin message and a stop an interrupt on stdin. The first call crosses
+ * the ceiling, commits, and when interrupted leaves a path uncommitted and an excluded one, with
+ * a result of its own. A resumed session is gone. In the shutdown case the second call never
+ * answers, so the runner must end it. Any other call ends by itself.
  */
 function standIn(options: Options): string {
-  const path = join(mkdtempSync(join(tmpdir(), 'claude-')), 'claude')
-  const body = `#!/bin/sh
-export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@x GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@x
-n=$(cat "$BOARD_RUN_DIR/n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$BOARD_RUN_DIR/n"
-printf '%s' "$2" > "$BOARD_RUN_DIR/prompt-$n"
-if [ "$3" = "--resume" ]; then ${GONE}; exit 1; fi
-if [ $n = 1 ]; then
-  ${options.moves === true ? 'touch "$BOARD_RUN_DIR/moved"' : ':'}
-  finish() { kill $SP 2>/dev/null; echo half > half.txt; echo log > setup.log; ${result('first', 0.5)}; exit 0; }
-  trap finish TERM
-  ${INIT}
-  ${message(60_000, 'tool_use')}
-  ${message(160_000, 'tool_use')}
-  ${said('last words of the first session')}
-  ${waitRead(1)}
-  ${COMMIT}
-  ${message(170_000, 'tool_use')}
-  sleep 30 & SP=$!; wait $SP
-fi
-${options.second === 'shutdown' ? `if [ $n = 2 ]; then touch "$BOARD_RUN_DIR/stop-now"; exec sleep 30; fi` : ':'}
-${INIT}
-${message(1_000, 'end_turn')}
-${result('second done', 0.25)}
+  const lines = (objects: object[]) => objects.map((o) => `out(${JSON.stringify(o)})`).join('\n')
+  const source = `import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { createInterface } from 'node:readline'
+const dir = process.env.BOARD_RUN_DIR
+Object.assign(process.env, { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' })
+const args = process.argv.slice(2)
+const flag = (name) => { const i = args.indexOf(name); return i === -1 ? undefined : args[i + 1] }
+const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n')
+const nFile = dir + '/n'
+const n = (existsSync(nFile) ? Number(readFileSync(nFile, 'utf8')) : 0) + 1
+writeFileSync(nFile, String(n))
+const queue = []
+let wake = null
+let ended = false
+let interrupt = null
+createInterface({ input: process.stdin })
+  .on('line', (line) => {
+    const m = JSON.parse(line)
+    if (m.type === 'control_request' && m.request?.subtype === 'interrupt') return interrupt?.()
+    queue.push(m)
+    wake?.()
+  })
+  .on('close', () => {
+    ended = true
+    wake?.()
+  })
+const next = async () => {
+  while (queue.length === 0 && !ended) await new Promise((r) => (wake = r))
+  return queue.shift() ?? null
+}
+const first = await next()
+writeFileSync(dir + '/prompt-' + n, first?.message?.content ?? '')
+if (args.includes('--resume')) {
+  out(${JSON.stringify(GONE)})
+  process.exit(1)
+}
+const init = () => out({ type: 'system', subtype: 'init', session_id: flag('--session-id') })
+if (n === 1) {
+  ${options.moves === true ? "writeFileSync(dir + '/moved', '')" : ''}
+  init()
+  ${lines([...message(60_000, 'tool_use'), ...message(160_000, 'tool_use'), said('last words of the first session')])}
+  while (!existsSync(dir + '/read-1')) await new Promise((r) => setTimeout(r, 10))
+  const g = (...a) => execFileSync('git', a, { encoding: 'utf8' }).trim()
+  g('update-ref', 'HEAD', g('commit-tree', g('rev-parse', 'HEAD^{tree}'), '-p', 'HEAD', '-m', 'first session work'))
+  ${lines(message(170_000, 'tool_use'))}
+  await new Promise((r) => (interrupt = r))
+  writeFileSync('half.txt', 'half\\n')
+  writeFileSync('setup.log', 'log\\n')
+  out(${JSON.stringify(result('first', 0.5))})
+  while ((await next()) !== null);
+  process.exit(0)
+}
+if (${options.second === 'shutdown' ? 'n === 2' : 'false'}) {
+  writeFileSync(dir + '/stop-now', '')
+  await new Promise((r) => setTimeout(r, 30_000))
+}
+init()
+${lines([...message(1_000, 'end_turn'), result('second done', 0.25)])}
+process.exit(0)
 `
-  writeFileSync(path, body)
-  chmodSync(path, 0o755)
-  return path
+  return scriptProgram(mkdtempSync(join(tmpdir(), 'claude-')), 'claude', source)
 }
 
 function setUp(options: Options = {}) {

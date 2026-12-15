@@ -732,7 +732,8 @@ describe('the model of a help process', () => {
 
 // The context ceiling: a Build process ends at a clean commit once a message's context crossed it.
 describe('the context ceiling', () => {
-  const sh = (o: object) => `printf '%s\\n' '${JSON.stringify(o)}'`
+  // The stand-ins are JavaScript, run by Node on every OS: each line below is one statement.
+  const sh = (o: object) => `process.stdout.write(${JSON.stringify(`${JSON.stringify(o)}\n`)})`
   const message = (context: number, stop: string) =>
     [
       sh({
@@ -757,13 +758,18 @@ describe('the context ceiling', () => {
       message: { model: 'm', content: [{ type: 'text', text }] },
     })
   /** The stand-in waits for the runner's nth check: a handshake, never a sleep to a threshold. */
-  const waitRead = (n: number) => `while [ ! -f "$BOARD_RUN_DIR/read-${n}" ]; do sleep 0.01; done`
+  const waitRead = (n: number) =>
+    `while (!fs.existsSync(dir + '/read-${n}')) await new Promise((r) => setTimeout(r, 10))`
   const COMMIT =
-    'c=$(git commit-tree "$(git rev-parse HEAD^{tree})" -p HEAD -m work); git update-ref HEAD "$c"'
-  const IDENTITY =
-    'export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@x GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@x'
-  const NO_TERM = "trap '' TERM"
-  const FINISH = 'touch "$BOARD_RUN_DIR/finished"'
+    "{ const g = (...a) => execFileSync('git', a, { encoding: 'utf8' }).trim(); g('update-ref', 'HEAD', g('commit-tree', g('rev-parse', 'HEAD^{tree}'), '-p', 'HEAD', '-m', 'work')) }"
+  const IDENTITY = [
+    "const fs = await import('node:fs')",
+    "const { execFileSync } = await import('node:child_process')",
+    "Object.assign(process.env, { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' })",
+  ].join('\n')
+  const NO_TERM = "process.on('SIGTERM', () => {})"
+  const FINISH = "writeFileSync(dir + '/finished', '')"
+  const SLEEP_30S = 'await new Promise((r) => setTimeout(r, 30_000))'
   const head = (cwd: string) =>
     execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim()
 
@@ -799,7 +805,7 @@ describe('the context ceiling', () => {
         waitRead(1),
         COMMIT,
         message(170_000, 'tool_use'),
-        'exec sleep 30',
+        SLEEP_30S,
       ].join('\n'),
     )
     const before = head(repo)
@@ -819,7 +825,7 @@ describe('the context ceiling', () => {
     ['a commit followed by an end_turn message', [COMMIT, message(170_000, 'end_turn')]],
     [
       'a commit with a builder path left uncommitted',
-      ['echo x > dirty.txt', COMMIT, message(170_000, 'tool_use')],
+      ["writeFileSync('dirty.txt', 'x\\n')", COMMIT, message(170_000, 'tool_use')],
     ],
   ]
   it.each(STAYS)('AC5: %s leaves the process running', async (_name, lines) => {
@@ -836,10 +842,10 @@ describe('the context ceiling', () => {
       [
         message(160_000, 'tool_use'),
         waitRead(1),
-        'echo x > setup.log',
+        "writeFileSync('setup.log', 'x\\n')",
         COMMIT,
         message(170_000, 'tool_use'),
-        'exec sleep 30',
+        SLEEP_30S,
       ].join('\n'),
     )
     writeExcluded(runDir, ['setup.log'])
@@ -859,7 +865,9 @@ describe('the context ceiling', () => {
 
   it('AC6: no ceiling given, the process behaves as before', async () => {
     const { input, deps, calls } = ceilingSetUp(
-      [message(160_000, 'tool_use'), COMMIT, message(170_000, 'tool_use'), 'exit 0'].join('\n'),
+      [message(160_000, 'tool_use'), COMMIT, message(170_000, 'tool_use'), 'process.exit(0)'].join(
+        '\n',
+      ),
     )
     const { contextCeiling: _ignored, ...without } = deps
     expect(await runProcess(input, without)).toMatchObject({ stopped: 'no' })
@@ -873,7 +881,7 @@ describe('the context ceiling', () => {
         waitRead(1),
         COMMIT,
         message(201_000, 'tool_use'),
-        'exec sleep 30',
+        SLEEP_30S,
       ].join('\n'),
       { resume: true },
     )
@@ -885,12 +893,12 @@ describe('the context ceiling', () => {
   it('AC8: reads without a lock while the stand-in holds index.lock', async () => {
     const { input, deps, repo, calls } = ceilingSetUp(
       [
-        'touch .git/index.lock',
+        "writeFileSync('.git/index.lock', '')",
         message(160_000, 'tool_use'),
         waitRead(1),
         COMMIT,
         message(170_000, 'tool_use'),
-        'exec sleep 30',
+        SLEEP_30S,
       ].join('\n'),
     )
     const indexFile = join(repo, '.git', 'index')
@@ -916,15 +924,16 @@ describe('the context ceiling', () => {
     }
   })
 
-  // The stand-in ignores SIGTERM, so the ceiling stop lingers until SIGKILL while the test acts.
+  // The stand-in reads no interrupt and ignores SIGTERM, so the ceiling stop lingers until its
+  // tree is ended while the test acts.
   const LINGERS = (n: number) => [
     NO_TERM,
     message(160_000, 'tool_use'),
     waitRead(1),
     COMMIT,
     message(170_000, 'tool_use'),
-    `touch "$BOARD_RUN_DIR/ceiling-sent-${n}"`,
-    'exec sleep 30',
+    `writeFileSync(dir + '/ceiling-sent-${n}', '')`,
+    SLEEP_30S,
   ]
   const OVERRIDES = [
     ['a cancel', 'cancelled'],
