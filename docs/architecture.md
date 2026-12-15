@@ -530,6 +530,35 @@ share one `Git`, which runs the steps that change a repository's remote refs or 
 (fetch, worktree add, prune and remove, branch delete) one at a time per repository, since two
 fetches of one base collide on its ref lock; steps in different repositories still run at once.
 
+### Run slots and one run per project
+
+`RUN_SLOTS` (default 1, read once at daemon start; a zero, negative or non-integer value is a
+configuration error) is the number of main lanes. Each lane claims `spec` and `delivery` work,
+carries it out and claims again, so up to `RUN_SLOTS` runs are carried at once; with 1 the daemon
+carries one run at a time. The help lane (three helps at once, shared by every run) and the title
+lane (one) are not multiplied. A stop signal reaches every lane; each run in hand is blocked as
+`runner_stopped` and the daemon ends once all lanes have ended.
+
+The server's claim holds the per-project rule, so it holds for any runner: a start or resume
+claim takes the oldest queued run (`queued_at`, then `created_at`) whose project has no spec or
+delivery run `running`. The exclusion is part of the select, so a held-back run never uses up one
+of the claim's attempts. After the pick the claim takes `pg_advisory_xact_lock` on a hash of the
+project id (`hashtextextended(project_id::text, 0)`), held to the end of its transaction, and
+checks the rule again at READ COMMITTED, so it sees a run another claim committed while it
+waited; a failed check moves to the next candidate. A hash collision only makes two projects'
+claims wait on each other. No `projects` row is locked. Cleanup, `title` and `rephrase` claims
+skip both the exclusion and the lock. A claim subscribes to the bus before its first attempt and
+keeps the subscription through its wait.
+
+Every path that stops a spec or delivery run being `running` (the `block` and `run_end` effects,
+a cancelled run included, opening an approval or a question, the sweeper's loss of a run)
+publishes `run.queued`, which wakes a waiting claim, and `task.updated` for each task of the
+project with a queued spec or delivery run; a claim of such a run publishes `task.updated` for
+the others too. The task view carries `waiting_for`: `{ key }` of the task whose run in the
+project has run longest while it holds back this task's queued run, else `null`. The open card
+shows "Waiting for KEY's run to finish." below its state line while it is set, announced once
+through the status region when it appears or its key changes while the card is open.
+
 A help lane carries helps beside both. Once the code has moved, the guard refuses every tool call,
 the result-saving one included, so a running help could not finish: the daemon stops each running
 help's process at once and reports it failed, "runner restarted", which closes its Help phase
@@ -2401,20 +2430,24 @@ worktree. The daemon computes it once at start and gives it to every phase proce
   daemon whose code moved claims nothing, logs a
   `board-cli: ` line, and exits with status 75. A daemon whose code has not moved never exits for
   this reason.
-- **The handoff.** Right after a claim returns a start or a resume, the daemon makes the same
-  check. When the code has moved it first waits for the title lane, as above, heartbeating the
-  claimed run meanwhile and once more at the end, so the sweeper does not lose it. It then writes
-  `<BOARD_HOME>/handoff.json` (one write to a temporary name, then a rename) holding the claimed
-  work and the time the board last heard of the run: its last heartbeat that got through, or the
-  claim if none did, which is what the sweeper counts from. It logs a
-  `board-cli: ` line, and exits 75 without carrying the work out. A claimed cleanup is never
-  handed on: the old daemon carries it out itself, and the check before its next claim makes it
-  exit. A starting daemon that finds the file deletes it first, then, if it holds a start or a
-  resume claimed less than 60 s ago, sends one heartbeat for the run. A heartbeat that does not
-  list the run in `cancel` is followed by carrying the work out as if just claimed; one that does
-  discards it with a log line. A file that cannot be read or parsed, one holding other work, or
-  a claim 60 s old or older is discarded with a log line naming the reason; the sweeper then
-  blocks the run as `runner_lost` and Resume continues it. The daemon then claims as usual.
+- **The handoff.** Right after a claim returns a start or a resume, a lane makes the same
+  check. When the code has moved the lane carries nothing out: it adds the claim to a list. The
+  daemon waits for the other lanes and the title lane, heartbeating every listed claim meanwhile
+  and once more at the end, so the sweeper does not lose them. It then writes
+  `<BOARD_HOME>/handoff.json` (one write to a temporary name, then a rename), a list holding each
+  claimed work and the time the board last heard of its run: its last heartbeat that got through,
+  or the claim if none did, which is what the sweeper counts from. It logs a
+  `board-cli: ` line, and exits 75 once, after every lane has finished what it holds. A claimed
+  cleanup is never handed on: the old daemon carries it out itself, and the check before its next
+  claim makes it exit. A starting daemon that finds the file deletes it first, and reads either
+  the list or the older single `{ work, claimed_at }` object. For each start or resume claimed
+  less than 60 s ago it sends one heartbeat for the run. A heartbeat that does not list the run
+  in `cancel` is followed by carrying the work out as if just claimed, in a lane of its own; one
+  that does discards it with a log line. A claim beyond `RUN_SLOTS`, a file that cannot be read
+  or parsed, one holding other work, or a claim 60 s old or older is discarded with a log line
+  naming the reason; the sweeper then blocks the run as `runner_lost` and Resume continues it.
+  The title lane and the help lane start beside the taken-over lanes, and each such lane goes on
+  claiming once its claim is done.
 - **The wrapper's loop.** `bin/board-cli daemon` runs the daemon in a loop, as a child it waits on.
   Exit 75 starts it again at once; exit 0 ends the wrapper with 0. Any other exit ends the wrapper
   with that status if the wrapper has not yet restarted the daemon. Once it has restarted it
