@@ -56,7 +56,9 @@ export interface HandoffInput {
 export interface BuildStub {
   file: string
   name?: string
-  kept: 'stubbed' | 'whole'
+  kept: 'stubbed' | 'whole' | 'partial'
+  /** The code taken out of a file kept in part. */
+  removed?: string
 }
 
 /** A run on the base a criterion asks for, as the server saved it. */
@@ -203,7 +205,7 @@ function testTag(entry: BuildEntry): string {
   const open = `${head} command="${attr(entry.command)}" way="${attr(entry.way)}" failing_line="${attr(entry.failing_line)}" ${tail}>`
   const stubs = (entry.stubs ?? []).map(
     (s) =>
-      `<stub file="${attr(s.file)}"${s.name === undefined ? '' : ` name="${attr(s.name)}"`} kept="${attr(s.kept)}"/>`,
+      `<stub file="${attr(s.file)}"${s.name === undefined ? '' : ` name="${attr(s.name)}"`} kept="${attr(s.kept)}"${s.removed === undefined ? '' : ` removed="${attr(s.removed)}"`}/>`,
   )
   return stubs.length === 0 ? `${open}</test>` : `${open}\n${stubs.join('\n')}\n</test>`
 }

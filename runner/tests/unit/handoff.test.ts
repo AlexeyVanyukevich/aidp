@@ -49,6 +49,12 @@ const REPORTS = [
         stubs: [
           { file: 'src/a.ts', name: 'add', kept: 'stubbed' as const },
           { file: 'src/b.ts', kept: 'whole' as const },
+          {
+            file: 'src/c.ts',
+            name: 'wake',
+            kept: 'partial' as const,
+            removed: 'the "wake" <lines> & more',
+          },
         ],
         changed_assertions: true,
       },
@@ -79,6 +85,7 @@ describe('the build reports element', () => {
     '<test name="tests/unit/a.test.ts &gt; adds &quot;two&quot; &lt;numbers&gt;" command="npx vitest run a" way="before_code" failing_line="AssertionError: expected &quot;a&quot; to be &lt;b&gt;" changed_assertions="yes">',
     '<stub file="src/a.ts" name="add" kept="stubbed"/>',
     '<stub file="src/b.ts" kept="whole"/>',
+    '<stub file="src/c.ts" name="wake" kept="partial" removed="the &quot;wake&quot; &lt;lines&gt; &amp; more"/>',
     '</test>',
     '<test name="tests/unit/b.test.ts &gt; guards" reason="guards_base" why="the base has it" changed_assertions="no"/>',
     BASE_RUN_TAG,

@@ -353,6 +353,16 @@ const VERIFIER_TEST_RULES: { rule: string; clause: string }[] = [
       'An entry whose stubs list kept whole a file or a name the test tests, rather than stubbing it, is no proof, since with it whole the failure cannot come from the missing code.',
   },
   {
+    rule: 'a partial stub whose removed names the tested code is proof',
+    clause:
+      'An entry whose stubs list a file `partial` counts as proof for a test of that file when `removed` names the code the test tests and the entry’s failing line meets the rules for a failing line above: an assertion failing, or an error thrown by the code under test, not a load failure.',
+  },
+  {
+    rule: 'a partial stub whose removed does not name the tested code is no proof',
+    clause:
+      'A `partial` stub whose `removed` does not name the code the test tests, or names only a precondition, is no proof, and the `never seen failing:` evidence says what `removed` lacks.',
+  },
+  {
     rule: 'any Build’s entry may prove a test, for the test as that attempt left it, and the attempt is named',
     clause:
       'A test has proof when any Build’s entry gives proof that meets these rules. A proof counts only for the test as that build attempt left it: when a later Build’s entry for the test sets changed_assertions to yes, only proof from that attempt or a later one counts. Read every Build’s entries before you rule that none does, and in the evidence for a criterion name, for each test it rests on, the build attempt whose entry you used, as in `Build 3`.',
@@ -539,7 +549,7 @@ const BUILDER_TEST_RULES: { rule: string; clause: string }[] = [
   {
     rule: 'stubs are listed in the entry, and a changed test is proved again',
     clause:
-      'When a run kept a file or name whole or stubbed it, list each in the entry’s stubs, with its file, its name when it is one name, and whether it was kept whole or stubbed. A test this attempt changes is proved again in this attempt, even when an earlier entry proved it, and its entry sets changed_assertions to true when the change touched the test’s assertions.',
+      'When a run kept a file or name whole, stubbed it or kept it in part, list each in the entry’s stubs, with its file, its name when it is one name, and whether it was kept whole, stubbed or partial. A file kept at HEAD with only the code the test tests taken out is saved as `partial`, with `removed` naming that code, 1 to 500 characters; `whole` is for a file or name the test does not test, and `stubbed` for a stub. A test this attempt changes is proved again in this attempt, even when an earlier entry proved it, and its entry sets changed_assertions to true when the change touched the test’s assertions.',
   },
   {
     rule: 'a test that cannot fail on the base is saved with a reason',
@@ -607,7 +617,12 @@ const BUILDER_TEST_RULES: { rule: string; clause: string }[] = [
   {
     rule: 'every file is restored before any further edit or commit',
     clause:
-      'restore every file you put back or removed with `git checkout HEAD -- <file>`, at once, before any further edit or commit',
+      'restore every file you put back, removed or edited in place with `git checkout HEAD -- <file>`, at once, before any further edit or commit',
+  },
+  {
+    rule: 'a file may be kept at HEAD with only the tested code taken out, and is saved as partial',
+    clause:
+      'A file may also be kept at HEAD with only the code the test tests taken out, edited in place: it is neither put back nor removed, and is saved as `partial` with `removed` naming that code, so that no edited copy is committed.',
   },
   {
     rule: 'the guard reason',
