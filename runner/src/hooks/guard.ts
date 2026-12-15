@@ -14,7 +14,7 @@ const COMMAND_RULES: [RegExp, string][] = [
   [/\bgit\s+push\b/, 'agents never push; the runner pushes when Verify passes'],
   [/\bgit\s+reset\s+--hard\b/, 'git reset --hard is not allowed in a run'],
   [
-    /(?:^|[\s'"/=])\.env(?:\.[\w.-]+)?(?=$|[\s'";|&)])/,
+    /(?:^|[\s'"/=])\.env(?!\.example(?=$|[\s'";|&)]))(?:\.[\w.-]+)?(?=$|[\s'";|&)])/,
     '.env files hold secrets and are off limits',
   ],
 ]
