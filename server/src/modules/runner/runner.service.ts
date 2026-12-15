@@ -791,6 +791,21 @@ export class RunnerService {
     await publishSlotChange(trx, taskId, { wake: { runId } })
   }
 
+  /** A spec phase's worktree, recorded while the run runs; a `run_end` still sets the column. */
+  private async recordWorktree(
+    trx: Transaction<Database>,
+    runId: string,
+    worktreePath: string | null,
+  ): Promise<void> {
+    if (worktreePath === null) return
+    await trx
+      .updateTable('runs')
+      .set({ worktree_path: worktreePath })
+      .where('id', '=', runId)
+      .where('status', '=', 'running')
+      .execute()
+  }
+
   private async apply(
     trx: Transaction<Database>,
     context: { runId: string; taskId: string; helpId?: string | null },
@@ -826,6 +841,7 @@ export class RunnerService {
           }))
           .where('id', '=', context.runId)
           .execute()
+        await this.recordWorktree(trx, context.runId, effect.worktreePath)
         return
       case 'phase_end':
         await trx
@@ -854,6 +870,8 @@ export class RunnerService {
           .where('id', '=', effect.phaseId)
           .where('run_id', '=', context.runId)
           .execute()
+        if (context.helpId == null)
+          await this.recordWorktree(trx, context.runId, effect.worktreePath)
         return
       case 'checkpoint':
         if (context.helpId != null) return

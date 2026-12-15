@@ -47,6 +47,7 @@ describe('effectOf', () => {
       agent: 'planner',
       model: 'claude-sonnet-x',
       sessionId: 's',
+      worktreePath: null,
       at: new Date(TS),
     })
   })
@@ -84,9 +85,42 @@ describe('effectOf', () => {
       kind: 'phase_resume',
       phaseId: '00000000-0000-4000-8000-000000000003',
       sessionId: 's2',
+      worktreePath: null,
       at: new Date(TS),
     })
   })
+
+  const WORKTREE = '/home/x/worktrees/r1'
+  const STARTS: { name: string; extra: Record<string, unknown>; kind: string }[] = [
+    { name: 'fresh', extra: {}, kind: 'phase_start' },
+    { name: 'resumed', extra: { resumed: true }, kind: 'phase_resume' },
+  ]
+  it.each(STARTS)('reads the worktree path of a $name phase start', ({ extra, kind }) => {
+    const effect = effectOf(
+      event('phase_start', {
+        name: 'spec',
+        attempt: 1,
+        session_id: 's',
+        worktree_path: WORKTREE,
+        ...extra,
+      }),
+    )
+    expect(effect).toMatchObject({ kind, worktreePath: WORKTREE })
+  })
+
+  it.each(STARTS)('reads no worktree path of a $name phase start as null', ({ extra, kind }) => {
+    const effect = effectOf(event('phase_start', { name: 'spec', attempt: 1, ...extra }))
+    expect(effect).toMatchObject({ kind, worktreePath: null })
+  })
+
+  it.each(STARTS.flatMap((s) => [7, ''].map((bad) => ({ ...s, bad }))))(
+    'refuses a worktree path of $bad in a $name phase start',
+    ({ extra, bad }) => {
+      expect(() =>
+        effectOf(event('phase_start', { name: 'spec', attempt: 1, worktree_path: bad, ...extra })),
+      ).toThrow(/worktree_path/)
+    },
+  )
 
   const CHECKPOINT = {
     stage: 'build',

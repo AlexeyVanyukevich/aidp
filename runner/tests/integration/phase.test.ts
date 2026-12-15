@@ -8,6 +8,7 @@ import type { RunnerEvent } from '../../src/contract.js'
 import {
   continuePhase,
   restartPhase,
+  rolloverPhase,
   runPhase,
   startPhase,
   type PhaseDeps,
@@ -270,6 +271,77 @@ describe('the base commits of a phase_start', () => {
     for (const e of sent) {
       if (commits === undefined) expect('base_commits' in e.payload).toBe(false)
       else expect(e.payload.base_commits).toEqual(commits)
+    }
+  })
+})
+
+describe('the worktree path of a spec phase_start', () => {
+  const RUN = '00000000-0000-4000-8000-000000000001'
+  type Io = { worktree: string; runDir: string; budgetUsd: null }
+  const recordOf = (phase: 'spec' | 'build'): PhaseRecord => ({
+    runId: RUN,
+    phaseId: '00000000-0000-4000-8000-0000000000aa',
+    phase,
+    attempt: 1,
+    sessionId: '00000000-0000-4000-8000-0000000000bb',
+    baseline: {},
+    reported: {},
+    interrupted: false,
+    summary: '',
+  })
+  const FUNCTIONS: {
+    name: string
+    starts: number
+    run: (phase: 'spec' | 'build', deps: PhaseDeps, io: Io) => Promise<unknown>
+  }[] = [
+    {
+      name: 'startPhase',
+      starts: 1,
+      run: (phase, deps, io) =>
+        startPhase({ runId: RUN, phase, attempt: 1, handoff: '<task/>', ...io }, deps),
+    },
+    {
+      name: 'continuePhase',
+      starts: 1,
+      run: (phase, deps, io) => continuePhase(recordOf(phase), 'go on', io, deps),
+    },
+    {
+      name: 'restartPhase',
+      starts: 2,
+      run: (phase, deps, io) => restartPhase(recordOf(phase), '<task/>', io, deps),
+    },
+    {
+      name: 'rolloverPhase',
+      starts: 1,
+      run: (phase, deps, io) => rolloverPhase(recordOf(phase), '<task/>', io, deps),
+    },
+  ]
+  const ROWS = FUNCTIONS.flatMap((f) => [
+    { ...f, phase: 'spec' as const },
+    { ...f, phase: 'build' as const },
+  ])
+
+  it.each(ROWS)('$name on a $phase phase', async ({ run, starts, phase }) => {
+    const runDir = mkdtempSync(join(tmpdir(), 'rundir-'))
+    prepareRunDir(runDir)
+    const worktree = mkdtempSync(join(tmpdir(), 'worktree-'))
+    const { api, events } = recordingApi()
+    await run(
+      phase,
+      {
+        api,
+        sink: new EventSink(api, join(runDir, 'events.ndjson'), () => 'T'),
+        claudeBin: fakeClaude(''),
+        boardUrl: 'http://127.0.0.1:1',
+        runnerCode: runnerCode(),
+      },
+      { worktree, runDir, budgetUsd: null },
+    )
+    const sent = events.filter((e) => e.type === 'phase_start')
+    expect(sent).toHaveLength(starts)
+    for (const e of sent) {
+      if (phase === 'spec') expect(e.payload.worktree_path).toBe(worktree)
+      else expect('worktree_path' in e.payload).toBe(false)
     }
   })
 })
