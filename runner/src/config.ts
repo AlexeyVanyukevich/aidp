@@ -20,6 +20,8 @@ export interface RunnerConfig {
   markerPollMs: number
   /** A Build session whose context reaches this ends at its next clean commit. */
   contextCeilingTokens: number
+  /** How many spec and delivery runs the daemon carries at once. Read once at start. */
+  runSlots: number
 }
 
 /** A refusal of the start configuration: the daemon reports it in one line and exits 1. */
@@ -57,5 +59,6 @@ export function loadRunnerConfig(env: NodeJS.ProcessEnv): RunnerConfig {
     stopGraceMs: positiveInt(env, 'STOP_GRACE_MS', 10_000),
     markerPollMs: positiveInt(env, 'MARKER_POLL_MS', 500),
     contextCeilingTokens: positiveInt(env, 'CONTEXT_CEILING_TOKENS', 150_000),
+    runSlots: positiveInt(env, 'RUN_SLOTS', 1),
   }
 }

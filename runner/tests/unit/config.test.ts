@@ -21,6 +21,7 @@ describe('loadRunnerConfig', () => {
       stopGraceMs: 10_000,
       markerPollMs: 500,
       contextCeilingTokens: 150_000,
+      runSlots: 1,
     })
   })
 
@@ -42,6 +43,31 @@ describe('loadRunnerConfig', () => {
     expect(() => loadRunnerConfig({ ...BASE, CONTEXT_CEILING_TOKENS: value })).toThrow(
       'Invalid configuration: CONTEXT_CEILING_TOKENS must be a positive integer',
     )
+  })
+
+  interface SlotsRow {
+    name: string
+    value: string | undefined
+    slots: number | 'refused'
+  }
+  const SLOT_ROWS: SlotsRow[] = [
+    { name: 'absent', value: undefined, slots: 1 },
+    { name: 'empty', value: '', slots: 1 },
+    { name: '1', value: '1', slots: 1 },
+    { name: '4', value: '4', slots: 4 },
+    { name: '0', value: '0', slots: 'refused' },
+    { name: '-2', value: '-2', slots: 'refused' },
+    { name: '1.5', value: '1.5', slots: 'refused' },
+    { name: 'abc', value: 'abc', slots: 'refused' },
+  ]
+  it.each(SLOT_ROWS)('reads RUN_SLOTS $name', ({ value, slots }) => {
+    const env = value === undefined ? BASE : { ...BASE, RUN_SLOTS: value }
+    if (slots === 'refused') {
+      expect(() => loadRunnerConfig(env)).toThrow(ConfigurationError)
+      expect(() => loadRunnerConfig(env)).toThrow(
+        'Invalid configuration: RUN_SLOTS must be a positive integer',
+      )
+    } else expect(loadRunnerConfig(env).runSlots).toBe(slots)
   })
 
   it('drops a trailing slash from the board URL', () => {
