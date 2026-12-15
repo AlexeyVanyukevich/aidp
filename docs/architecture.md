@@ -1746,15 +1746,17 @@ taken from `BOARD_WORKTREE` (set by the runner in every phase process) and resol
 `realpathSync`, whatever directory the last `Bash` call ended in; the hook input's `cwd` only
 resolves a relative tool path. It compares the path in its canonical form (`canonicalPath`: the
 real path of the deepest existing ancestor, then the remaining segments), so a path reaching the
-worktree through a symlink gets the verdict of its real form; a `.env` name is refused in either
-form. A path with no canonical form is refused. When `BOARD_WORKTREE` is unset, empty or does not
+worktree through a symlink gets the verdict of its real form; a `.env*` name other than
+`.env.example` is refused in either form. A path with no canonical form is refused. When `BOARD_WORKTREE` is unset, empty or does not
 resolve, the guard refuses every tool call, naming the variable.
 
 An entry of the allowed list matches a path when it equals it, or when it ends with `/` and the
 path starts with it, so `tests/ui/__screenshots__/webkit/` covers every file under it. One runner
 function (`isAllowed`) does this for the guard, the post-`Bash` check and the files gate. A `/`
-entry never covers a migration, which still needs the owner's approval, or a `.env` file, whose
-name the guard refuses and the shared matcher never takes as covered. `save_plan` refuses a step
+entry never covers a migration, which still needs the owner's approval, a `.env` file, whose
+name the guard refuses and the shared matcher never takes as covered, or `.env.example`, the one
+`.env*` name a run may edit, and only when the plan or an allowance lists it by an exact entry;
+every other `.env*` file stays refused. `save_plan` refuses a step
 file that names an existing directory in the run's worktree without the trailing `/`, and the
 worktree's root (`/`, `./`, `.`); `request_approval` kind `out_of_plan` refuses the same two on
 `files[i]` and opens nothing. A path that does not exist is taken as a file to be created. The
@@ -1766,7 +1768,8 @@ files form after Command output: a textarea "Files to allow" (one path per line)
 300 characters, kept once) and answers `409 conflict` for any other card. It refuses a path with
 `400 validation_error` and `details` `{ field: 'files', path, reason }`; the reason is the first of
 `blank`, `worktree_root`, `absolute`, `outside` (a `..` segment), `directory_without_slash` (an
-existing directory of the run's worktree), `env_file` and `migration`, from one function
+existing directory of the run's worktree), `env_file` (never returned for `.env.example`) and
+`migration`, from one function
 (`allowPathReason`) that the `recommend` result check also uses without the worktree. An accepted
 allowance is one `out_of_plan` request on the blocked run, already answered `allow`, with a null
 `phase_id`, the question "Files the owner allowed while the run was blocked at tests" and the
@@ -2320,7 +2323,7 @@ a run token limited to its run, retired five minutes after the process exits. Th
 events use a separate run token, issued when it takes up the run, that lasts 12 hours; a single
 carry longer than that has its events refused. Runner credentials
 are checked before a request's body is read. The guard denies `rm -rf`, `git push`,
-`git reset --hard`, `.env` files, paths outside the worktree, in Build any file the run has not allowed, `Bash` or `Agent` sent to the background (`run_in_background: true`,
+`git reset --hard`, `.env*` files except `.env.example` (editable only when listed by an exact entry; no `/` entry covers it), paths outside the worktree, in Build any file the run has not allowed, `Bash` or `Agent` sent to the background (`run_in_background: true`,
 which a `-p` process loses when its turn ends), and — once the run is paused — every tool. In every phase it also denies `git commit` with
 `--no-verify` or `-n` (alone or inside a cluster such as `-an`), and `git -c core.hooksPath=…
 commit`, with a reason saying the commit-msg hook must not be skipped; text inside a `-m` value
