@@ -14,7 +14,7 @@ export type AllowPathReason =
   | 'migration'
 
 /** A secrets file name, as the runner's `ENV_FILE` decides. */
-const ENV_FILE = /^\.env(\..*)?$/
+const ENV_FILE = /^\.env(?!\.example$)(\..*)?$/
 
 /** A path with a `migrations` segment whose file name does not start with `index.`. */
 const isMigration = (path: string): boolean => {
