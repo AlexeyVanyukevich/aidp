@@ -1,14 +1,15 @@
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { missingPrerequisite } from '../../src/test-command.js'
+import { scriptProgram } from '../fake/programs.js'
 
+// The lines the runner reads a missing Docker or Chromium from are the ones `./run` really
+// prints: charter's Node core for Docker, and `./run check:all` itself for Chromium.
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
-const LIB = join(ROOT, 'node_modules/charter/core/lib.sh')
-const BASH = spawnSync('sh', ['-c', 'command -v bash'], { encoding: 'utf8' }).stdout.trim()
 
 const temp = (): string => {
   const dir = mkdtempSync(join(tmpdir(), 'aidp-prerequisite-'))
@@ -16,9 +17,18 @@ const temp = (): string => {
   return dir
 }
 
-/** Runs a bash script and returns what it printed, stdout and stderr together. */
-const outputOf = (script: string, env: NodeJS.ProcessEnv, cwd = ROOT): string => {
-  const r = spawnSync(BASH, ['-c', script], { env, cwd, encoding: 'utf8' })
+/** This environment with PATH replaced, whatever the variable's case (Windows spells it Path). */
+const withPath = (path: string): NodeJS.ProcessEnv => {
+  const env: NodeJS.ProcessEnv = {}
+  for (const [key, value] of Object.entries(process.env))
+    if (key.toUpperCase() !== 'PATH') env[key] = value
+  env.PATH = path
+  return env
+}
+
+/** Runs this Node with `args` and returns what it printed, stdout and stderr together. */
+const outputOf = (args: string[], env: NodeJS.ProcessEnv): string => {
+  const r = spawnSync(process.execPath, args, { env, cwd: ROOT, encoding: 'utf8' })
   return `${r.stdout}${r.stderr}`
 }
 
@@ -36,25 +46,25 @@ const DOCKER_ROWS: DockerRow[] = [
   },
 ]
 
-describe("charter's need_docker output", () => {
+describe("charter's needDocker output", () => {
   it.each(DOCKER_ROWS)('$name', ({ stubDocker, line }) => {
     const bin = temp()
-    if (stubDocker) {
-      writeFileSync(join(bin, 'docker'), '#!/bin/sh\nexit 1\n')
-      chmodSync(join(bin, 'docker'), 0o755)
-    }
-    const path = `${bin}:${dirname(BASH)}:/usr/bin:/bin`
-    const out = outputOf(`source "${LIB}"; need_docker`, { PATH: path, HOME: bin })
+    if (stubDocker) scriptProgram(bin, 'docker', 'process.exit(1)\n')
+    const out = outputOf(
+      ['--input-type=module', '-e', "(await import('charter/core/lib')).needDocker()"],
+      withPath([bin, dirname(process.execPath)].join(delimiter)),
+    )
     expect(missingPrerequisite(out)).toBe(line)
   })
 })
 
-describe("the run script's need_chromium output", () => {
+describe("./run check:all's Chromium output", () => {
   it('names Chromium when the browsers path is empty', () => {
-    const empty = temp()
-    const out = outputOf(`source "${LIB}"; source ./run; need_chromium`, {
+    const out = outputOf([join(ROOT, 'run'), 'check:all'], {
       ...process.env,
-      PLAYWRIGHT_BROWSERS_PATH: empty,
+      PLAYWRIGHT_BROWSERS_PATH: temp(),
+      // A database server named, so the Docker check does not stop it first; nothing connects.
+      TEST_DATABASE_URL: 'postgres://unused@localhost:1/postgres',
     })
     expect(missingPrerequisite(out)).toBe('Chromium cannot start.')
   })
