@@ -48,8 +48,10 @@ status, as `set -e` did.
 through a launcher: `node platform/src/run-part.ts <part>`, started detached and hidden, its
 output appended to `.run/<part>.log`, which is rotated first (the five earlier logs kept as
 `.1` to `.5`, the new one beginning `── ./run dev started <UTC time> ──`). The launcher starts the
-part's npm script (`npm run --workspace server dev`, `web dev`, `runner daemon`) through the
-core, with `windowsHide`, and exits with npm's code. It is there for Windows: a detached process
+server and the web app through their npm scripts (`npm run --workspace server dev`, `web dev`)
+through the core, and the runner as `node runner/bin/board-cli.mjs daemon`, never through npm, so
+the daemon's own environment holds none of what `npm run` adds; it starts each with `windowsHide`
+and exits with the part's code. It is there for Windows: a detached process
 has no console, and npm starts each script's `cmd.exe` without hiding it, so npm started
 detached would open a console window per part. Started by the launcher, npm gets one hidden
 console that everything under it shares. On 2026-12-08 on Windows 11 each part's tree was the
@@ -1277,8 +1279,8 @@ runner's environment has `npm_lifecycle_event`, the leading entries of `PATH` th
 separator, are removed; every other entry stays, in order. Every variable starting with lowercase `npm_`, and
 `INIT_CWD`, is removed; uppercase `NPM_*` is kept. `git` and `gh`, which the runner runs through
 `realExec`, get the same environment as the test command, so a project's git hooks see it too.
-`./run dev` starts the daemon with `runner/bin/board-cli daemon`, without npm, so the daemon's own
-PATH is already the owner's. Everything else the runner's environment holds still reaches them — `SMOKE_*` and
+`./run dev` starts the daemon as `node runner/bin/board-cli.mjs daemon`, without npm (see "The
+parts"), so the daemon's own PATH is already the owner's. Everything else the runner's environment holds still reaches them — `SMOKE_*` and
 any other variable the owner's shell exports — accepted because the board runs on one owner's
 machine. The runner and server test suites also run with a temporary `BOARD_HOME`, made by their
 globalSetup and removed at the end, so they never touch the owner's `~/.aidp`.
