@@ -1408,6 +1408,90 @@ describe('save_build_report', () => {
     }
   })
 
+  interface StubRow {
+    name: string
+    stub: Record<string, unknown>
+    saved: boolean
+  }
+  const STUB_ROWS: StubRow[] = [
+    { name: 'stubbed with no removed', stub: { file: 'a.ts', kept: 'stubbed' }, saved: true },
+    { name: 'whole with no removed', stub: { file: 'a.ts', kept: 'whole' }, saved: true },
+    {
+      name: 'partial with removed of 1 character',
+      stub: { file: 'a.ts', name: 'add', kept: 'partial', removed: 'x' },
+      saved: true,
+    },
+    {
+      name: 'partial with removed of 500 characters',
+      stub: { file: 'a.ts', kept: 'partial', removed: 'x'.repeat(500) },
+      saved: true,
+    },
+    { name: 'partial with none', stub: { file: 'a.ts', kept: 'partial' }, saved: false },
+    {
+      name: 'partial with an empty string',
+      stub: { file: 'a.ts', kept: 'partial', removed: '' },
+      saved: false,
+    },
+    {
+      name: 'partial with 501 characters',
+      stub: { file: 'a.ts', kept: 'partial', removed: 'x'.repeat(501) },
+      saved: false,
+    },
+    {
+      name: 'stubbed with removed',
+      stub: { file: 'a.ts', kept: 'stubbed', removed: 'x' },
+      saved: false,
+    },
+    {
+      name: 'whole with removed',
+      stub: { file: 'a.ts', kept: 'whole', removed: 'x' },
+      saved: false,
+    },
+    { name: 'an unknown field', stub: { file: 'a.ts', kept: 'whole', extra: 1 }, saved: false },
+  ]
+
+  it.each(STUB_ROWS)('a stub: $name', async ({ stub, saved: ok }) => {
+    const { client, runId, give, start } = await buildSession()
+    for (const payload of ORIGINS) await start(payload)
+    await give(ran(FAILING))
+    const answer = await client.callTool({
+      name: 'save_build_report',
+      arguments: { tests: [failing({ stubs: [stub] })] },
+    })
+    const rows = await saved(runId)
+    if (ok) {
+      expect(answer.isError).toBeFalsy()
+      expect(rows).toHaveLength(1)
+      expect(rows[0]?.data).toEqual({ tests: [failing({ stubs: [stub] })], base_runs: [] })
+    } else {
+      expect(answer.isError).toBe(true)
+      expect(rows).toEqual([])
+    }
+  })
+
+  it('keeps removed as given and renders a partial stub', async () => {
+    const { client, runId, give, start } = await buildSession()
+    for (const payload of ORIGINS) await start(payload)
+    await give(ran(FAILING))
+    const stub = { file: 'src/a.ts', name: 'add', kept: 'partial', removed: 'the wake-up lines' }
+    await client.callTool({
+      name: 'save_build_report',
+      arguments: { tests: [failing({ stubs: [stub] })] },
+    })
+    const [row] = await saved(runId)
+    const data = row?.data as { tests: { stubs: unknown[] }[] }
+    expect(data.tests[0]?.stubs).toEqual([stub])
+    expect(row?.body_md).toContain('  - partial: src/a.ts add (removed: the wake-up lines)')
+  })
+
+  it('names partial and removed in the tool description', async () => {
+    const { client } = await buildSession()
+    const { tools } = await client.listTools()
+    const description = tools.find((t) => t.name === 'save_build_report')?.description ?? ''
+    expect(description).toContain('kept: stubbed, whole or partial')
+    expect(description).toContain('removed')
+  })
+
   it('describes the recorded-commit rule, not a git merge-base call', async () => {
     const { client } = await buildSession()
     const { tools } = await client.listTools()

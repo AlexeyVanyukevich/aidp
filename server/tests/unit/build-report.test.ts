@@ -8,6 +8,7 @@ import {
   NO_CALL,
   NO_TALLY,
   refusalOf,
+  renderBuildReport,
   tallyMismatch,
   tallyNotWholeLine,
   type BaseRunEntry,
@@ -314,5 +315,37 @@ describe('baseRunRefusal', () => {
     )
     expect(source).not.toMatch(/from '[^']*db\//)
     expect(source).not.toMatch(/MERGE_BASE|FULL_HASH/)
+  })
+})
+
+interface RenderRow {
+  name: string
+  stub: NonNullable<Extract<BuildEntry, { way: 'before_code' | 'against_base' }>['stubs']>[number]
+  line: string
+}
+const RENDER_ROWS: RenderRow[] = [
+  {
+    name: 'stubbed',
+    stub: { file: 'a.ts', name: 'add', kept: 'stubbed' },
+    line: '  - stubbed: a.ts add',
+  },
+  { name: 'whole', stub: { file: 'a.ts', kept: 'whole' }, line: '  - whole: a.ts' },
+  {
+    name: 'partial',
+    stub: { file: 'a.ts', name: 'add', kept: 'partial', removed: 'the wake-up lines' },
+    line: '  - partial: a.ts add (removed: the wake-up lines)',
+  },
+  {
+    name: 'partial with a pipe and a newline',
+    stub: { file: 'a.ts', kept: 'partial', removed: 'a|b\nc' },
+    line: '  - partial: a.ts (removed: a\\|b c)',
+  },
+]
+describe('renderBuildReport', () => {
+  it.each(RENDER_ROWS)('renders a $name stub', ({ stub, line }) => {
+    const md = renderBuildReport([
+      { name: 't', command: 'c', way: 'before_code', failing_line: 'f', stubs: [stub] },
+    ])
+    expect(md.split('\n')).toContain(line)
   })
 })

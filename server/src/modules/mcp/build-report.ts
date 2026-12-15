@@ -3,7 +3,9 @@ import { showsOnlyLoadFailure } from './load-failure.js'
 export interface Stub {
   file: string
   name?: string
-  kept: 'stubbed' | 'whole'
+  kept: 'stubbed' | 'whole' | 'partial'
+  /** The code taken out of a file kept in part; present exactly when `kept` is `partial`. */
+  removed?: string
 }
 
 /** A test seen failing: the command that ran it, and the line of its output where it failed. */
@@ -161,7 +163,8 @@ export function renderBuildReport(
       if (isReason(t))
         return `- ${cell(t.name)}: ${t.reason}, ${cell(t.why)} (changed assertions: ${yes(t.changed_assertions)})`
       const stubs = (t.stubs ?? []).map(
-        (s) => `  - ${s.kept}: ${cell(s.file)}${s.name === undefined ? '' : ` ${cell(s.name)}`}`,
+        (s) =>
+          `  - ${s.kept}: ${cell(s.file)}${s.name === undefined ? '' : ` ${cell(s.name)}`}${s.removed === undefined ? '' : ` (removed: ${cell(s.removed)})`}`,
       )
       return [
         `- ${cell(t.name)}: ${t.way}, \`${cell(t.command)}\`, failed at "${cell(t.failing_line)}" (changed assertions: ${yes(t.changed_assertions)})`,
