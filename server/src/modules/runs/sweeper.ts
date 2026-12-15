@@ -1,7 +1,7 @@
 import type { Kysely, Transaction } from 'kysely'
 import type { Database } from '../../db/schema.js'
 import type { Block, Stage } from '../../shared/vocabulary.js'
-import { publish } from '../../shared/bus.js'
+import { publish, publishSlotChange } from '../../shared/bus.js'
 import { HELP_LOST_AFTER_MS } from '../approvals/help-rules.js'
 import { endHelpRun } from '../approvals/help.service.js'
 import { resumeBlocked } from '../tasks/task.actions.js'
@@ -149,6 +149,7 @@ export class Sweeper {
       // A delivery run's card runs; a draft's drafts (slice 3 spec, §4).
       if (task.state === 'running' || task.state === 'spec_draft')
         await moveTask(trx, run.task_id, 'block')
+      await publishSlotChange(trx, run.task_id, { wake: { runId } })
     })
   }
 

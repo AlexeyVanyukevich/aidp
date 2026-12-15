@@ -42,6 +42,11 @@ export interface TaskView {
   rephrase: RephraseView | null
   /** Whether the latest delivery run opened a pull request. */
   has_pull_request: boolean
+  /**
+   * The task whose run, in this project, holds back this task's queued spec or delivery run: the
+   * one that has run longest when several could be named. Null when nothing waits.
+   */
+  waiting_for: { key: string } | null
 }
 
 export interface RephraseView {
@@ -147,6 +152,7 @@ export class TaskRepository {
         'tasks.position',
         'tasks.budget_usd',
         'tasks.test_command_id',
+        'tasks.project_id',
         'projects.key as project_key',
         'projects.name as project_name',
         'projects.github_repo',
@@ -188,6 +194,20 @@ export class TaskRepository {
       .limit(1)
       .executeTakeFirst()
     const title = await latestTitleRun(this.db, id)
+    const blocker =
+      run?.status === 'queued'
+        ? await this.db
+            .selectFrom('runs')
+            .innerJoin('tasks', 'tasks.id', 'runs.task_id')
+            .select(['tasks.number'])
+            .where('tasks.project_id', '=', row.project_id)
+            .where('runs.status', '=', 'running')
+            .where('runs.kind', 'in', ['spec', 'delivery'])
+            .orderBy('runs.started_at')
+            .orderBy('runs.created_at')
+            .limit(1)
+            .executeTakeFirst()
+        : undefined
     const kept = row.state === 'failed' ? await planToKeepFor(this.db, id) : undefined
     return {
       id: row.id,
@@ -216,6 +236,7 @@ export class TaskRepository {
       title_suggestion: readTitleSuggestion(title),
       rephrase: await latestRephrase(this.db, id, row.description_md),
       has_pull_request: delivery?.pr_number != null,
+      waiting_for: blocker === undefined ? null : { key: `${row.project_key}-${blocker.number}` },
     }
   }
 

@@ -1,6 +1,6 @@
 import type { Kysely, Transaction } from 'kysely'
 import type { Database } from '../../db/schema.js'
-import { publish } from '../../shared/bus.js'
+import { publish, publishSlotChange } from '../../shared/bus.js'
 import { ConflictError, NotFoundError, ValidationError } from '../../shared/errors.js'
 import type { ApprovalKind, ApprovalStatus, Block } from '../../shared/vocabulary.js'
 import { stopHelps } from './help.service.js'
@@ -241,6 +241,7 @@ export async function openApproval(
   await trx.updateTable('runs').set({ status: 'paused' }).where('id', '=', request.runId).execute()
   await moveTask(trx, request.taskId, 'request_approval')
   await publish(trx, { topic: 'approval.requested', taskId: request.taskId })
+  await publishSlotChange(trx, request.taskId, { wake: { runId: request.runId } })
   return { id, opened: true }
 }
 

@@ -11,7 +11,10 @@ import {
 } from './fixtures.js'
 import { stoppedRunActions } from '../../src/modules/approvals/decision-rules.js'
 import { openApproval } from '../../src/modules/approvals/approval.service.js'
-import { publish } from '../../src/shared/bus.js'
+import { publish, type BoardMessage } from '../../src/shared/bus.js'
+import { RunnerService } from '../../src/modules/runner/runner.service.js'
+import { TaskRepository } from '../../src/modules/tasks/task.repository.js'
+import { Sweeper } from '../../src/modules/runs/sweeper.js'
 
 let app: FastifyInstance
 let now = new Date('2026-10-11T10:00:00Z')
@@ -187,6 +190,8 @@ describe('POST /api/runner/claim', () => {
     const { projectId, taskId } = await seedQueuedRun(getTestDb())
     expect((await claim()).json().work.run.project.test_command).toBe('npm test')
 
+    // One run at a time in a project: the first has ended before the second can be claimed.
+    await getTestDb().updateTable('runs').set({ status: 'succeeded' }).execute()
     const second = await seedQueuedRun(getTestDb(), { projectId, number: 2 })
     const unit = await addCommand(projectId, 'unit', 'npm run unit')
     await choose(second.taskId, unit)
@@ -809,6 +814,8 @@ describe('claiming resumes and cleanups', () => {
           { recordEvent: true },
         ),
       )
+    // The question's own message must have arrived before the claim subscribes.
+    await new Promise((done) => setTimeout(done, 200))
     const started = Date.now()
     const waiting = claim(5_000)
     await new Promise((done) => setTimeout(done, 200))
@@ -1710,5 +1717,323 @@ describe('the title lane', () => {
     await end('suggested')
     expect((await status()).status).toBe('succeeded')
     expect(await state(taskId)).toBe('backlog')
+  })
+})
+
+describe('one run at a time in a project', () => {
+  const service = () => new RunnerService(db(), app.bus, () => now)
+  const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
+  const MAIN = ['spec', 'delivery'] as const
+  const tokenOf = async (runId: string) =>
+    (
+      await app.inject({
+        method: 'POST',
+        url: `/api/runner/runs/${runId}/tokens`,
+        headers: auth,
+      })
+    ).json().token as string
+
+  /** Project A: a running run, and queued ones older than any other work. */
+  async function projectA(queuedBehind = 1) {
+    const running = await seedRunningRun(db(), { projectKey: 'AAA', number: 1 })
+    const queued: { taskId: string; runId: string }[] = []
+    for (let n = 0; n < queuedBehind; n++) {
+      const run = await seedQueuedRun(db(), { projectId: running.projectId, number: n + 2 })
+      await db()
+        .updateTable('runs')
+        .set({ queued_at: at(-100 + n) })
+        .where('id', '=', run.runId)
+        .execute()
+      queued.push(run)
+    }
+    return { running, queued }
+  }
+  /** Project B's queued spec run. */
+  async function projectBSpec() {
+    const b = await seedQueuedRun(db(), { projectKey: 'BBB', state: 'spec_draft' })
+    await db()
+      .updateTable('runs')
+      .set({ kind: 'spec', spec_version: null })
+      .where('id', '=', b.runId)
+      .execute()
+    return b
+  }
+
+  interface HeldRow {
+    name: string
+    queuedBehind: number
+    freeA: boolean
+    expected: 'B' | 'A'
+  }
+  const HELD: HeldRow[] = [
+    { name: 'a running run holds back its project', queuedBehind: 1, freeA: false, expected: 'B' },
+    { name: 'twenty-five held back use no attempt', queuedBehind: 25, freeA: false, expected: 'B' },
+    { name: 'a paused run no longer holds', queuedBehind: 1, freeA: true, expected: 'A' },
+  ]
+  it.each(HELD)('claims across projects: $name', async ({ queuedBehind, freeA, expected }) => {
+    const { running, queued } = await projectA(queuedBehind)
+    const b = await projectBSpec()
+    if (freeA)
+      await db()
+        .updateTable('runs')
+        .set({ status: 'paused' })
+        .where('id', '=', running.runId)
+        .execute()
+    const work = (await service().claim('r1', 0, MAIN)) as { run: { id: string } }
+    expect(work.run.id).toBe(expected === 'B' ? b.runId : queued[0]!.runId)
+    expect((await runRow(queued[0]!.runId)).status).toBe(expected === 'B' ? 'queued' : 'running')
+  })
+
+  it('holds back a queued resume while another run of its project runs, then takes it', async () => {
+    const running = await seedRunningRun(db(), { projectKey: 'AAA', number: 1 })
+    const resume = await seedRunningRun(db(), { projectId: running.projectId, number: 2 })
+    await db()
+      .updateTable('runs')
+      .set({
+        status: 'queued',
+        pending: 'resume',
+        queued_at: at(-5),
+        checkpoint: JSON.stringify(CHECKPOINT(resume.phaseId, resume.sessionId)),
+      })
+      .where('id', '=', resume.runId)
+      .execute()
+    expect(await service().claim('r1', 0, MAIN)).toBeNull()
+    await db()
+      .updateTable('runs')
+      .set({ status: 'blocked' })
+      .where('id', '=', running.runId)
+      .execute()
+    expect(await service().claim('r1', 0, MAIN)).toMatchObject({
+      kind: 'resume',
+      run: { id: resume.runId },
+    })
+  })
+
+  const ROUNDS = Array.from({ length: 12 }, (_, round) => ({ round }))
+  it.each(ROUNDS)('takes one run for two claims made together (round $round)', async () => {
+    const first = await seedQueuedRun(db(), { projectKey: 'AAA', number: 1 })
+    await seedQueuedRun(db(), { projectId: first.projectId, number: 2 })
+    const results = await Promise.all([
+      service().claim('r1', 0, MAIN),
+      service().claim('r2', 0, MAIN),
+    ])
+    expect(results.filter((work) => work !== null)).toHaveLength(1)
+    const running = await db()
+      .selectFrom('runs')
+      .select('id')
+      .where('status', '=', 'running')
+      .execute()
+    expect(running).toHaveLength(1)
+  })
+
+  it('returns at once on a message sent between the first attempt and the wait', async () => {
+    const { running, queued } = await projectA()
+    const started = Date.now()
+    const pending = service().claim('r1', 30_000, MAIN)
+    // The claim subscribed before its first attempt, so this message is kept.
+    await db()
+      .updateTable('runs')
+      .set({ status: 'blocked' })
+      .where('id', '=', running.runId)
+      .execute()
+    await publish(db(), { topic: 'run.queued', runId: running.runId })
+    expect(await pending).toMatchObject({ run: { id: queued[0]!.runId } })
+    expect(Date.now() - started).toBeLessThan(10_000)
+  })
+
+  it('holds back no cleanup and no title run, and a running title run holds nothing', async () => {
+    const { running, queued } = await projectA()
+    const cleanup = await seedRunningRun(db(), { projectId: running.projectId, number: 5 })
+    await db()
+      .updateTable('runs')
+      .set({ status: 'cancelled', pending: 'cleanup', queued_at: at(-200), worktree_path: '/wt/x' })
+      .where('id', '=', cleanup.runId)
+      .execute()
+    const titleTask = await seedTask(db(), running.projectId, { number: 6, state: 'backlog' })
+    const titleRun = await seedTitleRun(db(), titleTask.id)
+    expect(await service().claim('r1', 0, ['title', 'rephrase', 'spec', 'delivery'])).toMatchObject(
+      { kind: 'cleanup', run: { id: cleanup.runId } },
+    )
+    expect(await service().claim('r1', 0, ['title', 'rephrase'])).toMatchObject({
+      run: { id: titleRun },
+    })
+    await db()
+      .updateTable('runs')
+      .set({ status: 'blocked' })
+      .where('id', '=', running.runId)
+      .execute()
+    await db().updateTable('runs').set({ status: 'running' }).where('id', '=', titleRun).execute()
+    expect(await service().claim('r1', 0, MAIN)).toMatchObject({ run: { id: queued[0]!.runId } })
+  })
+
+  interface PathContext {
+    runId: string
+    taskId: string
+    phaseId: string
+    token: string
+  }
+  interface PathRow {
+    name: string
+    take: (context: PathContext) => Promise<void>
+  }
+  const approval = (kind: 'plan' | 'question') => async (c: PathContext) => {
+    await db()
+      .transaction()
+      .execute((trx) =>
+        openApproval(
+          trx,
+          {
+            runId: c.runId,
+            taskId: c.taskId,
+            phaseId: c.phaseId,
+            kind,
+            question: 'Which colour?',
+            options: kind === 'plan' ? [] : [{ id: 'a', label: 'Red' }],
+            ...(kind === 'plan' ? { context_md: 'The plan' } : {}),
+          },
+          now,
+          { recordEvent: true },
+        ),
+      )
+  }
+  const PATHS: PathRow[] = [
+    {
+      name: 'a run_end effect',
+      take: async (c) => {
+        await send(c.token, [event(c.runId, 'run_end', { outcome: 'failed', reason: 'x' })])
+      },
+    },
+    {
+      name: 'a cancelled run’s run_end',
+      take: async (c) => {
+        await db()
+          .updateTable('tasks')
+          .set({ state: 'failed' })
+          .where('id', '=', c.taskId)
+          .execute()
+        await send(c.token, [
+          event(c.runId, 'run_end', { outcome: 'cancelled', reason: 'cancelled by the owner' }),
+        ])
+      },
+    },
+    {
+      name: 'a block effect',
+      take: async (c) => {
+        await send(c.token, [
+          event(c.runId, 'error', {
+            blocks: true,
+            cause: 'step_failed',
+            stage: 'push',
+            command: 'make ship',
+            output: 'no',
+          }),
+        ])
+      },
+    },
+    { name: 'a plan approval opened', take: approval('plan') },
+    { name: 'a question opened', take: approval('question') },
+    {
+      name: 'the sweeper losing a stale run',
+      take: async (c) => {
+        let clock = new Date(Date.now())
+        const sweeper = new Sweeper(db(), () => clock, 60_000, { warn: () => undefined })
+        for (const step of [0, 60_000, 60_000]) {
+          clock = new Date(clock.getTime() + step)
+          await sweeper.tick()
+        }
+        expect((await runRow(c.runId)).status).toBe('blocked')
+      },
+    },
+  ]
+  it.each(PATHS)('wakes a waiting claim when $name frees the project', async ({ take }) => {
+    const { running, queued } = await projectA()
+    const token = await tokenOf(running.runId)
+    const started = Date.now()
+    const pending = service().claim('r1', 30_000, MAIN)
+    await sleep(200)
+    await take({ runId: running.runId, taskId: running.taskId, phaseId: running.phaseId, token })
+    expect(await pending).toMatchObject({ run: { id: queued[0]!.runId } })
+    expect(Date.now() - started).toBeLessThan(10_000)
+  })
+
+  const waitingFor = (taskId: string) => new TaskRepository(db()).get(taskId)
+  interface WaitingRow {
+    name: string
+    setA: Record<string, unknown> | null
+    queuedWaiting: boolean
+    expectKey: boolean
+  }
+  const WAITING: WaitingRow[] = [
+    { name: 'another run is running', setA: {}, queuedWaiting: true, expectKey: true },
+    { name: 'it is paused', setA: { status: 'paused' }, queuedWaiting: true, expectKey: false },
+    { name: 'it is blocked', setA: { status: 'blocked' }, queuedWaiting: true, expectKey: false },
+    { name: 'it ended', setA: { status: 'succeeded' }, queuedWaiting: true, expectKey: false },
+    { name: 'nothing runs', setA: null, queuedWaiting: true, expectKey: false },
+    { name: 'the waiting run is not queued', setA: {}, queuedWaiting: false, expectKey: false },
+  ]
+  it.each(WAITING)('reads waiting_for when $name', async ({ setA, queuedWaiting, expectKey }) => {
+    const { running, queued } = await projectA()
+    if (setA === null) await db().deleteFrom('runs').where('id', '=', running.runId).execute()
+    else if (Object.keys(setA).length > 0)
+      await db().updateTable('runs').set(setA).where('id', '=', running.runId).execute()
+    if (!queuedWaiting)
+      await db()
+        .updateTable('runs')
+        .set({ status: 'paused', queued_at: null })
+        .where('id', '=', queued[0]!.runId)
+        .execute()
+    expect((await waitingFor(queued[0]!.taskId))?.waiting_for).toEqual(
+      expectKey ? { key: 'AAA-1' } : null,
+    )
+  })
+
+  it('names the run that has run longest when two run', async () => {
+    const { running, queued } = await projectA()
+    const second = await seedRunningRun(db(), { projectId: running.projectId, number: 9 })
+    await db()
+      .updateTable('runs')
+      .set({ started_at: at(-50) })
+      .where('id', '=', second.runId)
+      .execute()
+    await db()
+      .updateTable('runs')
+      .set({ started_at: at(-10) })
+      .where('id', '=', running.runId)
+      .execute()
+    expect((await waitingFor(queued[0]!.taskId))?.waiting_for).toEqual({ key: 'AAA-9' })
+  })
+
+  interface TellRow {
+    name: string
+    queuedBehind: number
+    otherProject: boolean
+  }
+  const TELL: TellRow[] = [
+    { name: 'two waiting tasks', queuedBehind: 2, otherProject: true },
+    { name: 'one waiting task', queuedBehind: 1, otherProject: true },
+  ]
+  it.each(TELL)('tells each waiting task of the project: $name', async ({ queuedBehind }) => {
+    const { running, queued } = await projectA(queuedBehind)
+    const other = await seedQueuedRun(db(), { projectKey: 'OTH' })
+    const seen: string[] = []
+    const off = app.bus.subscribe((m: BoardMessage) => {
+      if (m.topic === 'task.updated') seen.push(m.taskId)
+    })
+    try {
+      const token = await tokenOf(running.runId)
+      await send(token, [event(running.runId, 'run_end', { outcome: 'failed', reason: 'x' })])
+      await sleep(300)
+      for (const run of queued) expect(seen).toContain(run.taskId)
+      expect(seen).not.toContain(other.taskId)
+      if (queuedBehind < 2) return
+      seen.length = 0
+      const work = (await service().claim('r1', 0, MAIN)) as { run: { id: string } }
+      expect(work.run.id).toBe(queued[0]!.runId)
+      await sleep(300)
+      expect(seen).toContain(queued[1]!.taskId)
+      expect((await waitingFor(queued[1]!.taskId))?.waiting_for).toEqual({ key: 'AAA-2' })
+    } finally {
+      off()
+    }
   })
 })

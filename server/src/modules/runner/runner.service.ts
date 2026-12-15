@@ -2,7 +2,7 @@ import { chosenCommand } from './chosen-command.js'
 import { sql, type Kysely, type Transaction } from 'kysely'
 import type { Database } from '../../db/schema.js'
 import type { Bus } from '../../shared/bus.js'
-import { publish } from '../../shared/bus.js'
+import { publish, publishSlotChange } from '../../shared/bus.js'
 import { ConflictError, UnauthorizedError } from '../../shared/errors.js'
 import { hashToken, newToken } from '../../shared/tokens.js'
 import {
@@ -158,16 +158,41 @@ export class RunnerService {
     waitMs: number,
     kinds: readonly RunKind[] = UNNAMED_KINDS,
   ): Promise<Work | null> {
-    const first = await this.tryClaim(runnerId, kinds)
-    if (first !== null || waitMs === 0) return first
-    await this.bus.next('run.queued', waitMs)
-    return this.tryClaim(runnerId, kinds)
+    // Subscribed before the first attempt, so a message sent between it and the wait is kept.
+    let woken = false
+    let wake: (() => void) | undefined
+    const unsubscribe = this.bus.subscribe((message) => {
+      if (message.topic !== 'run.queued') return
+      woken = true
+      wake?.()
+    })
+    try {
+      const first = await this.tryClaim(runnerId, kinds)
+      if (first !== null || waitMs === 0) return first
+      if (!woken) {
+        let timer: NodeJS.Timeout | undefined
+        await new Promise<void>((done) => {
+          wake = done
+          timer = setTimeout(done, waitMs)
+        })
+        clearTimeout(timer)
+      }
+      return await this.tryClaim(runnerId, kinds)
+    } finally {
+      unsubscribe()
+    }
   }
 
   /**
    * Takes the oldest queued work of the kinds asked for. A start whose card has moved on — out
    * of Ready for a delivery run, out of Spec draft for a spec run, out of Backlog and Spec review
    * for a title run — is skipped, and cancelled, rather than handed over.
+   *
+   * A spec or delivery start or resume is taken only when no spec or delivery run of its project
+   * is `running`: the select leaves such a run out, so a held-back run is never picked. Once
+   * picked, the claim takes the project's advisory lock and checks again: a claim that held it
+   * before may have taken a run since. The key is a hash of the project id, so a collision only
+   * makes two projects' claims wait on each other. No `projects` row is locked.
    */
   private async tryClaim(runnerId: string, kinds: readonly RunKind[]): Promise<Work | null> {
     for (let attempt = 0; attempt < 20; attempt++) {
@@ -177,6 +202,16 @@ export class RunnerService {
           .select(['id', 'task_id', 'kind', 'pending', 'resume_message'])
           .where('queued_at', 'is not', null)
           .where('kind', 'in', [...kinds])
+          .where(
+            sql<boolean>`(
+            runs.pending = 'cleanup' or runs.kind not in ('spec', 'delivery') or not exists (
+              select 1 from runs as active
+              join tasks as active_task on active_task.id = active.task_id
+              join tasks as own_task on own_task.id = runs.task_id
+              where active_task.project_id = own_task.project_id
+                and active.status = 'running' and active.kind in ('spec', 'delivery')
+            ))`,
+          )
           .orderBy('queued_at')
           .orderBy('created_at')
           .limit(1)
@@ -202,6 +237,27 @@ export class RunnerService {
           return { kind: 'cleanup' as const, run: { id: run.id, ...row } }
         }
 
+        const holdsProject = run.kind === 'spec' || run.kind === 'delivery'
+        if (holdsProject) {
+          const owner = await trx
+            .selectFrom('tasks')
+            .select('project_id')
+            .where('id', '=', run.task_id)
+            .executeTakeFirstOrThrow()
+          await sql`select pg_advisory_xact_lock(hashtextextended(${owner.project_id}::text, 0))`.execute(
+            trx,
+          )
+          const active = await trx
+            .selectFrom('runs')
+            .innerJoin('tasks', 'tasks.id', 'runs.task_id')
+            .select('runs.id')
+            .where('tasks.project_id', '=', owner.project_id)
+            .where('runs.status', '=', 'running')
+            .where('runs.kind', 'in', ['spec', 'delivery'])
+            .executeTakeFirst()
+          if (active !== undefined) return 'skipped' as const
+        }
+
         const claimedRun = {
           status: 'running' as const,
           runner_id: runnerId,
@@ -212,6 +268,7 @@ export class RunnerService {
         if (run.pending === 'resume') {
           // The answer or the Resume already moved the card to Running.
           await trx.updateTable('runs').set(claimedRun).where('id', '=', run.id).execute()
+          await publishSlotChange(trx, run.task_id, { wake: null })
           return {
             kind: 'resume' as const,
             run: await this.work(trx, run.id),
@@ -245,6 +302,7 @@ export class RunnerService {
           .set({ ...claimedRun, ...fixed, started_at: now })
           .where('id', '=', run.id)
           .execute()
+        await publishSlotChange(trx, run.task_id, { wake: null })
         const work = await this.work(trx, run.id)
         if (work.continues === null) return { kind: 'start' as const, run: work }
         return { kind: 'start' as const, run: work, ...(await this.inheritedFor(trx, run.id)) }
@@ -728,6 +786,11 @@ export class RunnerService {
     await publish(trx, { topic: 'task.updated', taskId: run.task_id })
   }
 
+  /** A spec or delivery run stopped being `running`: its project's waiting claims may take. */
+  private async freeSlot(trx: Transaction<Database>, runId: string, taskId: string): Promise<void> {
+    await publishSlotChange(trx, taskId, { wake: { runId } })
+  }
+
   private async apply(
     trx: Transaction<Database>,
     context: { runId: string; taskId: string; helpId?: string | null },
@@ -822,6 +885,7 @@ export class RunnerService {
         // A card the owner already moved — a Cancel — stays where it is.
         if (task.state === 'running' || task.state === 'spec_draft')
           await moveTask(trx, context.taskId, 'block')
+        await this.freeSlot(trx, context.runId, context.taskId)
         return
       }
       case 'plan_approval':
@@ -895,6 +959,7 @@ export class RunnerService {
             })
             .execute()
         }
+        await this.freeSlot(trx, context.runId, context.taskId)
         const task = await trx
           .selectFrom('tasks')
           .select('state')

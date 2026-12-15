@@ -26,6 +26,34 @@ export async function publish(
   await sql`select pg_notify(${CHANNEL}, ${JSON.stringify(message)})`.execute(db)
 }
 
+/**
+ * Tells the board that a project's run slot changed, in the caller's transaction: a spec or
+ * delivery run of the task's project stopped being `running`, or one was claimed. Every task of
+ * the project with a queued spec or delivery run gets `task.updated`, so its card refetches
+ * `waiting_for`. With `wake`, a waiting claim also wakes, as the slot is free for it to take.
+ * A path that frees a slot makes this one call.
+ */
+export async function publishSlotChange(
+  trx: Transaction<Database>,
+  taskId: string,
+  options: { wake: { runId: string } | null },
+): Promise<void> {
+  if (options.wake !== null) await publish(trx, { topic: 'run.queued', runId: options.wake.runId })
+  const waiting = await trx
+    .selectFrom('runs')
+    .innerJoin('tasks', 'tasks.id', 'runs.task_id')
+    .select('runs.task_id')
+    .distinct()
+    .where('tasks.project_id', '=', (eb) =>
+      eb.selectFrom('tasks').select('project_id').where('id', '=', taskId),
+    )
+    .where('runs.status', '=', 'queued')
+    .where('runs.queued_at', 'is not', null)
+    .where('runs.kind', 'in', ['spec', 'delivery'])
+    .execute()
+  for (const row of waiting) await publish(trx, { topic: 'task.updated', taskId: row.task_id })
+}
+
 export interface BusOptions {
   /** The first wait before reconnecting; it doubles on each failure, up to `maxDelayMs`. */
   firstDelayMs?: number
