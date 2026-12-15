@@ -178,8 +178,9 @@ not have them. The tool lists, besides Read, Grep, Glob and (planner, verifier) 
 - `save_build_report` takes two optional arrays, `tests` (0 to 100 entries) and `base_runs` (0 to 20). Each test entry is one of two kinds. A failing run is
   `{ name, command, way, failing_line, stubs?, changed_assertions? }`: `name` is the test's file
   and title (1 to 500 characters), `command` 1 to 4,000, `way` is `before_code` or `against_base`,
-  `failing_line` 1 to 2,000, and each stub is `{ file, name?, kept }` with `kept` `stubbed` or
-  `whole`. A reason is `{ name, reason, why, changed_assertions? }`, with `reason` `guards_base`,
+  `failing_line` 1 to 2,000, and each stub is `{ file, name?, kept, removed? }` with `kept` `stubbed`,
+  `whole` or `partial`; `removed` (1 to 500 characters, the code taken out of the file) is required
+  for `partial` and refused for the other two. A reason is `{ name, reason, why, changed_assertions? }`, with `reason` `guards_base`,
   `refactor` or `cannot_run` and `why` 1 to 2,000 characters. Unknown fields are rejected. Outside
   the running Build phase of a delivery run it saves nothing and answers `save_build_report belongs
 to a delivery run’s Build phase; nothing was saved.`. Each failing run is checked against the
@@ -950,11 +951,13 @@ by the test's use of its result. A load failure such as `Cannot find module` is 
 way. So the builder stubs a file the test imports that does not exist yet or that the base lacks,
 and a name the test imports that its file does not export: the stub exports the same names and does
 not do the work, and is never committed. It keeps a file or name whole only when the test does not
-test it, such as a new fixture or helper. It restores every file it put back or removed with `git checkout HEAD --
+test it, such as a new fixture or helper. A file kept at HEAD with only the tested code taken out,
+edited in place, is saved `partial`, with `removed` naming that code. It restores every file it put
+back, removed or edited in place with `git checkout HEAD --
 <file>` at once, before any further edit or commit. It then saves, with `save_build_report`, for each
 test the branch adds or changes that no entry in `<build_reports>` already proves, the test's name,
 the command, which way the run was made (`before_code` or `against_base`) and the line where it
-failed, with the `stubs` it kept whole or stubbed. A test an attempt changes is proved again in that
+failed, with the `stubs` it kept whole, stubbed or kept in part. A test an attempt changes is proved again in that
 attempt, with `changed_assertions` set when the change touched its assertions. A later attempt
 proves every such test of the branch, not only those it touches. Before it ends any attempt, the
 builder runs the against-the-base way for each test that still has no proof, and saves the test with
@@ -967,7 +970,9 @@ changes, the verifier looks for that proof in `<build_reports>`, and any Build's
 but a proof counts only for the test as that attempt left it (a later entry that sets
 `changed_assertions` limits proof to that attempt or later), and the verifier names the build
 attempt whose entry it used. An entry that shows only a load failure, or whose stubs list kept whole
-the code under test, is no proof, and neither is a test no entry names. With no proof and no
+the code under test, is no proof; a stub kept `partial` counts for a test of that file when
+`removed` names the code the test tests and the failing line meets the same rules, and is no proof
+when `removed` lacks that code or names only a precondition, and neither is a test no entry names. With no proof and no
 accepted reason the criterion fails, with evidence starting `never seen failing:`, naming the test
 and what the saved entries lack. `guards_base` is accepted only when the base's code already shows
 the behaviour, judged from the branch's files the diff leaves unchanged and the lines it removes;
