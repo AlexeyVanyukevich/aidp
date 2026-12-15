@@ -1,5 +1,5 @@
 import { Badge } from '@zellige/react'
-import type { BuildReportGroup, TestEntry } from './buildReports'
+import type { BuildReportGroup, Stub, TestEntry } from './buildReports'
 
 const PROOF = {
   before_code: { text: 'before code', tone: 'success' },
@@ -8,6 +8,13 @@ const PROOF = {
   refactor: { text: 'refactor', tone: 'neutral' },
   cannot_run: { text: 'cannot run', tone: 'warning' },
 } as const
+
+function stubText(stub: Stub): string {
+  const label =
+    stub.kept === 'stubbed' ? 'stubbed' : stub.kept === 'partial' ? 'kept in part' : 'kept whole'
+  const what = `${stub.file}${stub.name === undefined ? '' : ` ${stub.name}`}`
+  return `${label}: ${what}${stub.removed === undefined ? '' : `, removed: ${stub.removed}`}`
+}
 
 function Evidence({ entry }: { entry: TestEntry }) {
   return (
@@ -18,9 +25,7 @@ function Evidence({ entry }: { entry: TestEntry }) {
           {entry.stubs.length > 0 && (
             <ul>
               {entry.stubs.map((stub, index) => (
-                <li key={index}>
-                  {`${stub.kept === 'stubbed' ? 'stubbed' : 'kept whole'}: ${stub.file}${stub.name === undefined ? '' : ` ${stub.name}`}`}
-                </li>
+                <li key={index}>{stubText(stub)}</li>
               ))}
             </ul>
           )}

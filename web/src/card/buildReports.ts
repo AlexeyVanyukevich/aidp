@@ -3,7 +3,8 @@ import type { ArtifactView, PhaseView } from '../types'
 export interface Stub {
   file: string
   name?: string
-  kept: 'stubbed' | 'whole'
+  kept: 'stubbed' | 'whole' | 'partial'
+  removed?: string
 }
 export interface FailingRun {
   name: string
@@ -42,9 +43,12 @@ const isNum = (v: unknown): v is number => typeof v === 'number'
 
 function stubOf(v: unknown): Stub | undefined {
   if (!isRec(v) || !isStr(v.file)) return undefined
-  if (v.kept !== 'stubbed' && v.kept !== 'whole') return undefined
+  if (v.kept !== 'stubbed' && v.kept !== 'whole' && v.kept !== 'partial') return undefined
   if (v.name !== undefined && !isStr(v.name)) return undefined
-  return { file: v.file, kept: v.kept, ...(v.name === undefined ? {} : { name: v.name }) }
+  const name = v.name === undefined ? {} : { name: v.name }
+  if (v.kept !== 'partial') return { file: v.file, kept: v.kept, ...name }
+  if (!isStr(v.removed)) return undefined
+  return { file: v.file, kept: v.kept, ...name, removed: v.removed }
 }
 
 function testOf(v: unknown): TestEntry | undefined {

@@ -290,7 +290,11 @@ describe('the Build proofs section on the PR tab (AC3, AC4)', () => {
     command: 'npx vitest run a',
     way: 'before_code',
     failing_line: 'AssertionError: x',
-    stubs: [{ file: 'src/a.ts', name: 'add', kept: 'stubbed' }],
+    stubs: [
+      { file: 'src/a.ts', name: 'add', kept: 'stubbed' },
+      { file: 'src/b.ts', kept: 'whole' },
+      { file: 'src/a.ts', name: 'add', kept: 'partial', removed: 'the <wake> lines' },
+    ],
     changed_assertions: true,
   }
   const cannot = { name: 'b.test.ts', reason: 'cannot_run', why: 'no browser' }
@@ -334,6 +338,8 @@ describe('the Build proofs section on the PR tab (AC3, AC4)', () => {
     expect(proofs).toContain('<code>npx vitest run a</code>')
     expect(proofs).toContain('<code>AssertionError: x</code>')
     expect(proofs).toMatch(/<li>stubbed: src\/a\.ts add<\/li>/)
+    expect(proofs).toMatch(/<li>kept whole: src\/b\.ts<\/li>/)
+    expect(proofs).toContain('<li>kept in part: src/a.ts add, removed: the &lt;wake&gt; lines</li>')
     expect(proofs).toContain('Assertions changed')
     expect(proofs).toContain('3 runs, 0 passed, 3 failed')
     expect(proofs).toContain('<code>Tests 3 failed</code>')
