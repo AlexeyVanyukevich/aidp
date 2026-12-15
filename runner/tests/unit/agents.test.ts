@@ -231,6 +231,14 @@ describe('the spec-writer', () => {
     expect(prompt).toContain('## Open questions')
   })
 
+  it('tells the spec-writer to cite the code it describes and to re-read each citation', () => {
+    const prompt = AGENTS['spec-writer']!.prompt
+    expect(prompt).toContain('path:line')
+    expect(prompt).toContain('re-read')
+    expect(prompt).toContain('KEY:path:line')
+    expect(prompt).toMatch(/save_spec.* lists cited places missing from the checkout/)
+  })
+
   it('tells the spec-writer to write only items under Requirements and Acceptance criteria', () => {
     const prompt = AGENTS['spec-writer']?.prompt ?? ''
     expect(prompt).toContain(

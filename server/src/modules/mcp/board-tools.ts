@@ -21,11 +21,15 @@ import {
 } from '../approvals/decision-rules.js'
 import { HelpService, newestTestCommand, readSubjectFacts } from '../approvals/help.service.js'
 import type { Bus } from '../../shared/bus.js'
+import { statSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { isAbsolute, join } from 'node:path'
 import { directoriesAmong } from './worktree-paths.js'
 import { readMigrationSiblings } from '../projects/migration-siblings.js'
 import { openApproval } from '../approvals/approval.service.js'
 import { lintReply, lintText } from '../specs/spec-lint-text.js'
 import { lineDiff } from '../specs/line-diff.js'
+import { citationFindings, findCitations, lineCountOf } from '../specs/spec-citations.js'
 import { parseSpec } from '../specs/spec-parser.js'
 import { SpecRepository } from '../specs/spec.repository.js'
 import { acceptedPlanOf, answersOn, planAnswers, planNote } from '../tasks/plan-history.js'
@@ -274,6 +278,45 @@ async function worktreeOf(ctx: ToolContext): Promise<string | null> {
     .where('id', '=', ctx.runId)
     .executeTakeFirst()
   return row?.worktree_path ?? null
+}
+
+/**
+ * The line count of each distinct cited file that is a readable file in the worktree. An absolute
+ * path, one with a `..` segment, a directory and an unreadable file are left out, as not there.
+ */
+async function lineCountsOf(worktreePath: string, paths: string[]): Promise<Map<string, number>> {
+  const counts = new Map<string, number>()
+  for (const path of new Set(paths)) {
+    if (isAbsolute(path) || path.split(/[\\/]/).includes('..')) continue
+    try {
+      const full = join(worktreePath, path)
+      if (!statSync(full).isFile()) continue
+      counts.set(path, lineCountOf(await readFile(full, 'utf8')))
+    } catch {
+      // A path that is missing or unreadable is not a file.
+    }
+  }
+  return counts
+}
+
+/**
+ * What `save_spec` adds to its answer: the cited places that do not hold in the run's worktree.
+ * Empty when the run has no worktree yet or every place holds. Advisory: the spec is saved.
+ */
+async function citationBlock(ctx: ToolContext, body: string): Promise<string> {
+  const places = findCitations(body)
+  if (places.length === 0) return ''
+  const worktree = await worktreeOf(ctx)
+  if (worktree === null) return ''
+  const counts = await lineCountsOf(worktree, [...new Set(places.map((place) => place.path))])
+  const findings = citationFindings(places, (path) => counts.get(path) ?? null)
+  if (findings.length === 0) return ''
+  return [
+    '',
+    'These cited places do not hold in this run’s checkout:',
+    ...findings.map((finding) => `- \`${finding.citation.text}\`: ${finding.problem}`),
+    'Fix these and save again.',
+  ].join('\n')
 }
 
 /** The siblings of the migration a request names; undefined for any other request. */
@@ -1146,7 +1189,10 @@ function registerRunTools(server: McpServer, ctx: ToolContext): void {
           new SpecRepository(ctx.db).saveForRun(trx, ctx.taskId, ctx.runId, input.body_md),
         )
       await publish(ctx.db, { topic: 'run.event', runId: ctx.runId, taskId: ctx.taskId })
-      return reply(lintReply(saved.version, parseSpec(input.body_md)))
+      return reply(
+        lintReply(saved.version, parseSpec(input.body_md)) +
+          (await citationBlock(ctx, input.body_md)),
+      )
     },
   )
 

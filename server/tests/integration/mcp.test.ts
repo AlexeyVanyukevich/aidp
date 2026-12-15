@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -716,11 +716,30 @@ describe('request_approval', () => {
 })
 
 /** An MCP client holding a token for a running spec run in its Spec phase, the card drafting. */
-async function specSession(options: { versions?: number; phase?: 'running' | 'paused' } = {}) {
+async function specSession(
+  options: {
+    versions?: number
+    phase?: 'running' | 'paused'
+    /** A temporary directory with these files (path to content) as the run's worktree. */
+    worktree?: Record<string, string>
+    /** Directories to make in that worktree. */
+    directories?: string[]
+  } = {},
+) {
   const db = getTestDb()
   const { id: projectId } = await seedProject(db)
   const { id: taskId } = await seedTask(db, projectId, { state: 'spec_draft' })
   const versions = options.versions ?? 0
+  let worktree: string | null = null
+  if (options.worktree !== undefined) {
+    worktree = mkdtempSync(join(tmpdir(), 'aidp-spec-wt-'))
+    for (const directory of options.directories ?? [])
+      mkdirSync(join(worktree, directory), { recursive: true })
+    for (const [path, content] of Object.entries(options.worktree)) {
+      mkdirSync(join(worktree, path, '..'), { recursive: true })
+      writeFileSync(join(worktree, path), content)
+    }
+  }
   for (let version = 1; version <= versions; version++)
     await db
       .insertInto('specs')
@@ -735,6 +754,7 @@ async function specSession(options: { versions?: number; phase?: 'running' | 'pa
       spec_version: versions === 0 ? null : versions,
       status: 'running',
       started_at: new Date(),
+      worktree_path: worktree,
     })
     .returning('id')
     .executeTakeFirstOrThrow()
@@ -833,6 +853,59 @@ describe('save_spec', () => {
     const result = await saveSpec(client, 'x'.repeat(50_001))
     expect(result.isError).toBe(true)
     expect(await versions(taskId)).toEqual([])
+  })
+})
+
+/** A spec whose Context says `context`. */
+const specCiting = (context: string) => `## Context\n${context}\n${GOOD_SPEC}`
+
+describe('save_spec, citations', () => {
+  const A_TS = { 'src/a.ts': 'one\ntwo\nthree\n' }
+
+  it('answers as it does today when every cited place holds', async () => {
+    const { client } = await specSession({ worktree: A_TS })
+    const result = await saveSpec(client, specCiting('- It reads `src/a.ts:2`.'))
+    expect(text(result)).toBe('Saved v1. Lint: clean.')
+  })
+
+  it('names each cited place that does not hold, and still saves the body', async () => {
+    const { client, taskId } = await specSession({ worktree: A_TS })
+    const body = specCiting('- `src/gone.ts:1` and `src/a.ts:9`.')
+    const result = await saveSpec(client, body)
+    expect(result.isError).toBeFalsy()
+    const reply = text(result)
+    expect(reply).toMatch(/^Saved v1\./)
+    expect(reply).toContain('`src/gone.ts:1`: no such file')
+    expect(reply).toContain('`src/a.ts:9`: line out of range; the file has 3 lines')
+    expect(reply).toContain('save again')
+    expect(await versions(taskId)).toEqual([expect.objectContaining({ version: 1, body_md: body })])
+  })
+
+  it.each([
+    { name: 'an absolute path', cited: '`/etc/hosts:1`' },
+    { name: 'a path with a .. segment', cited: '`../x/y.ts:1`' },
+    { name: 'a directory', cited: '`src/lib:1`' },
+  ])('reports $name as not there', async ({ cited }) => {
+    const { client } = await specSession({ worktree: A_TS, directories: ['src/lib'] })
+    const reply = text(await saveSpec(client, specCiting(`- ${cited}.`)))
+    expect(reply).toContain(`${cited}: no such file`)
+  })
+
+  it('makes no check when the run has no worktree', async () => {
+    const { client } = await specSession()
+    const result = await saveSpec(client, specCiting('- `src/gone.ts:1`.'))
+    expect(text(result)).toBe('Saved v1. Lint: clean.')
+  })
+
+  it('follows the lint’s text with the citation block', async () => {
+    const { client } = await specSession({ worktree: A_TS })
+    const reply = text(
+      await saveSpec(client, '## Context\n- `src/gone.ts:1`\n## Requirements\n- It retries\n'),
+    )
+    expect(reply).toContain('cannot be approved yet')
+    expect(reply.indexOf('cannot be approved yet')).toBeLessThan(
+      reply.indexOf('src/gone.ts:1`: no such file'),
+    )
   })
 })
 
