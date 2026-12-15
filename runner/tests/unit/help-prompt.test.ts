@@ -306,6 +306,25 @@ describe('the first message with linked checkouts and a diff', () => {
     const question = helpPrompt({ ...work, decision: 'question', mode: 'suggest' })
     expect(question).not.toContain('<linked_projects>')
   })
+  const withDiff = {
+    path: '/r/pr.diff',
+    bytes: 120,
+    lines: 12,
+    files: [{ path: 'a.ts', first_line: 1, lines: 7 }],
+  }
+  it('puts the test output element after the changed files (AC8)', () => {
+    const text = helpPrompt(work, {
+      ...made,
+      diff: withDiff,
+      testOutput: { path: '/r/pr-test-output.txt', bytes: 300, lines: 6 },
+    })
+    const element = '<test_output path="/r/pr-test-output.txt" bytes="300" lines="6"/>'
+    expect(text).toContain(element)
+    expect(text.indexOf(element)).toBeGreaterThan(text.indexOf('</changed_files>'))
+  })
+  it('has no test output element without a recorded test output (AC8)', () => {
+    expect(helpPrompt(work, { ...made, diff: withDiff })).not.toContain('<test_output')
+  })
   it('carries the diff and the changed files with their marks (AC9)', () => {
     const text = helpPrompt(work, {
       ...made,

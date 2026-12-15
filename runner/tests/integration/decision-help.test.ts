@@ -205,7 +205,7 @@ describe('a pull request review’s checkout', () => {
     const { project, home, removals, work } = setup()
     pushBranch(project.repo)
     const made = await prepareHelpCheckout(
-      work({ source: 'pull_request', branch: 'feat/x' }),
+      work({ source: 'pull_request', branch: 'feat/x', test_output: null }),
       git,
       home,
       removals,
@@ -236,7 +236,7 @@ describe('a pull request review’s checkout', () => {
     const { home, removals, work } = setup()
     await expect(
       prepareHelpCheckout(
-        work({ source: 'pull_request', branch: 'feat/gone' }),
+        work({ source: 'pull_request', branch: 'feat/gone', test_output: null }),
         git,
         home,
         removals,
@@ -249,7 +249,7 @@ describe('a pull request review’s checkout', () => {
     const { project, home, removals, work } = setup()
     pushBranch(project.repo)
     const made = await prepareHelpCheckout(
-      work({ source: 'pull_request', branch: 'feat/x' }),
+      work({ source: 'pull_request', branch: 'feat/x', test_output: null }),
       git,
       home,
       removals,
@@ -262,6 +262,36 @@ describe('a pull request review’s checkout', () => {
       .map((line) => line.path)
     expect(paths).toContain(made.runDir)
     expect(paths).toContain(made.worktree)
+  })
+
+  it('writes pr-test-output.txt from the claim and removes it at the end (AC7)', async () => {
+    const { project, home, removals, work } = setup()
+    pushBranch(project.repo)
+    const text = 'exit code: 0\n\u001b[32m✓\u001b[39m a\nTests 1 passed\n'
+    const made = await prepareHelpCheckout(
+      work({ source: 'pull_request', branch: 'feat/x', test_output: text }),
+      git,
+      home,
+      removals,
+    )
+    const path = join(made.runDir, 'pr-test-output.txt')
+    expect(readFileSync(path, 'utf8')).toBe(text)
+    expect(made.testOutput).toEqual({ path, bytes: Buffer.byteLength(text), lines: 3 })
+    await cleanUpHelp(git, home, HELP_RUN)
+    expect(existsSync(path)).toBe(false)
+  })
+
+  it('writes no pr-test-output.txt when the claim has none (AC7)', async () => {
+    const { project, home, removals, work } = setup()
+    pushBranch(project.repo)
+    const made = await prepareHelpCheckout(
+      work({ source: 'pull_request', branch: 'feat/x', test_output: null }),
+      git,
+      home,
+      removals,
+    )
+    expect(existsSync(join(made.runDir, 'pr-test-output.txt'))).toBe(false)
+    expect(made.testOutput).toBeUndefined()
   })
 
   it('records the HEAD of a paused run’s worktree, with a commit not on origin (AC35)', async () => {
@@ -287,7 +317,7 @@ describe('a pull request review’s checkout', () => {
     const { project, home, removals, work } = setup()
     pushBranch(project.repo)
     const made = await prepareHelpCheckout(
-      work({ source: 'pull_request', branch: 'feat/x' }),
+      work({ source: 'pull_request', branch: 'feat/x', test_output: null }),
       git,
       home,
       removals,
@@ -328,7 +358,7 @@ describe('a pull request review’s checkout', () => {
     }
     expect(changed()).toBe(true)
     const made = await prepareHelpCheckout(
-      work({ source: 'pull_request', branch: 'feat/x' }),
+      work({ source: 'pull_request', branch: 'feat/x', test_output: null }),
       git,
       home,
       removals,
@@ -710,7 +740,7 @@ describe('the model of a help, by its mode', () => {
     }
     await carryHelp(
       {
-        ...work({ source: 'pull_request', branch: 'feat/x' }),
+        ...work({ source: 'pull_request', branch: 'feat/x', test_output: null }),
         mode: 'code_review',
         decision: 'pull_request',
       },

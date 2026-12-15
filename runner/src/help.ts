@@ -71,6 +71,10 @@ export function helpPrompt(work: HelpWork, checkout?: CheckoutMade): string {
         .join('\n')}\n</changed_files>`,
     )
   }
+  if (checkout?.testOutput !== undefined) {
+    const { path, bytes, lines: count } = checkout.testOutput
+    lines.push(`<test_output path="${attr(path)}" bytes="${bytes}" lines="${count}"/>`)
+  }
   const linked = checkout?.linked ?? []
   if (linked.length > 0)
     lines.push(linkedProjects(linked), 'The linked checkouts may be read and never changed.')
@@ -113,7 +117,15 @@ export interface CheckoutMade {
   linked: LinkedCheckout[]
   /** The pull request's diff, written to `pr.diff` in the run directory; a review only. */
   diff?: { path: string; bytes: number; lines: number; files: DiffSection[] }
+  /** The test output the claim carried, written to `pr-test-output.txt`; absent when none. */
+  testOutput?: { path: string; bytes: number; lines: number }
 }
+
+/** The file in a pull request review's run directory that holds the run's test output. */
+export const PR_TEST_OUTPUT = 'pr-test-output.txt'
+
+const lineCount = (text: string) =>
+  text === '' ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0)
 
 /** The file in a help's run directory that says what the help made, for its removal. */
 export const HELP_FILE = 'help.json'
@@ -184,6 +196,9 @@ export async function prepareHelpCheckout(
     const files = diffSections(diff, paths)
     const path = join(runDir, PR_DIFF)
     writeFileSync(path, diff)
+    const testText = source.test_output
+    const testPath = join(runDir, PR_TEST_OUTPUT)
+    if (typeof testText === 'string') writeFileSync(testPath, testText)
     await git.prepareDetachedRef(decision.repo_path, ref, worktree)
     await prepareLinked(git, decision.links, linked, runDir, removals)
     return {
@@ -198,9 +213,18 @@ export async function prepareHelpCheckout(
       diff: {
         path,
         bytes: Buffer.byteLength(diff),
-        lines: diff === '' ? 0 : diff.split('\n').length - (diff.endsWith('\n') ? 1 : 0),
+        lines: lineCount(diff),
         files,
       },
+      ...(typeof testText === 'string'
+        ? {
+            testOutput: {
+              path: testPath,
+              bytes: Buffer.byteLength(testText),
+              lines: lineCount(testText),
+            },
+          }
+        : {}),
     }
   }
   if (source.source === 'pr_branch') {
