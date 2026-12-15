@@ -91,6 +91,12 @@ test('a withdrawn verdict shows as a badge, with the owner’s words above the t
     .getByRole('textbox', { name: 'Changes to ask for' })
     .fill('Drop AC2: the banner is gone.')
   await panel.getByRole('button', { name: 'Send answer' }).click()
+  // The answer is in once the panel lists it as answered. Until the questions reload, the form on
+  // screen is still the answered one's, and an approval sent there is refused (AIDP-299).
+  await expect(panel.getByRole('region', { name: 'Answered' })).toContainText(
+    'Drop AC2: the banner is gone.',
+    RUN,
+  )
   // Approving is a radio like any other, sent with Send answer.
   await panel.getByRole('radio', { name: 'Approve plan' }).check()
   await panel.getByRole('button', { name: 'Send answer' }).click(RUN)
