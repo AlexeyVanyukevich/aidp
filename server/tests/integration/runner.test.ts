@@ -415,6 +415,46 @@ describe('POST /api/runner/events', () => {
     expect(run.current_phase).toBe('plan')
   })
 
+  it('stores the largest test_command event whole (AC4)', async () => {
+    const { runId, token } = await claimed()
+    const lines: string[] = []
+    let bytes = 0
+    for (let i = 0; bytes < 1_048_576; i++) {
+      const line = `\u001b[32m✓\u001b[39m tests/unit/file-${i}.test.ts \u001b[2m(${i} tests)\u001b[22m\n`
+      const room = 1_048_576 - bytes
+      const piece = line.length > room ? 'x'.repeat(room - 1) + '\n' : line
+      lines.push(piece)
+      bytes += piece.length
+    }
+    const output = `exit code: 1\n[output cut to its end]\n${lines.join('')}`
+    const outputTail = output.slice(-4_096)
+    const id = crypto.randomUUID()
+    const response = await send(token, [
+      event(
+        runId,
+        'tool_call',
+        {
+          exit_code: 1,
+          timed_out: false,
+          truncated: true,
+          passed_at: null,
+          output_tail: outputTail,
+          output,
+        },
+        { id, agent: 'runner', tool: 'test_command', target: 'npm test', status: 'error' },
+      ),
+    ])
+    expect(response.statusCode).toBeLessThan(300)
+    const stored = await getTestDb()
+      .selectFrom('events')
+      .select('payload')
+      .where('id', '=', id)
+      .executeTakeFirstOrThrow()
+    const payload = stored.payload as { output: string; output_tail: string }
+    expect(payload.output === output).toBe(true)
+    expect(payload.output_tail === outputTail).toBe(true)
+  })
+
   // Ajv's default type coercion turned a null in a `string | null` field into "" and a null
   // duration into 0; found by the first smoke run, 2026-10-18.
   it('stores the fields an event leaves null as null', async () => {
