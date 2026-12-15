@@ -13,14 +13,48 @@ describe('runTestCommand', () => {
     expect(run).toMatchObject({ exitCode, timedOut: false, output, truncated: false })
   })
 
+  interface FloodRow {
+    name: string
+    command: string
+    maxBytes?: number
+    truncated: boolean
+    startsWith?: string
+    endsWith?: string
+    atMost?: number
+  }
+  const FLOODS: FloodRow[] = [
+    {
+      name: 'keeps the head of 300,000 bytes under the default cap',
+      command: 'echo HEAD-LINE; yes line | head -c 300000',
+      truncated: false,
+      startsWith: 'HEAD-LINE',
+    },
+    {
+      name: 'keeps only the last 1 MiB of 2,000,000 bytes',
+      command: 'yes line | head -c 2000000; echo THE-END',
+      truncated: true,
+      endsWith: 'THE-END\n',
+      atMost: 1_048_576,
+    },
+    {
+      name: 'an explicit maxBytes wins',
+      command: 'yes line | head -c 5000',
+      maxBytes: 1_000,
+      truncated: true,
+      atMost: 1_000,
+    },
+  ]
   // Review Focus 5: megabytes of output keep only their tail.
-  it('keeps only the last 64 KiB of a flood of output', async () => {
-    const run = await runTestCommand('yes line | head -c 1000000; echo THE-END', tmpdir(), {
+  it.each(FLOODS)('$name', async (row) => {
+    const run = await runTestCommand(row.command, tmpdir(), {
       timeoutMs: 30_000,
+      ...(row.maxBytes === undefined ? {} : { maxBytes: row.maxBytes }),
     })
-    expect(run.truncated).toBe(true)
-    expect(Buffer.byteLength(run.output)).toBeLessThanOrEqual(65_536)
-    expect(run.output.endsWith('THE-END\n')).toBe(true)
+    expect(run.truncated).toBe(row.truncated)
+    if (row.startsWith !== undefined) expect(run.output.startsWith(row.startsWith)).toBe(true)
+    if (row.endsWith !== undefined) expect(run.output.endsWith(row.endsWith)).toBe(true)
+    if (row.atMost !== undefined)
+      expect(Buffer.byteLength(run.output)).toBeLessThanOrEqual(row.atMost)
   })
 
   // Review Focus 5: a command that never ends is stopped, with everything it ran.

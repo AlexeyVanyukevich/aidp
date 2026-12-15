@@ -23,7 +23,7 @@ export async function runTestCommand(
   cwd: string,
   options: { timeoutMs: number; maxBytes?: number; env?: Record<string, string> },
 ): Promise<TestRun> {
-  const maxBytes = options.maxBytes ?? 65_536
+  const maxBytes = options.maxBytes ?? 1_048_576
   const started = Date.now()
   let home: string
   try {
@@ -45,12 +45,16 @@ export async function runTestCommand(
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     })
-    let buffer = Buffer.alloc(0)
+    // Chunks are queued and the oldest dropped once the rest alone fill the cap, so a chunk
+    // costs nothing in proportion to what is kept; the queue is joined once, at close.
+    const chunks: Buffer[] = []
+    let kept = 0
     let truncated = false
     const keep = (chunk: Buffer) => {
-      buffer = Buffer.concat([buffer, chunk])
-      if (buffer.length > maxBytes) {
-        buffer = buffer.subarray(buffer.length - maxBytes)
+      chunks.push(chunk)
+      kept += chunk.length
+      while (chunks.length > 1 && kept - chunks[0]!.length >= maxBytes) {
+        kept -= chunks.shift()!.length
         truncated = true
       }
     }
@@ -79,6 +83,11 @@ export async function runTestCommand(
         // A directory that cannot be removed does not change what the command did.
       }
       // A cut may land inside a multi-byte character; drop the broken start rather than show it.
+      let buffer = Buffer.concat(chunks)
+      if (buffer.length > maxBytes) {
+        buffer = buffer.subarray(buffer.length - maxBytes)
+        truncated = true
+      }
       const output = buffer.toString('utf8').replace(/^�+/, '')
       resolve({
         exitCode: timedOut ? null : code,
