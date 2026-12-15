@@ -934,7 +934,7 @@ inside a suite it runs, once the branch's files show the test exists, whether or
 changes it; the verifier reads which suites ran from the step lines in the test output
 (`./run check:all` runs the server, runner and web suites and the browser journeys in
 `tests/ui/`). A suite whose step line is in neither `<test_output>` nor `test-output.txt` counts
-as not run, because the runner keeps only the last 64 KiB of the output. The verifier runs a test
+as not run, because the runner keeps only the last 1 MiB (1,048,576 bytes) of the output. The verifier runs a test
 itself only when its suite did not run or the output shows it failing or flaky, and then only
 that test, citing the command and the output lines; a green command is never evidence for a test
 it does not run. A test it must run and cannot gets fail, with evidence starting `not run:`. Its
@@ -1407,15 +1407,14 @@ blocker or an outside finding. That function is unchanged.
 
 For a `pull_request` help `get_decision` also returns `test_output`, read from the newest
 (`ts`, then `id`, descending) runner `test_command` event of the pull request's run:
-`{ command, exit_code, timed_out, truncated, text }`. `command` is the event's target; the three
-flags are the payload's, or null where it lacks one; `text` is the payload's `output`, whole. An
-event with no `output` (a run from before the field) gets the line `[the board kept only the last
-4,096 characters of this run's test output]`, a newline, and then `output_tail`. A run with no
-such event gets `test_output` null and `test_output_missing`, "The board holds no test command run
-for this pull request's run."; the key is absent otherwise. The helper saves a `test` finding for
-a suite the text shows skipped, empty or missing that the Verify report or plan relies on, and
-for Verify evidence the text does not show passing; a suite cut from the text (`truncated`, or
-the fallback line) goes under `unsure`.
+`{ command, exit_code, timed_out, truncated }`, with no text field. `command` is the event's
+target; the three flags are the payload's, or null where it lacks one. `test_output` holds the
+command and its flags; the text is in the file the first message names (`pr-test-output.txt`,
+below). A run with no such event gets `test_output` null and `test_output_missing`, "The board
+holds no test command run for this pull request's run."; the key is absent otherwise. The helper
+saves a `test` finding for a suite the file shows skipped, empty or missing that the Verify report
+or plan relies on, and for Verify evidence the file does not show passing; a suite cut from the
+file (`truncated`, or the file's first line being the 4,096-character line) goes under `unsure`.
 
 **`next_step`.** A `code_review` also saves `next_step` (`merge`, `merge_and_file`,
 `fix_by_hand`, `rerun_keep`, `rerun_again`) and `reasoning`. `merge_and_file` is refused with a
@@ -1544,18 +1543,27 @@ could not be made: the branch `<branch>` is not on origin" when the branch is go
 helper starts, the runner writes the whole of `git diff --no-renames origin/<base>...origin/<branch>`
 to `pr.diff` in the help's run directory, uncut. Both that diff and the `--name-only` one that
 names its sections run with `--no-color --no-ext-diff --no-textconv`, so the owner's git config
-cannot colour, replace or convert the text. The first message carries
+cannot colour, replace or convert the text. The claim's `pull_request` checkout also carries
+`test_output`, picked by the server from the same event as `get_decision`'s: the event's `output`
+whole, or, for an event with no `output` (a run from before the field), the line `[the board kept
+only the last 4,096 characters of this run's test output]`, a newline, and `output_tail`; null when
+the run has no `test_command` event. When it is a string, the runner writes it unchanged to
+`pr-test-output.txt` beside `pr.diff`, and the first message carries
+`<test_output path bytes lines/>` after `</changed_files>`; with null, no file and no element. The
+first message carries
 `<diff path bytes lines/>` and a `<changed_files>` element with one `<file path first_line lines/>`
 per changed file, in the diff's order (`first_line` is the line of `pr.diff` where its section
 begins); a lockfile or a generated file (`.min.js`, `.min.css`, `.map`) carries `skip="lockfile"` or
 `skip="generated"`. The helper reads the diff section by section in parts of at most 1,000 lines,
 skips marked files, which the board lists itself, and lists under `unsure` every file it read in
-part or did not read, by directory and count when they are too many to name. A failed fetch or
+part or did not read, by directory and count when they are too many to name. It reads
+`pr-test-output.txt` the same way, with Read in parts of at most 1,000 lines or with Grep for step
+lines and suite tallies. A failed fetch or
 worktree add fails the
 help with "the help's checkout could not be made: …". The guard lets the helper read inside its
 working directory and inside the linked checkouts of its `linked.json`, and Read and Grep exactly
-the file `pr.diff` in its `BOARD_RUN_DIR`; every other path in the run directory stays refused, and
-no other phase may read `pr.diff`.
+the files `pr.diff` and `pr-test-output.txt` in its `BOARD_RUN_DIR`; every other path in the run
+directory stays refused, and no other phase may read either file.
 
 ### What the Verify handoff cuts
 
@@ -1569,7 +1577,7 @@ begins at line <L> of <path of verify.diff>]`. L is one more than the number of 
 kept text, the line holding the first character left out; a line break goes before the marker only
 when the kept text does not already end with one.
 
-The runner writes the text it builds from the test command, `exit code: …` and the 64 KiB tail
+The runner writes the text it builds from the test command, `exit code: …` and the 1 MiB (1,048,576 bytes) tail
 `runTestCommand` keeps, to `test-output.txt` in the run directory. `<test_output>` keeps the head,
 which is the first line and, when the second line is `[output cut to its end]`, that line too,
 then the last 20,000 characters of the rest, with the marker `[test output cut: <N> earlier
@@ -1894,7 +1902,7 @@ result. The same applies when the test command runs inside a Verify started afre
 The event's payload holds `exit_code`, `timed_out`, `truncated`, `output_tail` (the output's last
 4,096 characters) and `output`: the whole text the runner writes to `test-output.txt` in that call
 (the `exit code:` line, a `[output cut to its end]` line when cut, then the output the runner
-kept, at most 65,536 bytes), and `passed_at`: the commit the run was given in
+kept, at most 1,048,576 bytes), and `passed_at`: the commit the run was given in
 `BOARD_TESTS_PASSED_AT`, or null.
 
 Each time the command exits 0 without timing out, the runner writes the worktree's HEAD at that
