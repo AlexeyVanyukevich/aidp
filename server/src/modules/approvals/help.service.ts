@@ -69,7 +69,10 @@ export const TAIL_ONLY_LINE =
  * (R5), or null when the run has none. The text is the event's `output`, or, for an event
  * without one, the line saying only the tail was kept and then `output_tail`.
  */
-export async function newestTestCommand(db: Kysely<Database> | Transaction<Database>, runId: string) {
+export async function newestTestCommand(
+  db: Kysely<Database> | Transaction<Database>,
+  runId: string,
+) {
   const event = await db
     .selectFrom('events')
     .select(['target', 'payload'])
