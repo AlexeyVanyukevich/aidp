@@ -1828,17 +1828,32 @@ describe('one run at a time in a project', () => {
 
   it('returns at once on a message sent between the first attempt and the wait', async () => {
     const { running, queued } = await projectA()
+    const svc = service()
+    const internals = svc as unknown as {
+      tryClaim: (runnerId: string, kinds: readonly string[]) => Promise<unknown>
+    }
+    const original = internals.tryClaim.bind(svc)
+    let calls = 0
+    internals.tryClaim = async (runnerId, kinds) => {
+      const result = await original(runnerId, kinds)
+      if (++calls === 1) {
+        // After the first attempt found nothing and before the wait: free the project, publish,
+        // and let the message be delivered, so only a claim already subscribed has kept it.
+        await db()
+          .updateTable('runs')
+          .set({ status: 'blocked' })
+          .where('id', '=', running.runId)
+          .execute()
+        const delivered = app.bus.next('run.queued', 5_000)
+        await publish(db(), { topic: 'run.queued', runId: running.runId })
+        await delivered
+      }
+      return result
+    }
     const started = Date.now()
-    const pending = service().claim('r1', 30_000, MAIN)
-    // The claim subscribed before its first attempt, so this message is kept.
-    await db()
-      .updateTable('runs')
-      .set({ status: 'blocked' })
-      .where('id', '=', running.runId)
-      .execute()
-    await publish(db(), { topic: 'run.queued', runId: running.runId })
-    expect(await pending).toMatchObject({ run: { id: queued[0]!.runId } })
-    expect(Date.now() - started).toBeLessThan(10_000)
+    const claimed = await svc.claim('r1', 5_000, MAIN)
+    expect(claimed).toMatchObject({ run: { id: queued[0]!.runId } })
+    expect(Date.now() - started).toBeLessThan(3_000)
   })
 
   it('holds back no cleanup and no title run, and a running title run holds nothing', async () => {
