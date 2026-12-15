@@ -2507,6 +2507,12 @@ describe('the tests stage on the current base', () => {
         truncated: false,
         head: 'exit code: 0\n',
       },
+      {
+        name: 'AC3: 300,000 characters, not cut',
+        output: `${'x'.repeat(299_999)}\n`,
+        truncated: false,
+        head: 'exit code: 0\n',
+      },
     ]
     it.each(OUTPUT_ROWS)('$name: the event carries the text of test-output.txt', async (row) => {
       const h = withPlan(
@@ -2522,6 +2528,7 @@ describe('the tests stage on the current base', () => {
       expect(payload.output).toBe(text(h, 'test-output.txt'))
       expect(payload.output?.startsWith(row.head)).toBe(true)
       expect(payload.output_tail).toBe(row.output.slice(-4_096))
+      expect(payload.output).toBe(`${row.head}${row.output}`)
     })
 
     it('AC11: puts the diff line between the tested line and the report', async () => {
