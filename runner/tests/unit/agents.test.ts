@@ -316,7 +316,7 @@ const VERIFIER_TEST_RULES: { rule: string; clause: string }[] = [
     clause:
       'Tests whose suite is unchanged are not named as flaky, since that round did not run them',
   },
-  { rule: 'why a step line may be cut', clause: 'the runner keeps only the last 64 KiB' },
+  { rule: 'why a step line may be cut', clause: 'the runner keeps only the last 1 MiB' },
   {
     rule: 'a test is run only when its suite did not run or it failed or flaked',
     clause:
@@ -1204,24 +1204,38 @@ describe('the helper’s instructions for a pull request review', () => {
       name: 'it groups a list too long to fit',
       words: 'name each directory and how many of its files instead',
     },
-    { name: 'it reads test_output', words: 'Read test_output from get_decision' },
+    {
+      name: 'it takes the command and flags from test_output',
+      words:
+        'take the command, exit_code, timed_out and truncated from the test_output that get_decision gives',
+    },
+    {
+      name: 'it reads the text from the file the element names',
+      words: 'read the test output’s text from the file the <test_output> element names',
+    },
+    {
+      name: 'it reads that file in parts or with Grep',
+      words:
+        'Read that file with Read in parts of at most 1,000 lines, using offset and limit, or find step lines and suite tallies in it with Grep',
+    },
     {
       name: 'a skipped or missing suite is a test finding',
       words:
-        'shows skipped, empty or missing a suite or test that the Verify report or the plan relies on',
+        'the file shows skipped, empty or missing a suite or test that the Verify report or the plan relies on',
     },
     {
       name: 'evidence not shown passing is a test finding',
-      words: 'cites as evidence a test the text does not show passing',
+      words: 'cites as evidence a test the file does not show passing',
     },
     {
       name: 'a cut suite goes under unsure',
       words:
-        'when truncated is true, or the text begins with the line saying the board kept only the last 4,096 characters, a suite or test whose lines are not in the text goes under unsure and never into a test finding, even when the Verify report cites it',
+        'when truncated is true, or the file’s first line is the one saying the board kept only the last 4,096 characters, a suite or test whose lines are not in the file goes under unsure and never into a test finding, even when the Verify report cites it',
     },
     {
       name: 'a null test_output goes under unsure',
-      words: 'When test_output is null, say so under unsure.',
+      words:
+        'When test_output is null, or the first message has no <test_output> element, say so under unsure.',
     },
     {
       name: 'it says when every file was read whole',
@@ -1230,6 +1244,12 @@ describe('the helper’s instructions for a pull request review', () => {
   ]
   it.each(rows)('$name', ({ words }) => {
     expect(prompt).toContain(words)
+  })
+
+  it('never says get_decision gives the test output’s text', () => {
+    expect(prompt).not.toContain('Read test_output from get_decision')
+    expect(prompt).not.toContain('its text shows')
+    expect(prompt).not.toContain('the text does not show passing')
   })
 
   it('states the truncation exception after both test finding cases', () => {
