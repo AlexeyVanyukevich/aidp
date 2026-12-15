@@ -182,6 +182,36 @@ const MALFORMED: Malformed[] = [
   { name: 'data a string', data: 'text', tests: [], base_runs: [] },
 ]
 
+interface StubRow {
+  name: string
+  stub: Record<string, unknown>
+  /** What stubOf keeps, or undefined when it drops the stub. */
+  kept?: Record<string, unknown>
+}
+const STUB_ROWS: StubRow[] = [
+  {
+    name: 'stubbed',
+    stub: { file: 'src/a.ts', name: 'add', kept: 'stubbed' },
+    kept: { file: 'src/a.ts', name: 'add', kept: 'stubbed' },
+  },
+  {
+    name: 'whole',
+    stub: { file: 'src/a.ts', kept: 'whole' },
+    kept: { file: 'src/a.ts', kept: 'whole' },
+  },
+  {
+    name: 'partial with removed',
+    stub: { file: 'src/a.ts', name: 'add', kept: 'partial', removed: 'the wake-up lines' },
+    kept: { file: 'src/a.ts', name: 'add', kept: 'partial', removed: 'the wake-up lines' },
+  },
+  { name: 'partial without removed', stub: { file: 'src/a.ts', kept: 'partial' } },
+  {
+    name: 'partial with a numeric removed',
+    stub: { file: 'src/a.ts', kept: 'partial', removed: 1 },
+  },
+  { name: 'an unknown kept', stub: { file: 'src/a.ts', kept: 'maybe' } },
+]
+
 describe('buildReportGroups malformed entries', () => {
   it.each(MALFORMED)('$name', ({ data, tests, base_runs }) => {
     const groups = buildReportGroups(
@@ -199,6 +229,15 @@ describe('buildReportGroups malformed entries', () => {
     expect(t && 'stubs' in t ? t.stubs : undefined).toEqual([
       { file: 'b.ts', kept: 'whole', name: 'n' },
     ])
+  })
+
+  it.each(STUB_ROWS)('stubOf: $name', ({ stub, kept }) => {
+    const g = buildReportGroups(
+      [phase('p1', 1)],
+      [artifact('a1', 'p1', { tests: [{ ...fail('t'), stubs: [stub] }] })],
+    )[0]
+    const t = g?.tests[0]
+    expect(t && 'stubs' in t ? t.stubs : undefined).toEqual(kept === undefined ? [] : [kept])
   })
 
   it('counts changed_assertions only when true', () => {
