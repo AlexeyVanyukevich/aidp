@@ -15,6 +15,7 @@ import {
 } from '@zellige/react'
 import { api, ApiError } from '../api'
 import { useAnnouncer } from '../announce'
+import { waitingLine } from './waiting'
 import { columns, LABELS, stepPatch } from '../board/columns'
 import { isConflict } from '../errors'
 import { Loaded } from '../Loaded'
@@ -102,6 +103,17 @@ export function CardDrawer() {
     seenProposals.current = new Set(proposals.data.map((p) => p.id))
     if (fresh.length > 0) setMessage(fresh.map((p) => `New proposal: ${p.title}.`).join(' '))
   }, [proposals.data, setMessage])
+  // The waiting line is announced when it appears or its key changes while the card is open.
+  const waitingText = waitingLine(task.data?.waiting_for ?? null)
+  const seenWaiting = useRef<{ text: string | null } | undefined>(undefined)
+  useEffect(() => {
+    if (task.data === undefined) return
+    const before = seenWaiting.current
+    seenWaiting.current = { text: waitingText }
+    if (before !== undefined && waitingText !== null && before.text !== waitingText) {
+      setMessage(waitingText)
+    }
+  }, [task.data, waitingText, setMessage])
   const helps = useQuery({
     queryKey: ['helps', taskId],
     queryFn: () => api.helps(taskId),
@@ -485,6 +497,7 @@ export function CardDrawer() {
               <p className="state-line" ref={stateLine} tabIndex={-1}>
                 {t.key} · {LABELS[t.state]}
               </p>
+              {waitingText !== null && <p className="waiting-line">{waitingText}</p>}
               {t.state === 'blocked' && t.block !== null && (
                 <div className="block-reason">
                   <p>{blockText(t.block)}</p>

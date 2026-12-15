@@ -79,6 +79,8 @@ export interface TaskView {
   title_suggestion: TitleSuggestion | null
   /** The task's latest rephrase run; null before any. */
   rephrase: RephraseView | null
+  /** The task whose run in the same project holds this task's queued run back; null otherwise. */
+  waiting_for: { key: string } | null
 }
 export interface RephraseView {
   status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
