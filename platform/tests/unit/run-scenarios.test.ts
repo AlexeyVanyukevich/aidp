@@ -36,66 +36,6 @@ async function scenario(argv: string[], o: Partial<WorldOptions> = {}) {
 }
 
 describe('check:all', () => {
-  interface Row {
-    name: string
-    statuses: Record<string, number>
-    exit: number
-    /** The commands run, in order. */
-    lines: string[]
-    journeys: boolean
-  }
-  const ROWS: Row[] = [
-    {
-      name: 'a check that fails with 3 runs no journeys and prints no block',
-      statuses: { 'npx prettier --check .': 3 },
-      exit: 3,
-      lines: CHECK.slice(0, 6),
-      journeys: false,
-    },
-    {
-      name: 'a check whose first command fails and whose last would succeed still fails',
-      statuses: { 'platform: npx tsc --noEmit': 1 },
-      exit: 1,
-      lines: CHECK.slice(0, 1),
-      journeys: false,
-    },
-    {
-      name: 'a failing suite fails the check before the journeys',
-      statuses: { 'npm run --workspace runner test': 1 },
-      exit: 1,
-      lines: CHECK.slice(0, 9),
-      journeys: false,
-    },
-    {
-      name: 'journeys that fail with 2 print the block and exit 2',
-      statuses: { [PLAYWRIGHT]: 2 },
-      exit: 2,
-      lines: [...CHECK, PLAYWRIGHT, FLAKY],
-      journeys: true,
-    },
-    {
-      name: 'journeys that pass print the block and exit 0',
-      statuses: {},
-      exit: 0,
-      lines: [...CHECK, PLAYWRIGHT, FLAKY],
-      journeys: true,
-    },
-    {
-      name: "the flaky block's own status changes nothing",
-      statuses: { [FLAKY]: 5 },
-      exit: 0,
-      lines: [...CHECK, PLAYWRIGHT, FLAKY],
-      journeys: true,
-    },
-  ]
-
-  it.each(ROWS)('$name', async ({ statuses, exit, lines, journeys }) => {
-    const { w, code, lines: ran } = await scenario(['check:all'], { statuses })
-    expect(code).toBe(exit)
-    expect(ran).toEqual(lines)
-    expect(w.out.includes(`→ ${JOURNEYS}`)).toBe(journeys)
-  })
-
   it('stops before anything when Chromium cannot start', async () => {
     const { died, lines } = await scenario(['check:all'], { node: 1 })
     expect(died).toMatchObject({
@@ -103,6 +43,357 @@ describe('check:all', () => {
       hint: 'Install it:  npx playwright install chromium',
     })
     expect(lines).toEqual([])
+  })
+})
+
+/** Every line printed, in order, whatever wrote it. */
+const printed = (w: World): string[] =>
+  w.out.flatMap((text) => text.split('\n')).filter((line) => line !== '')
+const count = (lines: string[], line: string) => lines.filter((l) => l === line).length
+
+// d8260fe: every step runs whatever the earlier ones returned, and a failed run ends with one
+// Failed steps block and the first failed step's code.
+describe('the check steps keep going', () => {
+  interface Row {
+    name: string
+    argv: string[]
+    statuses: Record<string, number>
+    exit: number
+    /** The commands run, in order. */
+    lines: string[]
+    printed: string[]
+    absent: string[]
+  }
+  const ROWS: Row[] = [
+    {
+      name: 'a failing server suite does not stop the runner and web suites',
+      argv: ['test'],
+      statuses: { 'npm run --workspace server test': 4 },
+      exit: 4,
+      lines: CHECK.slice(6),
+      printed: ['- Server suite: exit 4'],
+      absent: [],
+    },
+    {
+      name: 'a failing lint does not stop formatting and the suites',
+      argv: ['check'],
+      statuses: { 'web: npx oxlint --deny-warnings': 1 },
+      exit: 1,
+      lines: CHECK,
+      printed: ['- Lint: exit 1'],
+      absent: ['✓ Everything is clean'],
+    },
+    {
+      name: 'a failing server type check does not stop the other type checks',
+      argv: ['check'],
+      statuses: { 'server: npx tsc --noEmit': 1 },
+      exit: 1,
+      lines: CHECK,
+      printed: ['- Types (server): exit 1'],
+      absent: ['✓ Everything is clean'],
+    },
+    {
+      name: 'a failing lint still runs the journeys and the flaky script',
+      argv: ['check:all'],
+      statuses: { 'web: npx oxlint --deny-warnings': 1, [PLAYWRIGHT]: 2 },
+      exit: 1,
+      lines: [...CHECK, PLAYWRIGHT, FLAKY],
+      printed: ['- Lint: exit 1', `- ${JOURNEYS}: exit 2`],
+      absent: [],
+    },
+    {
+      name: "only the journeys failing exits with the journeys' code",
+      argv: ['check:all'],
+      statuses: { [PLAYWRIGHT]: 2 },
+      exit: 2,
+      lines: [...CHECK, PLAYWRIGHT, FLAKY],
+      printed: [`- ${JOURNEYS}: exit 2`, '✓ Everything is clean'],
+      absent: [],
+    },
+    {
+      name: 'a check where everything passes is clean',
+      argv: ['check'],
+      statuses: {},
+      exit: 0,
+      lines: CHECK,
+      printed: ['✓ Everything is clean'],
+      absent: ['Failed steps:'],
+    },
+    {
+      name: 'check:all where everything passes is clean',
+      argv: ['check:all'],
+      statuses: {},
+      exit: 0,
+      lines: [...CHECK, PLAYWRIGHT, FLAKY],
+      printed: ['✓ Everything is clean'],
+      absent: ['Failed steps:'],
+    },
+    {
+      name: "the flaky block's own status changes nothing",
+      argv: ['check:all'],
+      statuses: { [FLAKY]: 5 },
+      exit: 0,
+      lines: [...CHECK, PLAYWRIGHT, FLAKY],
+      printed: [],
+      absent: ['Failed steps:'],
+    },
+  ]
+
+  it.each(ROWS)('$name', async ({ argv, statuses, exit, lines, printed: shown, absent }) => {
+    const { w, code, lines: ran } = await scenario(argv, { statuses })
+    expect(code).toBe(exit)
+    expect(ran).toEqual(lines)
+    const out = printed(w)
+    for (const line of shown) expect(out, line).toContain(line)
+    for (const line of absent) expect(out, line).not.toContain(line)
+  })
+
+  it("streams a step's output before the next step, and prints each step's line once", async () => {
+    const { w } = await scenario(['check'], {
+      statuses: { 'server: npx tsc --noEmit': 1 },
+      output: { 'server: npx tsc --noEmit': ['TYPES-OUT'] },
+    })
+    const out = printed(w)
+    const before = out.slice(0, out.indexOf('Failed steps:'))
+    let last = -1
+    for (const line of [
+      'TYPES-OUT',
+      '→ Lint',
+      '→ Formatting',
+      '→ Platform suite',
+      '→ Server suite',
+      '→ Runner suite',
+      '→ Web suite',
+    ]) {
+      expect(count(before, line), line).toBe(1)
+      expect(before.indexOf(line), line).toBeGreaterThan(last)
+      last = before.indexOf(line)
+    }
+  })
+
+  it('ends with one Failed steps block, the last 30 lines of each failed step, in run order', async () => {
+    const forty = Array.from({ length: 40 }, (_, i) => `L${String(i + 1).padStart(2, '0')}`)
+    const { w, code } = await scenario(['check:all'], {
+      statuses: { 'web: npx oxlint --deny-warnings': 1, [PLAYWRIGHT]: 2 },
+      output: { 'web: npx oxlint --deny-warnings': forty },
+    })
+    expect(code).toBe(1)
+    const out = printed(w)
+    expect(count(out, 'Failed steps:')).toBe(1)
+    const block = out.slice(out.indexOf('Failed steps:'))
+    const lint = block.indexOf('- Lint: exit 1')
+    const journeys = block.indexOf(`- ${JOURNEYS}: exit 2`)
+    expect(lint).toBe(1)
+    expect(journeys).toBeGreaterThan(lint)
+    expect(block.slice(lint + 1, journeys)).toEqual(forty.slice(10))
+    // The block is the last thing printed, after the flaky script ran.
+    expect(block.slice(journeys + 1)).toEqual([])
+    expect(w.commands.at(-1)?.line).toBe(FLAKY)
+  })
+})
+
+// 0e6e974: with BOARD_TESTS_PASSED_AT set, only the steps the paths changed since then reach.
+describe('the check steps limited to what changed since a passing commit', () => {
+  const SHA = 'a'.repeat(40)
+  type Step =
+    | 'Types (platform)'
+    | 'Types (server)'
+    | 'Types (runner)'
+    | 'Types (web)'
+    | 'Lint'
+    | 'Formatting'
+    | 'Platform suite'
+    | 'Server suite'
+    | 'Runner suite'
+    | 'Web suite'
+    | typeof JOURNEYS
+  /** Each step, in run order, with its command. */
+  const STEPS: [Step, string][] = [
+    ['Types (platform)', 'platform: npx tsc --noEmit'],
+    ['Types (server)', 'server: npx tsc --noEmit'],
+    ['Types (runner)', 'runner: npx tsc --noEmit'],
+    ['Types (web)', 'web: npx tsc --noEmit'],
+    ['Lint', 'web: npx oxlint --deny-warnings'],
+    ['Formatting', 'npx prettier --check .'],
+    ['Platform suite', 'npm run --workspace platform test'],
+    ['Server suite', 'npm run --workspace server test'],
+    ['Runner suite', 'npm run --workspace runner test'],
+    ['Web suite', 'npm run --workspace web test'],
+    [JOURNEYS, PLAYWRIGHT],
+  ]
+  const ALL = STEPS.map(([step]) => step)
+  /** The line a step prints, or its group's header. */
+  const header = (step: Step) => (step.startsWith('Types') ? '→ Types' : `→ ${step}`)
+  const since = (paths: string[], extra: Partial<WorldOptions> = {}) => ({
+    env: { BOARD_TESTS_PASSED_AT: SHA },
+    asks: {
+      [`git diff --name-only --no-renames ${SHA} HEAD`]: { status: 0, stdout: paths.join('\n') },
+    },
+    ...extra,
+  })
+
+  interface Row {
+    name: string
+    changed: string[]
+    runs: Step[]
+    /** Set when everything runs because of this line. */
+    everything?: string
+  }
+  const ROWS: Row[] = [
+    { name: 'only docs/architecture.md', changed: ['docs/architecture.md'], runs: ['Formatting'] },
+    { name: 'only README.md', changed: ['README.md'], runs: ['Formatting'] },
+    {
+      name: 'only a .md under .claude',
+      changed: ['.claude/skills/gate-review/SKILL.md'],
+      runs: ALL,
+      everything:
+        'Checking everything: .claude/skills/gate-review/SKILL.md is outside the path map',
+    },
+    {
+      name: 'only a runner test',
+      changed: ['runner/tests/unit/x.test.ts'],
+      runs: ['Types (runner)', 'Runner suite', 'Formatting'],
+    },
+    {
+      name: 'only runner code',
+      changed: ['runner/src/delivery.ts'],
+      runs: ['Types (runner)', 'Runner suite', 'Formatting', JOURNEYS],
+    },
+    {
+      name: 'only server code',
+      changed: ['server/src/app.ts'],
+      runs: [
+        'Types (server)',
+        'Server suite',
+        'Types (runner)',
+        'Runner suite',
+        'Formatting',
+        JOURNEYS,
+      ],
+    },
+    {
+      name: 'only platform code, which server and runner import',
+      changed: ['platform/src/index.ts'],
+      runs: [
+        'Types (platform)',
+        'Platform suite',
+        'Types (server)',
+        'Server suite',
+        'Types (runner)',
+        'Runner suite',
+        'Formatting',
+        JOURNEYS,
+      ],
+    },
+    {
+      name: 'only a platform test',
+      changed: ['platform/tests/unit/x.test.ts'],
+      runs: [
+        'Types (platform)',
+        'Platform suite',
+        'Types (server)',
+        'Server suite',
+        'Types (runner)',
+        'Runner suite',
+        'Formatting',
+      ],
+    },
+    {
+      name: 'only a web test',
+      changed: ['web/tests/x.test.ts'],
+      runs: ['Types (web)', 'Lint', 'Web suite', 'Formatting'],
+    },
+    { name: 'only a journey', changed: ['tests/ui/a.spec.ts'], runs: [JOURNEYS, 'Formatting'] },
+    {
+      name: 'a doc and the lockfile',
+      changed: ['docs/a.md', 'package-lock.json'],
+      runs: ALL,
+      everything: 'Checking everything: package-lock.json is outside the path map',
+    },
+    { name: 'no changed path', changed: [], runs: [] },
+  ]
+
+  it.each(ROWS)('check:all with $name', async ({ changed, runs, everything }) => {
+    const { w, code, lines: ran } = await scenario(['check:all'], since(changed))
+    expect(code).toBe(0)
+    expect(ran.filter((line) => line !== FLAKY)).toEqual(
+      STEPS.filter(([step]) => runs.includes(step)).map(([, line]) => line),
+    )
+    expect(ran.includes(FLAKY)).toBe(runs.includes(JOURNEYS))
+    const out = printed(w)
+    expect(out.filter((line) => line.startsWith('Checking'))).toEqual([
+      everything ?? `Checking only what changed since ${SHA}`,
+    ])
+    for (const step of ALL) {
+      const unchanged = `${step}: unchanged since ${SHA}, passed there`
+      if (runs.includes(step)) {
+        expect(count(out, unchanged), step).toBe(0)
+        expect(count(out, header(step)), header(step)).toBe(1)
+      } else {
+        expect(count(out, unchanged), step).toBe(1)
+        const shared = ALL.some((o) => o !== step && runs.includes(o) && header(o) === header(step))
+        if (!shared) expect(count(out, header(step)), header(step)).toBe(0)
+      }
+    }
+    expect(out.includes('→ Types')).toBe(runs.some((s) => s.startsWith('Types')))
+    expect(out.includes('→ Tests')).toBe(runs.some((s) => s.endsWith('suite')))
+  })
+
+  it('names a commit the repository lacks and runs every step', async () => {
+    const { w, lines: ran } = await scenario(
+      ['check:all'],
+      since(['docs/a.md'], {
+        asks: { [`git cat-file -e ${SHA}^{commit}`]: { status: 128, stdout: '' } },
+      }),
+    )
+    expect(count(printed(w), `Checking everything: commit ${SHA} is not in this repository`)).toBe(
+      1,
+    )
+    expect(ran).toEqual([...CHECK, PLAYWRIGHT, FLAKY])
+  })
+
+  it.each([{ value: undefined }, { value: '' }])(
+    'runs every step and prints no new line when the variable is $value',
+    async ({ value }) => {
+      const env = value === undefined ? {} : { BOARD_TESTS_PASSED_AT: value }
+      const { w, lines: ran } = await scenario(['check:all'], { env })
+      expect(ran).toEqual([...CHECK, PLAYWRIGHT, FLAKY])
+      const out = printed(w).join('\n')
+      expect(out).not.toContain('unchanged since')
+      expect(out).not.toContain('Checking')
+      expect(w.asked.some((line) => line.startsWith('git '))).toBe(false)
+    },
+  )
+
+  it('limits test on its own to the suites', async () => {
+    const { w, lines: ran } = await scenario(['test'], since(['docs/architecture.md']))
+    expect(ran).toEqual([])
+    const out = printed(w)
+    for (const s of ['Platform suite', 'Server suite', 'Runner suite', 'Web suite']) {
+      expect(count(out, `${s}: unchanged since ${SHA}, passed there`)).toBe(1)
+      expect(count(out, `→ ${s}`)).toBe(0)
+    }
+    expect(out.join('\n')).not.toMatch(/Types|Lint|Formatting/)
+  })
+
+  it('fails with the formatting code only, the other steps unchanged', async () => {
+    const failed = await scenario(
+      ['check:all'],
+      since(['docs/architecture.md'], { statuses: { 'npx prettier --check .': 1 } }),
+    )
+    expect(failed.code).toBe(1)
+    const out = printed(failed.w)
+    expect(out.filter((line) => /^- .+: exit \d+$/.test(line))).toEqual(['- Formatting: exit 1'])
+    expect(count(out, `Runner suite: unchanged since ${SHA}, passed there`)).toBe(1)
+    expect(out).not.toContain('✓ Everything is clean')
+    const clean = await scenario(['check:all'], since(['docs/architecture.md']))
+    expect(count(printed(clean.w), '✓ Everything is clean')).toBe(1)
+  })
+
+  it('reads renames as a delete and an add', async () => {
+    const { w } = await scenario(['check:all'], since(['docs/a.md', 'server/src/a.ts']))
+    expect(w.asked).toContain(`git diff --name-only --no-renames ${SHA} HEAD`)
+    expect(w.commands.map((c) => c.line)).toContain('server: npx tsc --noEmit')
   })
 })
 

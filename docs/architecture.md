@@ -1054,11 +1054,13 @@ the tests stay portable. It checks `needNode`, `needDeps` and, unless `TEST_DATA
 that Chromium starts (it launches and closes `chromium` from `@playwright/test`); when it does not,
 the scenario exits non-zero naming `npx playwright install chromium`, before any step, so `Types`
 is never printed. Every step of `./run test`, `./run check` and `./run check:all` runs whatever the
-earlier ones returned: the three type checks, Lint, Formatting, the three suites and, in
+earlier ones returned: the four type checks, Lint, Formatting, the four suites and, in
 `check:all`, the journeys, so one round shows every layer that failed. `check` needs Docker
 up front, like `check:all`, and checks it before `Types`. Each step's output still streams as it
-runs and its `→ <step>` line is printed before it. A failed step is recorded with its exit code
-in a temporary directory that the outermost scenario owns and removes when it ends. `check:all`
+runs and its `→ <step>` line is printed before it (`runStep` in `platform/src/run.ts` pipes it
+to the terminal and keeps its last lines). A failed step is recorded with its exit code by the
+outermost scenario, which a nested one (`check` under `check:all`, `test` under `check`) runs
+under. `check:all`
 runs `npx playwright test --retries=1` under the step "The browser journeys against the whole
 product" whatever check returned, then `runner/scripts/flaky-journeys.ts`, and ends with one
 `Failed steps:` block when any step failed: a `- <name>: exit <code>` line per failed step in
@@ -1118,7 +1120,9 @@ scenario chooses once, after the preflight, and prints one line: `Checking every
 the paths with `git diff --name-only --no-renames <sha> HEAD` and prints `Checking everything:
 <path> is outside the path map` for the first path no rule names, or `Checking only what changed
 since <sha>`. The first rule that matches a path decides: a path under `docs/` or a root `*.md`
-file reaches Formatting; `server/**` reaches Types (server), the server suite, Types (runner), the
+file reaches Formatting; `platform/**`, which `server` and `runner` import, reaches Types
+(platform), the platform suite and everything `server/**` reaches, the journeys unless under
+`platform/tests/`; `server/**` reaches Types (server), the server suite, Types (runner), the
 runner suite and Formatting, and the journeys unless under `server/tests/unit/` or
 `server/tests/integration/`; `runner/**` reaches Types (runner), the runner suite and Formatting,
 and the journeys unless under `runner/tests/unit/` or `runner/tests/integration/`; `web/**`
@@ -1130,7 +1134,7 @@ and never a missed failure. A step no path reaches prints one line, `<step name>
 unchanged. A group header (`→ Types`, `→ Tests`) and a step's own `→` line print only when a
 step under them runs, and `runner/scripts/flaky-journeys.ts` runs only when the journeys do.
 `Everything is clean`, `Failed steps:` and the exit code concern the steps that ran. `./run test`
-on its own chooses among its three suites.
+on its own chooses among its four suites.
 
 **How the stream fixtures are recorded.** The `.ndjson` files under `runner/tests/fixtures/stream/`
 are real `claude` output, which the fake claude replays and the normalizer's tests read. They are

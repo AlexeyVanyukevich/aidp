@@ -59,6 +59,10 @@ export interface WorldOptions {
   node?: number
   /** The status every GET answers with; none when not set. */
   health?: number
+  /** The lines a step's command prints, by `commandLine`; none when not named. */
+  output?: Record<string, string[]>
+  /** What the core's `ask` answers, by `commandLine`, beyond a status of 0 and no output. */
+  asks?: Record<string, { status: number; stdout: string }>
 }
 
 /** A command as a row names it: `<cwd>: <name> <args>`, the cwd only when one is given. */
@@ -189,6 +193,8 @@ export class World {
     ask: (name, args, options) => {
       const line = commandLine(name, args, options?.cwd)
       this.asked.push(line)
+      const answer = this.o.asks?.[line]
+      if (answer !== undefined) return { ...answer, stderr: '' }
       return { status: this.o.statuses?.[line] ?? 0, stdout: '', stderr: '' }
     },
     run: (name, args, options) => {
@@ -236,6 +242,14 @@ export class World {
       signals: this.signals,
       write: (text) => void this.out.push(text),
       error: (text) => void this.err.push(text),
+      // A step streams its lines as it runs, so they land in `out` in order, and keeps them.
+      runStep: async (name, args, options) => {
+        const line = commandLine(name, args, options?.cwd)
+        this.commands.push({ line })
+        const lines = this.o.output?.[line] ?? []
+        for (const l of lines) this.out.push(`${l}\n`)
+        return { status: this.o.statuses?.[line] ?? 0, tail: lines }
+      },
       ...overrides,
     }
   }

@@ -92,6 +92,15 @@ export interface Machine {
   write(text: string): void
   /** To standard error. */
   error(text: string): void
+  /**
+   * Runs a program as the core's `run` does, its output streamed to the terminal as it comes, and
+   * gives its status and the last lines of that output. A program that cannot start gives 127.
+   */
+  runStep(
+    name: string,
+    args: string[],
+    options?: { cwd?: string },
+  ): Promise<{ status: number; tail: string[] }>
 }
 
 export type Part = 'server' | 'web' | 'runner'
@@ -716,13 +725,138 @@ async function stop(m: Machine): Promise<number> {
   return 0
 }
 
-/** Runs each step in turn; the first that fails ends the run with its status. */
-function inTurn(steps: (() => number)[]): number {
-  for (const step of steps) {
-    const status = step()
-    if (status !== 0) return status
+/** A step of the checks, by the key the path map names it with. */
+type StepKey =
+  | 'types_platform'
+  | 'types_server'
+  | 'types_runner'
+  | 'types_web'
+  | 'lint'
+  | 'formatting'
+  | 'suite_platform'
+  | 'suite_server'
+  | 'suite_runner'
+  | 'suite_web'
+  | 'journeys'
+
+/** How many lines of a failed step's output its entry in the Failed steps block keeps. */
+const TAIL_LINES = 30
+
+/**
+ * The steps of one outermost `test`, `check` or `check:all`: each runs whatever the earlier ones
+ * returned, a failure is recorded with its code and the end of its output, and the scenario that
+ * began them prints one `Failed steps:` block at the end and returns the first failure's code.
+ * `wanted` is every step, or those the paths changed since `passedAt` reach.
+ */
+interface Steps {
+  failed: { name: string; code: number; tail: string[] }[]
+  wanted: Set<StepKey> | 'all'
+  passedAt: string
+}
+
+/**
+ * The steps a changed path reaches, or null when the path is outside the map. The first rule that
+ * matches decides. A stale map costs time, never a missed failure: whatever it does not name runs
+ * every step.
+ */
+export function pathSteps(path: string): StepKey[] | null {
+  if (path.startsWith('docs/') || (!path.includes('/') && path.endsWith('.md')))
+    return ['formatting']
+  const under = (dirs: string[]) => dirs.some((dir) => path.startsWith(dir))
+  let keys: StepKey[]
+  let journeys = true
+  if (path.startsWith('platform/')) {
+    // server and runner import the platform workspace.
+    keys = [
+      'types_platform',
+      'suite_platform',
+      'types_server',
+      'suite_server',
+      'types_runner',
+      'suite_runner',
+      'formatting',
+    ]
+    journeys = !under(['platform/tests/'])
+  } else if (path.startsWith('server/')) {
+    keys = ['types_server', 'suite_server', 'types_runner', 'suite_runner', 'formatting']
+    journeys = !under(['server/tests/unit/', 'server/tests/integration/'])
+  } else if (path.startsWith('runner/')) {
+    keys = ['types_runner', 'suite_runner', 'formatting']
+    journeys = !under(['runner/tests/unit/', 'runner/tests/integration/'])
+  } else if (path.startsWith('web/')) {
+    keys = ['types_web', 'lint', 'suite_web', 'formatting']
+    journeys = !under(['web/tests/'])
+  } else if (path.startsWith('tests/ui/') || path === 'playwright.config.ts') {
+    keys = ['journeys', 'formatting']
+    journeys = false
+  } else return null
+  return journeys ? [...keys, 'journeys'] : keys
+}
+
+/**
+ * Which steps run. With `BOARD_TESTS_PASSED_AT` unset or empty, every one, and nothing is printed;
+ * otherwise one `Checking …` line, and every doubt (an unknown commit, a path outside the map)
+ * runs everything.
+ */
+function chooseSteps(m: Machine): Steps {
+  const steps: Steps = { failed: [], wanted: 'all', passedAt: '' }
+  const sha = m.env.BOARD_TESTS_PASSED_AT?.trim() ?? ''
+  if (sha === '') return steps
+  steps.passedAt = sha
+  if (m.core.ask('git', ['cat-file', '-e', `${sha}^{commit}`])?.status !== 0) {
+    m.write(`Checking everything: commit ${sha} is not in this repository\n`)
+    return steps
   }
-  return 0
+  const diff = m.core.ask('git', ['diff', '--name-only', '--no-renames', sha, 'HEAD'])
+  if (diff === null || diff.status !== 0) {
+    m.write(`Checking everything: the paths changed since ${sha} could not be listed\n`)
+    return steps
+  }
+  const chosen = new Set<StepKey>()
+  for (const path of diff.stdout.split(/\r?\n/).filter((p) => p !== '')) {
+    const keys = pathSteps(path)
+    if (keys === null) {
+      m.write(`Checking everything: ${path} is outside the path map\n`)
+      return steps
+    }
+    for (const key of keys) chosen.add(key)
+  }
+  steps.wanted = chosen
+  m.write(`Checking only what changed since ${sha}\n`)
+  return steps
+}
+
+const wanted = (steps: Steps, key: StepKey) => steps.wanted === 'all' || steps.wanted.has(key)
+
+/** Runs a step, or says it is unchanged since the passing commit. `line` is its own `→` line. */
+async function gated(
+  m: Machine,
+  steps: Steps,
+  key: StepKey,
+  line: boolean,
+  name: string,
+  command: string,
+  args: string[],
+  options: { cwd?: string } = {},
+): Promise<void> {
+  if (!wanted(steps, key)) {
+    m.write(`${name}: unchanged since ${steps.passedAt}, passed there\n`)
+    return
+  }
+  if (line) m.core.step(name)
+  const { status, tail } = await m.runStep(command, args, options)
+  if (status !== 0) steps.failed.push({ name, code: status, tail: tail.slice(-TAIL_LINES) })
+}
+
+/** The block a scenario that began the steps ends with, and its code: the first failure's. */
+function finishSteps(m: Machine, steps: Steps): number {
+  if (steps.failed.length === 0) return 0
+  m.write('\nFailed steps:\n')
+  for (const failure of steps.failed) {
+    m.write(`- ${failure.name}: exit ${failure.code}\n`)
+    for (const line of failure.tail) m.write(`${line}\n`)
+  }
+  return steps.failed[0]?.code ?? 1
 }
 
 /**
@@ -734,22 +868,23 @@ function needDatabase(m: Machine): void {
   if (!m.env.TEST_DATABASE_URL?.trim()) m.core.needDocker()
 }
 
-function test(m: Machine): number {
-  prepare(m)
-  needDatabase(m)
-  return inTurn(
-    (
-      [
-        ['Platform suite', 'platform'],
-        ['Server suite', 'server'],
-        ['Runner suite', 'runner'],
-        ['Web suite', 'web'],
-      ] as const
-    ).map(([title, workspace]) => () => {
-      m.core.step(title)
-      return m.core.run('npm', ['run', '--workspace', workspace, 'test'])
-    }),
-  )
+const SUITES: [StepKey, string, string][] = [
+  ['suite_platform', 'Platform suite', 'platform'],
+  ['suite_server', 'Server suite', 'server'],
+  ['suite_runner', 'Runner suite', 'runner'],
+  ['suite_web', 'Web suite', 'web'],
+]
+
+/** The four suites. Called from `check`, it runs under that scenario's steps. */
+async function test(m: Machine, outer?: Steps): Promise<number> {
+  if (outer === undefined) {
+    prepare(m)
+    needDatabase(m)
+  }
+  const steps = outer ?? chooseSteps(m)
+  for (const [key, title, workspace] of SUITES)
+    await gated(m, steps, key, true, title, 'npm', ['run', '--workspace', workspace, 'test'])
+  return outer === undefined ? finishSteps(m, steps) : 0
 }
 
 function testUi(m: Machine): number {
@@ -759,28 +894,35 @@ function testUi(m: Machine): number {
   return m.core.run('npx', ['playwright', 'test'])
 }
 
-function check(m: Machine): number {
-  prepare(m)
-  m.core.step('Types')
-  const status = inTurn([
-    ...['platform', 'server', 'runner', 'web'].map(
-      (cwd) => () => m.core.run('npx', ['tsc', '--noEmit'], { cwd }),
-    ),
-    () => {
-      m.core.step('Lint')
-      return m.core.run('npx', ['oxlint', '--deny-warnings'], { cwd: 'web' })
-    },
-    () => {
-      m.core.step('Formatting')
-      return m.core.run('npx', ['prettier', '--check', '.'])
-    },
-    () => {
-      m.core.step('Tests')
-      return test(m)
-    },
-  ])
-  if (status === 0) m.core.ok('Everything is clean')
-  return status
+const TYPES: [StepKey, string][] = [
+  ['types_platform', 'platform'],
+  ['types_server', 'server'],
+  ['types_runner', 'runner'],
+  ['types_web', 'web'],
+]
+
+/**
+ * Types, Lint, Formatting and the suites, each run whatever the earlier ones returned. A group's
+ * header (`→ Types`, `→ Tests`) prints only when a step under it runs. Called from `check:all`,
+ * it runs under that scenario's steps.
+ */
+async function check(m: Machine, outer?: Steps): Promise<number> {
+  if (outer === undefined) {
+    prepare(m)
+    needDatabase(m)
+  }
+  const steps = outer ?? chooseSteps(m)
+  if (TYPES.some(([key]) => wanted(steps, key))) m.core.step('Types')
+  for (const [key, cwd] of TYPES)
+    await gated(m, steps, key, false, `Types (${cwd})`, 'npx', ['tsc', '--noEmit'], { cwd })
+  await gated(m, steps, 'lint', true, 'Lint', 'npx', ['oxlint', '--deny-warnings'], {
+    cwd: 'web',
+  })
+  await gated(m, steps, 'formatting', true, 'Formatting', 'npx', ['prettier', '--check', '.'])
+  if (SUITES.some(([key]) => wanted(steps, key))) m.core.step('Tests')
+  await test(m, steps)
+  if (steps.failed.length === 0) m.core.ok('Everything is clean')
+  return outer === undefined ? finishSteps(m, steps) : 0
 }
 
 /** The journeys launch Chromium: without it they all fail, long after the checks have run. */
@@ -792,21 +934,23 @@ function needChromium(m: Machine): void {
 }
 
 /**
- * `check`, then the browser journeys with one retry, then the flaky journeys. The journeys' exit
- * code is the scenario's. The flaky block is printed only once the journeys ran: Playwright
- * empties test-results/ when it starts, so before then the report is the previous run's.
+ * `check`, then the browser journeys with one retry whatever check returned, then the flaky
+ * journeys. The flaky block is printed only once the journeys ran: Playwright empties
+ * test-results/ when it starts, so before then the report is the previous run's. The `Failed
+ * steps:` block is last, and the exit code is the first failed step's.
  */
-function checkAll(m: Machine): number {
+async function checkAll(m: Machine): Promise<number> {
   m.core.needNode()
   m.core.needDeps()
   needDatabase(m)
   needChromium(m)
-  const checked = check(m)
-  if (checked !== 0) return checked
-  m.core.step(JOURNEYS)
-  const journeys = m.core.run('npx', ['playwright', 'test', '--retries=1'])
-  m.core.run('npx', ['tsx', 'runner/scripts/flaky-journeys.ts'])
-  return journeys
+  m.core.needPlugins()
+  m.core.needHooks()
+  const steps = chooseSteps(m)
+  await check(m, steps)
+  await gated(m, steps, 'journeys', true, JOURNEYS, 'npx', ['playwright', 'test', '--retries=1'])
+  if (wanted(steps, 'journeys')) m.core.run('npx', ['tsx', 'runner/scripts/flaky-journeys.ts'])
+  return finishSteps(m, steps)
 }
 
 async function migrate(m: Machine): Promise<number> {
@@ -922,6 +1066,66 @@ function accepts(host: string, port: number, timeoutMs: number): Promise<boolean
 }
 
 /**
+ * A step's program on this machine: started as the core starts it, its output written to the
+ * terminal as it comes and its last ${TAIL_LINES} lines kept for the Failed steps block. Piped rather
+ * than inherited, so a tool that colours only a terminal prints plain text.
+ */
+function runStep(
+  core: Core,
+  name: string,
+  args: string[],
+  options: { cwd?: string } = {},
+): Promise<{ status: number; tail: string[] }> {
+  let start
+  try {
+    start = core.startOf(name, args)
+  } catch (error) {
+    const line = (error as Error).message
+    process.stderr.write(`${line}\n`)
+    return Promise.resolve({ status: 127, tail: [line] })
+  }
+  if (start === null) {
+    const line = `${name} is not on PATH.`
+    process.stderr.write(`${line}\n`)
+    return Promise.resolve({ status: 127, tail: [line] })
+  }
+  const lines: string[] = []
+  let partial = ''
+  const keep = (chunk: Buffer) => {
+    const text = partial + chunk.toString('utf8')
+    const parts = text.split(/\r?\n/)
+    partial = parts.pop() ?? ''
+    lines.push(...parts)
+    if (lines.length > TAIL_LINES) lines.splice(0, lines.length - TAIL_LINES)
+  }
+  return new Promise((resolve) => {
+    const child = spawn(start.file, start.args, {
+      ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+      stdio: ['inherit', 'pipe', 'pipe'],
+      windowsHide: true,
+      windowsVerbatimArguments: start.viaCmd,
+    })
+    child.stdout.on('data', (chunk: Buffer) => {
+      process.stdout.write(chunk)
+      keep(chunk)
+    })
+    child.stderr.on('data', (chunk: Buffer) => {
+      process.stderr.write(chunk)
+      keep(chunk)
+    })
+    const done = (status: number) => {
+      if (partial !== '') lines.push(partial)
+      resolve({ status, tail: lines.slice(-TAIL_LINES) })
+    }
+    child.on('error', (error) => {
+      lines.push(`${name} could not be started: ${error.message}`)
+      done(127)
+    })
+    child.on('close', (code) => done(code ?? 1))
+  })
+}
+
+/**
  * This machine. Its `signals` hook a signal into the process only once something listens for it,
  * so a scenario that does not, such as `check`, still ends at a Ctrl-C. `OUTPUT_LOST` is hooked
  * the same way, to an error on stdout or stderr, which then stays handled: what is written after
@@ -979,5 +1183,6 @@ export function nodeMachine(core: Core): Machine {
     signals,
     write: (text) => void process.stdout.write(text),
     error: (text) => void process.stderr.write(text),
+    runStep: (name, args, options) => runStep(core, name, args, options),
   }
 }
