@@ -75,6 +75,7 @@ pauses and blocks have defaults, and can be set in `.env`:
 | `PAUSE_GRACE_MS` | 60 000  | How long a paused `claude` has to end its turn                |
 | `STOP_GRACE_MS`  | 10 000  | How long a stopped `claude` has between SIGTERM and SIGKILL   |
 | `MARKER_POLL_MS` | 500     | How often the runner looks for the paused marker              |
+| `RUN_SLOTS`      | 1       | How many runs the runner carries at once, one per project     |
 
     ./run check          # types, lint, formatting, every suite, each run whatever the earlier ones returned (needs Docker)
     ./run check:all      # check, then, whatever it returned, the browser journeys with one retry (needs Chromium too); a failure ends with a Failed steps block
