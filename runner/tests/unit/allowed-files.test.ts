@@ -61,6 +61,18 @@ const ROWS: Row[] = [
     path: 'config/.env',
     expected: true,
   },
+  {
+    name: 'the template named exactly',
+    allowed: ['.env.example'],
+    path: '.env.example',
+    expected: true,
+  },
+  {
+    name: 'the template under a / entry',
+    allowed: ['config/'],
+    path: 'config/.env.example',
+    expected: false,
+  },
   { name: 'no entries', allowed: [], path: 'a.ts', expected: false },
 ]
 

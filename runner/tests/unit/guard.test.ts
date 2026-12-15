@@ -51,6 +51,10 @@ describe('the guard', () => {
     'rm src/old.ts',
     'cat README.md',
     'grep -r environment src',
+    'cat .env.example',
+    'echo A=1 >> .env.example',
+    "sed -i 's/a/b/' ./.env.example",
+    'cp .env.example /tmp/x',
   ])('allows the command %s', (command) => {
     expect(decide(bash(command), ctx())).toEqual({ allow: true })
   })
@@ -65,6 +69,9 @@ describe('the guard', () => {
     ['cd x && git reset --hard HEAD~1', /reset --hard/],
     ['cat .env', /\.env/],
     ['cp .env.local /tmp/x', /\.env/],
+    ['cp .env.production x', /\.env/],
+    ['cat .env.example.bak', /\.env/],
+    ['cat .env.example .env', /\.env/],
   ])('denies the command %s', (command, reason) => {
     const verdict = decide(bash(command), ctx())
     expect(verdict.allow).toBe(false)
@@ -594,6 +601,68 @@ describe('the guard and a / entry in the allowed list', () => {
     })
     if (row.refusal === null) expect(verdict).toEqual({ allow: true })
     else expect(verdict.allow ? '' : verdict.reason).toContain(row.refusal)
+  })
+})
+
+describe('the guard and the .env.example template', () => {
+  const SECRETS = '.env files hold secrets and are off limits'
+  type Input = { tool_name: string; tool_input: Record<string, unknown> }
+  const decideIn = (
+    input: Input,
+    allowedFiles: string[],
+    canonical: (path: string) => string | null = identity,
+  ) =>
+    decide(input, {
+      phase: 'build',
+      allowedFiles,
+      paused: false,
+      worktree: '/w',
+      cwd: '/w',
+      canonical,
+      exists: () => false,
+    })
+  const notebook = (path: string): Input => ({
+    tool_name: 'NotebookEdit',
+    tool_input: { notebook_path: path },
+  })
+  const TOOLS: [string, (path: string) => Input][] = [
+    ['Edit', (p) => edit(p, 'Edit')],
+    ['Write', (p) => edit(p, 'Write')],
+    ['MultiEdit', (p) => edit(p, 'MultiEdit')],
+    ['NotebookEdit', notebook],
+  ]
+  const LISTED = ['.env.example', 'sub/.env.example']
+  const reasonIn = (verdict: ReturnType<typeof decide>) => (verdict.allow ? '' : verdict.reason)
+
+  describe.each(TOOLS)('%s', (_tool, make) => {
+    it.each(['/w/.env.example', '/w/sub/.env.example'])('allows %s', (path) => {
+      expect(decideIn(make(path), LISTED)).toEqual({ allow: true })
+    })
+  })
+
+  it.each([
+    '/w/.env',
+    '/w/.env.local',
+    '/w/config/.env.production',
+    '/w/.env.example.bak',
+    '/w/.env.examples',
+  ])('refuses %s', (path) => {
+    const verdict = decideIn(edit(path), [...LISTED, path.slice(3)])
+    expect(reasonIn(verdict)).toBe(SECRETS)
+  })
+
+  it.each([
+    { name: 'a plain name onto the secrets file', path: '/w/notes.txt', to: '/w/.env' },
+    { name: 'the template onto the secrets file', path: '/w/.env.example', to: '/w/.env' },
+    { name: 'the template onto a local one', path: '/w/.env.example', to: '/w/.env.local' },
+  ])('refuses a symlink: $name', (row) => {
+    const verdict = decideIn(edit(row.path), [...LISTED, 'notes.txt'], () => row.to)
+    expect(reasonIn(verdict)).toBe(SECRETS)
+  })
+
+  it('refuses the template under a / entry as not in the plan', () => {
+    const verdict = decideIn(edit('/w/config/.env.example'), ['config/'])
+    expect(reasonIn(verdict)).toContain('is not in the plan')
   })
 })
 
