@@ -61,11 +61,47 @@ export interface HelpView {
   created_at: Date
 }
 
+export const TAIL_ONLY_LINE =
+  "[the board kept only the last 4,096 characters of this run's test output]"
+
+/**
+ * The newest test command of a run, for a pull request help: its flags and the text it kept
+ * (R5), or null when the run has none. The text is the event's `output`, or, for an event
+ * without one, the line saying only the tail was kept and then `output_tail`.
+ */
+export async function newestTestCommand(db: Kysely<Database> | Transaction<Database>, runId: string) {
+  const event = await db
+    .selectFrom('events')
+    .select(['target', 'payload'])
+    .where('run_id', '=', runId)
+    .where('type', '=', 'tool_call')
+    .where('agent', '=', 'runner')
+    .where('tool', '=', 'test_command')
+    .orderBy('ts', 'desc')
+    .orderBy('id', 'desc')
+    .limit(1)
+    .executeTakeFirst()
+  if (event === undefined) return null
+  const payload = event.payload as Record<string, unknown>
+  const pick = <T>(value: unknown, type: string): T | null =>
+    typeof value === type ? (value as T) : null
+  return {
+    command: event.target,
+    exit_code: pick<number>(payload.exit_code, 'number'),
+    timed_out: pick<boolean>(payload.timed_out, 'boolean'),
+    truncated: pick<boolean>(payload.truncated, 'boolean'),
+    text:
+      typeof payload.output === 'string'
+        ? payload.output
+        : `${TAIL_ONLY_LINE}\n${typeof payload.output_tail === 'string' ? payload.output_tail : ''}`,
+  }
+}
+
 /** Where a decision help reads from (R8). */
 export type CheckoutSource =
   | { source: 'base' }
   | { source: 'pr_branch'; branch: string }
-  | { source: 'pull_request'; branch: string }
+  | { source: 'pull_request'; branch: string; test_output: string | null }
   | { source: 'paused_run'; run_id: string }
 
 /** The task's own project key and the keys linked to it: where an outside finding may go. */
@@ -761,6 +797,7 @@ export class HelpService {
         checkout = {
           source: 'pull_request',
           branch: run.branch ?? `board/${from.taskKey}-r${run.number}`,
+          test_output: (await newestTestCommand(trx, subject.pr_run_id))?.text ?? null,
         }
     } else if (subject !== null && 'delivery_run_id' in subject) {
       if (subject.task_state === 'review' && subject.delivery_run_id !== null) {
