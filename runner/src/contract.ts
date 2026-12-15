@@ -33,7 +33,7 @@ export interface HelpWork {
     checkout:
       | { source: 'base' }
       | { source: 'pr_branch'; branch: string }
-      | { source: 'pull_request'; branch: string }
+      | { source: 'pull_request'; branch: string; test_output: string | null }
       | { source: 'paused_run'; run_id: string }
   } | null
   /** Chosen by the board, so it can close the phase of a help whose process is lost. */
