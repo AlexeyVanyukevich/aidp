@@ -171,6 +171,7 @@ function setUp(options: Options = {}) {
     stopGraceMs: 3000,
     markerPollMs: 20,
     contextCeilingTokens: 150_000,
+    runSlots: 1,
   }
   const deps = (): RunDeps => ({
     api,
