@@ -29,6 +29,9 @@ const HANDOFF_FRESH_MS = 60_000
 const MAIN_KINDS: readonly RunKind[] = ['spec', 'delivery']
 const TITLE_KINDS: readonly RunKind[] = ['title', 'rephrase']
 
+/** The work a handoff can carry: a start or a resume of a spec or delivery run. */
+type Handable = Extract<Work, { kind: 'start' | 'resume' }>
+
 const PHASES: Phases = {
   start: startPhase,
   resume: continuePhase,
@@ -50,6 +53,12 @@ export class Daemon {
   /** Aborted when the daemon exits: a title run in flight ends failed, "the runner stopped". */
   private readonly titleStop = new AbortController()
   private codeCheck: Promise<boolean> | null = null
+  /**
+   * The spec and delivery claims taken after the code moved, which no lane carries out: they are
+   * heartbeated until the daemon exits, then left in the handoff file for the next daemon.
+   */
+  private readonly handed: { work: Handable; claimedAt: Date; heard: Date }[] = []
+  private handedTimer: NodeJS.Timeout | undefined
   /** The title loop, running, so an exit can wait for it. */
   private titleLane: Promise<void> = Promise.resolve()
   /** Aborted when the daemon restarts on moved code: a help in flight ends failed at once. */
@@ -98,8 +107,7 @@ export class Daemon {
     }
     const claimedAt = this.now()
     if (this.moved || (await this.sawMovedCode())) {
-      const heard = await this.holdWhile(work.run.id, claimedAt, () => this.quiesceLanes())
-      this.handOff(work, heard)
+      this.listHanded(work, claimedAt)
       return 'handed'
     }
     return this.carryWork(work, shutdown)
@@ -181,49 +189,66 @@ export class Daemon {
   }
 
   /**
-   * Runs `wait` while heartbeating a claimed run nobody is carrying out yet, so the sweeper does
-   * not lose it, and heartbeats it once more at the end. Resolves to when the board last heard
-   * of the run: `since`, the claim, if no heartbeat got through.
+   * Lists a claim taken after the code moved. The board is told the run is alive, every
+   * heartbeat interval, until the daemon exits, so the sweeper does not lose it.
    */
-  private async holdWhile(runId: string, since: Date, wait: () => Promise<void>): Promise<Date> {
-    let heard = since
-    const beat = async () => {
-      const sent = this.now()
-      await this.api.heartbeat(this.config.runnerId, [runId]).then(
+  private listHanded(work: Handable, claimedAt: Date): void {
+    this.handed.push({ work, claimedAt, heard: claimedAt })
+    this.handedTimer ??= setInterval(() => void this.beatHanded(), this.config.heartbeatMs)
+  }
+
+  /** One heartbeat for every listed claim; `heard` moves to when the board last got one. */
+  private async beatHanded(): Promise<void> {
+    if (this.handed.length === 0) return
+    const sent = this.now()
+    await this.api
+      .heartbeat(
+        this.config.runnerId,
+        this.handed.map((claim) => claim.work.run.id),
+      )
+      .then(
         () => {
-          if (sent > heard) heard = sent
+          for (const claim of this.handed) if (sent > claim.heard) claim.heard = sent
         },
         () => undefined,
       )
-    }
-    const timer = setInterval(() => void beat(), this.config.heartbeatMs)
-    try {
-      await wait()
-    } finally {
-      clearInterval(timer)
-    }
-    await beat()
-    return heard
   }
 
   /**
-   * Leaves a claimed start or resume to the daemon that replaces this one, then exits.
-   * `claimed_at` is when the board last heard of the run, which the sweeper counts from.
+   * The code moved and every lane has ended: the title and help lanes are stopped, the listed
+   * claims are heartbeated once more and left in the handoff file, each with the time the board
+   * last heard of its run, and the daemon exits once.
    */
-  private handOff(work: Extract<Work, { kind: 'start' | 'resume' }>, heard: Date): void {
-    const temporary = `${this.handoffPath}.tmp`
-    writeFileSync(temporary, JSON.stringify({ work, claimed_at: heard.toISOString() }))
-    renameSync(temporary, this.handoffPath)
-    console.log("board-cli: the runner's code changed; handed the claim on and restarting")
+  private async restartOnMovedCode(): Promise<void> {
+    console.log(
+      this.handed.length > 0
+        ? "board-cli: the runner's code changed; handed the claims on and restarting"
+        : "board-cli: the runner's code changed; restarting",
+    )
+    await this.quiesceLanes()
+    clearInterval(this.handedTimer)
+    await this.beatHanded()
+    if (this.handed.length > 0) {
+      const temporary = `${this.handoffPath}.tmp`
+      writeFileSync(
+        temporary,
+        JSON.stringify(
+          this.handed.map(({ work, heard }) => ({ work, claimed_at: heard.toISOString() })),
+        ),
+      )
+      renameSync(temporary, this.handoffPath)
+    }
     this.exit(RESTART_STATUS)
   }
 
   /**
-   * At start: carries out the claim the previous daemon handed on, if it is fresh and the board
-   * still wants it. The file goes first, so a crash cannot carry the same work out twice.
+   * At start: reads the claims the previous daemon handed on, a list or the older single object.
+   * The file goes first, so a crash cannot carry the same work out twice. A claim that is not a
+   * start or resume, is 60 s old or older, or is beyond the lanes there are, is discarded with a
+   * log line; the sweeper blocks that run.
    */
-  async takeOverClaim(shutdown?: AbortSignal): Promise<void> {
-    if (!existsSync(this.handoffPath)) return
+  private readHandoff(): Handable[] {
+    if (!existsSync(this.handoffPath)) return []
     const discard = (why: string) => console.log(`board-cli: handoff discarded: ${why}`)
     let text: string
     try {
@@ -231,33 +256,47 @@ export class Daemon {
     } catch (error) {
       rmSync(this.handoffPath, { force: true, recursive: true })
       discard(`the file could not be read (${error instanceof Error ? error.message : error})`)
-      return
+      return []
     }
     rmSync(this.handoffPath, { force: true, recursive: true })
-    let work: Work
-    let claimedAt: number
+    let entries: { work: Work; claimed_at: string }[]
     try {
-      const parsed = JSON.parse(text) as { work: Work; claimed_at: string }
-      work = parsed.work
-      claimedAt = Date.parse(parsed.claimed_at)
-      if (typeof work !== 'object' || work === null || Number.isNaN(claimedAt))
-        throw new Error('unexpected shape')
+      const parsed: unknown = JSON.parse(text)
+      entries = (Array.isArray(parsed) ? parsed : [parsed]) as typeof entries
+      for (const entry of entries) {
+        const claimedAt = Date.parse(entry.claimed_at)
+        if (typeof entry.work !== 'object' || entry.work === null || Number.isNaN(claimedAt))
+          throw new Error('unexpected shape')
+      }
     } catch {
       discard('the file could not be parsed')
-      return
+      return []
     }
-    if (work.kind !== 'start' && work.kind !== 'resume') {
-      discard(`it holds a ${String((work as { kind: unknown }).kind)}, which is never handed on`)
-      return
+    const fresh: Handable[] = []
+    for (const { work, claimed_at } of entries) {
+      if (work.kind !== 'start' && work.kind !== 'resume') {
+        discard(`it holds a ${String((work as { kind: unknown }).kind)}, which is never handed on`)
+        continue
+      }
+      if (this.now().getTime() - Date.parse(claimed_at) >= HANDOFF_FRESH_MS) {
+        discard('the claim is 60 s old or older; the sweeper blocks the run')
+        continue
+      }
+      if (fresh.length >= this.config.runSlots) {
+        discard('there are not enough run lanes for it; the sweeper blocks the run')
+        continue
+      }
+      fresh.push(work)
     }
-    if (this.now().getTime() - claimedAt >= HANDOFF_FRESH_MS) {
-      discard('the claim is 60 s old or older; the sweeper blocks the run')
-      return
-    }
+    return fresh
+  }
+
+  /** Carries out a claim the previous daemon handed on, if the board still wants it. */
+  private async carryTakenOver(work: Handable, shutdown?: AbortSignal): Promise<void> {
     try {
       const { cancel } = await this.api.heartbeat(this.config.runnerId, [work.run.id])
       if (cancel.includes(work.run.id)) {
-        discard('the board no longer wants the run')
+        console.log('board-cli: handoff discarded: the board no longer wants the run')
         return
       }
       await this.carryWork(work, shutdown)
@@ -336,26 +375,32 @@ export class Daemon {
   }
 
   /**
-   * Until `stop`: two claim loops. The main one claims spec and delivery runs; a stop mid-run
-   * blocks that run, which Resume continues (spec §8). The title one claims title runs, beside
-   * the run the main loop carries; a stop mid-run fails a title run. A third loop carries helps
-   * beside both, never more than `HELP_SLOTS` at once, claiming while the run slot is busy and
-   * while it is idle.
+   * Until `stop`: `runSlots` main lanes, a title lane and a help lane. A main lane claims spec
+   * and delivery runs and carries one at a time; a stop mid-run blocks that run, which Resume
+   * continues (spec §8). The title lane claims title runs beside them; a stop mid-run fails a
+   * title run. The help lane carries helps, never more than `HELP_SLOTS` at once, shared by every
+   * run. A claim the previous daemon handed on is carried out by a lane of its own, which then
+   * claims as the others do.
    */
   async loop(stop: AbortSignal): Promise<void> {
-    await this.takeOverClaim(stop)
+    const taken = this.readHandoff()
     this.titleLane = this.titleLoop(stop)
     this.helpLane = this.helpLoop(stop)
-    await this.mainLoop(stop)
+    await Promise.all(
+      Array.from({ length: this.config.runSlots }, (_, lane) => this.mainLane(stop, taken[lane])),
+    )
+    if (this.moved && !this.exiting) await this.restartOnMovedCode()
     await Promise.all([this.titleLane, this.helpLane])
   }
 
-  private async mainLoop(stop: AbortSignal): Promise<void> {
+  /** One main lane. It ends on a stop or once the code moved; the daemon then exits once. */
+  private async mainLane(stop: AbortSignal, taken?: Handable): Promise<void> {
+    if (taken !== undefined) await this.carryTakenOver(taken, stop)
     while (!stop.aborted && !this.exiting) {
       if (await this.sawMovedCode()) {
-        console.log("board-cli: the runner's code changed; restarting")
-        await this.quiesceLanes()
-        this.exit(RESTART_STATUS)
+        // Title and help runs in hand end now; the daemon exits once the other lanes are done.
+        this.titleStop.abort()
+        this.helpStop.abort()
         return
       }
       try {

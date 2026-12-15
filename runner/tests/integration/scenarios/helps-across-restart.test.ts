@@ -70,8 +70,8 @@ describe('helps across a restart on moved code', () => {
     expect(statuses).toEqual([75])
     const handoff = JSON.parse(readFileSync(join(f.home, 'handoff.json'), 'utf8')) as {
       work: { kind: string }
-    }
-    expect(handoff.work.kind).toBe('resume')
+    }[]
+    expect(handoff.map((claim) => claim.work.kind)).toEqual(['resume'])
     const after = await helpsOf(alpha)
     expect(after.find((h) => h.id === first.id)).toMatchObject({
       status: 'failed',
@@ -87,10 +87,12 @@ describe('helps across a restart on moved code', () => {
 
     // The new daemon carries the resume out unchanged, then claims the queued help as usual.
     const fresh = f.daemonWith({}, {})
-    await fresh.takeOverClaim()
-    expect(await task(beta.taskId)).toMatchObject({ state: 'review' })
     const stopFresh = new AbortController()
-    const helping = fresh.helpLoop(stopFresh.signal)
+    const helping = fresh.loop(stopFresh.signal)
+    await until(
+      async () => (await task(beta.taskId)).state === 'review',
+      'the handed-on resume to reach Review',
+    )
     await until(
       async () => (await helpsOf(alpha)).find((h) => h.id === second.id)?.status === 'succeeded',
       'the queued help, claimed again',

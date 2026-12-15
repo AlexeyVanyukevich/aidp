@@ -5,6 +5,7 @@ import type { BoardApi } from '../../src/api.js'
 import type { RunnerConfig } from '../../src/config.js'
 import type { Work } from '../../src/contract.js'
 import { Daemon } from '../../src/daemon.js'
+import type { Phases } from '../../src/delivery.js'
 import {
   NOW,
   RUN,
@@ -15,6 +16,13 @@ import {
   withPlan,
   type Script,
 } from './run-harness.js'
+
+const helpMock = vi.hoisted(() => ({ carry: vi.fn() }))
+vi.mock('../../src/help.js', async (original) => {
+  const real = await original<typeof import('../../src/help.js')>()
+  helpMock.carry.mockImplementation(real.carryHelp)
+  return { ...real, carryHelp: helpMock.carry }
+})
 
 const START_CODE = 'start-code'
 const MOVED = 'moved-code'
@@ -44,8 +52,43 @@ function setUp(options: {
   /** Every heartbeat is sent, and fails, as one does while the board is down. */
   heartbeatFails?: boolean
   script?: Script
+  /** The fingerprint, read live, instead of the scripted reads. */
+  code?: () => string
+  /** What the help lane's claims return, in turn. */
+  helpClaims?: { id: string }[]
+  /** Every run's first phase waits for this. */
+  gate?: Promise<void>
 }) {
   const h = withPlan(harness(options.script ?? {}))
+  /** What the gated phases saw: runs in a phase now and at most, their shutdown signals. */
+  const phaseSeen = {
+    now: 0,
+    peak: 0,
+    starts: 0,
+    shutdowns: [] as (AbortSignal | undefined)[],
+    handoffFileThere: [] as boolean[],
+  }
+  const seenRuns = new Set<string>()
+  const gatedStart: Phases['start'] = async (input, deps, ids, commits) => {
+    // Only a run's first phase waits at the gate, and counts as the run being carried.
+    if (!seenRuns.has(input.runId)) {
+      seenRuns.add(input.runId)
+      phaseSeen.starts += 1
+      phaseSeen.shutdowns.push(deps.shutdown)
+      phaseSeen.handoffFileThere.push(existsSync(handoffPathOf(h.home)))
+      phaseSeen.now += 1
+      phaseSeen.peak = Math.max(phaseSeen.peak, phaseSeen.now)
+      try {
+        await options.gate
+      } finally {
+        phaseSeen.now -= 1
+      }
+    }
+    return h.deps.phases.start(input, deps, ids, commits)
+  }
+  const titleOpen = { now: 0, peak: 0 }
+  const helpClaims = [...(options.helpClaims ?? [])]
+  let helpAsked = 0
   /** The fake hold: when it was taken and released, and how many stages had run by then. */
   const hold: { event: 'take' | 'release'; stages: number }[] = []
   const keepAwake = {
@@ -73,14 +116,20 @@ function setUp(options: {
       asked.push(kinds)
       const title = kinds?.some((kind) => kind === 'title' || kind === 'rephrase') === true
       events.push(title ? 'claim:title' : 'claim')
+      if (title) {
+        titleOpen.now += 1
+        titleOpen.peak = Math.max(titleOpen.peak, titleOpen.now)
+      }
       await new Promise((done) => setTimeout(done, title ? (options.titleClaimMs ?? 2) : 2))
+      if (title) titleOpen.now -= 1
       return (title ? titleClaims : claims).shift() ?? null
     },
     // The help lane finds nothing. Without this its claim throws, and the lane sits out the
     // daemon's five-second backoff before the loop can end.
     claimHelp: async () => {
+      helpAsked += 1
       await new Promise((done) => setTimeout(done, 2))
-      return null
+      return helpClaims.shift() ?? null
     },
     heartbeat: async (_runnerId: string, runIds: string[]) => {
       beats.push({ at: clock().toISOString(), runIds })
@@ -97,12 +146,13 @@ function setUp(options: {
     {
       api,
       git: h.deps.git,
-      phases: h.deps.phases,
+      phases: { ...h.deps.phases, start: gatedStart },
       runTests: h.deps.runTests!,
       checkCommand: h.deps.checkCommand!,
       keepAwake,
       clock,
       fingerprint: () => {
+        if (options.code !== undefined) return options.code()
         read += 1
         const value = reads[Math.min(read - 1, reads.length - 1)] ?? START_CODE
         if (value === UNREADABLE) throw new Error('ENOENT: no such file or directory')
@@ -124,11 +174,34 @@ function setUp(options: {
     settles,
     handoffPath,
     asked,
+    phaseSeen,
+    titleOpen,
+    helpAsked: () => helpAsked,
     reads: () => read,
   }
 }
 
+const handoffPathOf = (home: string) => join(home, 'handoff.json')
 const never = new AbortController().signal
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
+async function until(check: () => boolean, what: string, ms = 2_000): Promise<void> {
+  const limit = Date.now() + ms
+  while (!check()) {
+    if (Date.now() > limit) throw new Error(`timed out waiting for ${what}`)
+    await sleep(5)
+  }
+}
+/** A gate a test opens when it chooses. */
+function gate() {
+  let open!: () => void
+  const promise = new Promise<void>((done) => {
+    open = done
+  })
+  return { promise, open }
+}
+const startOf = (id: string): Work => ({ kind: 'start', run: { ...RUN, id } })
+const MAIN_ASKS = (t: { asked: (readonly string[] | undefined)[] }) =>
+  t.asked.filter((kinds) => kinds?.includes('delivery') === true).length
 
 describe('the moved-code check before a claim', () => {
   // The daemon reads once for its start fingerprint, then the check reads.
@@ -216,12 +289,16 @@ describe('a claim that returns work after the code moved', () => {
     ['a start', START],
     ['a resume', RESUME],
   ])('hands %s on and exits 75 without carrying it out', async (_name, work) => {
-    const t = setUp({ fingerprints: moved, claims: [work] })
-    await t.daemon.runOnce(never)
-    expect(JSON.parse(readFileSync(t.handoffPath, 'utf8'))).toEqual({
-      work: JSON.parse(JSON.stringify(work)),
-      claimed_at: NOW.toISOString(),
+    let t!: ReturnType<typeof setUp>
+    t = setUp({
+      fingerprints: moved,
+      code: () => (t !== undefined && MAIN_ASKS(t) >= 1 ? MOVED : START_CODE),
+      claims: [work],
     })
+    await t.daemon.loop(never)
+    expect(JSON.parse(readFileSync(t.handoffPath, 'utf8'))).toEqual([
+      { work: JSON.parse(JSON.stringify(work)), claimed_at: NOW.toISOString() },
+    ])
     expect(t.h.calls).toEqual([])
     expect(t.exits).toEqual([75])
     expect(t.log.some((l) => l.startsWith('board-cli: ') && l.includes('handed'))).toBe(true)
@@ -248,8 +325,8 @@ describe('a claim that returns work after the code moved', () => {
       await t.daemon.loop(new AbortController().signal)
       const held = t.beats.filter((b) => b.runIds.includes(RUN.id))
       expect(held.length).toBeGreaterThanOrEqual(2)
-      const handed = JSON.parse(readFileSync(t.handoffPath, 'utf8')) as { claimed_at: string }
-      const stamped = Date.parse(handed.claimed_at)
+      const [handed] = JSON.parse(readFileSync(t.handoffPath, 'utf8')) as { claimed_at: string }[]
+      const stamped = Date.parse(handed!.claimed_at)
       if (fail) {
         // The claim's own moment: before the wait, never its end.
         expect(stamped).toBeLessThan(NOW.getTime() + WAIT_MS)
@@ -481,7 +558,11 @@ describe('the idle-sleep hold', () => {
       setUp: { fingerprints: [START_CODE] },
       drive: async (t) => {
         writeFileSync(t.handoffPath, JSON.stringify({ work: START, claimed_at: NOW.toISOString() }))
-        await t.daemon.takeOverClaim(never)
+        const stop = new AbortController()
+        const loop = t.daemon.loop(stop.signal)
+        await new Promise((done) => setTimeout(done, 30))
+        stop.abort()
+        await loop
       },
     },
     {
@@ -522,5 +603,229 @@ describe('the idle-sleep hold', () => {
     expect(t.hold[0]?.stages).toBe(0)
     // The release comes after the run's last stage.
     expect(t.hold[1]?.stages).toBe(t.h.calls.length)
+  })
+})
+
+describe('several run lanes', () => {
+  const A = startOf('00000000-0000-4000-8000-0000000000e1')
+  const B = startOf('00000000-0000-4000-8000-0000000000e2')
+
+  it('carries two runs at once with two slots (AC2)', async () => {
+    const g = gate()
+    const t = setUp({
+      fingerprints: [START_CODE],
+      claims: [A, B],
+      config: { runSlots: 2 },
+      gate: g.promise,
+    })
+    const stop = new AbortController()
+    const loop = t.daemon.loop(stop.signal)
+    await until(() => t.phaseSeen.now === 2, 'both runs to be in their phases')
+    g.open()
+    stop.abort()
+    await loop
+    expect(t.phaseSeen.peak).toBe(2)
+  })
+
+  it('claims the second run only after the first ended with one slot (AC3)', async () => {
+    const g = gate()
+    const t = setUp({
+      fingerprints: [START_CODE],
+      claims: [A, B],
+      config: { runSlots: 1 },
+      gate: g.promise,
+    })
+    const stop = new AbortController()
+    const loop = t.daemon.loop(stop.signal)
+    await until(() => t.phaseSeen.now === 1, 'the first run to be in its phase')
+    await sleep(60)
+    expect(MAIN_ASKS(t)).toBe(1)
+    expect(t.phaseSeen.starts).toBe(1)
+    g.open()
+    await until(() => t.phaseSeen.starts === 2, 'the second run to start')
+    stop.abort()
+    await loop
+    expect(t.phaseSeen.peak).toBe(1)
+  })
+
+  it('claims no more once the code moved, and exits 75 once after the run in hand (AC12)', async () => {
+    const g = gate()
+    let code = START_CODE
+    const t = setUp({
+      fingerprints: [START_CODE],
+      code: () => code,
+      claims: [A],
+      config: { runSlots: 2 },
+      gate: g.promise,
+    })
+    const loop = t.daemon.loop(never)
+    await until(() => t.phaseSeen.now === 1, 'the run to be in its phase')
+    code = MOVED
+    await sleep(60)
+    const asks = t.asked.length
+    await sleep(60)
+    expect(t.asked.length).toBe(asks)
+    expect(t.exits).toEqual([])
+    g.open()
+    await loop
+    expect(t.exits).toEqual([75])
+  })
+
+  it('heartbeats and hands on every claim taken after the code moved (AC13)', async () => {
+    let t!: ReturnType<typeof setUp>
+    t = setUp({
+      fingerprints: [START_CODE],
+      code: () => (t !== undefined && MAIN_ASKS(t) >= 2 ? MOVED : START_CODE),
+      claims: [A, B],
+      config: { runSlots: 2, heartbeatMs: 20 },
+    })
+    await t.daemon.loop(never)
+    expect(t.phaseSeen.starts).toBe(0)
+    const ids = [A, B].map((w) => w.run.id)
+    expect(t.beats.some((b) => ids.every((id) => b.runIds.includes(id)))).toBe(true)
+    const file = JSON.parse(readFileSync(t.handoffPath, 'utf8')) as {
+      work: Work
+      claimed_at: string
+    }[]
+    expect(file.map((c) => c.work.run.id).sort()).toEqual([...ids].sort())
+    for (const claim of file)
+      expect(Date.parse(claim.claimed_at)).toBeGreaterThanOrEqual(NOW.getTime())
+    expect(t.exits).toEqual([75])
+  })
+
+  it('reaches every lane with the stop, and ends only after both runs did (AC16)', async () => {
+    const g = gate()
+    const t = setUp({
+      fingerprints: [START_CODE],
+      claims: [A, B],
+      config: { runSlots: 2 },
+      gate: g.promise,
+    })
+    const stop = new AbortController()
+    let ended = false
+    const loop = t.daemon.loop(stop.signal).then(() => void (ended = true))
+    await until(() => t.phaseSeen.now === 2, 'both runs to be in their phases')
+    stop.abort()
+    await sleep(60)
+    expect(t.phaseSeen.shutdowns.every((signal) => signal?.aborted === true)).toBe(true)
+    expect(ended).toBe(false)
+    g.open()
+    await loop
+    expect(ended).toBe(true)
+  })
+})
+
+describe('handoff files with several claims', () => {
+  const FRESH = NOW.toISOString()
+  const STALE = new Date(NOW.getTime() - 60_000).toISOString()
+  const id = (n: number) => `00000000-0000-4000-8000-00000000f00${n}`
+  const claim = (n: number, at: string) => ({ work: startOf(id(n)), claimed_at: at })
+  interface Row {
+    name: string
+    content: string
+    carried: number
+    logged: string
+  }
+  const rows: Row[] = [
+    {
+      name: 'a list of two fresh claims',
+      content: JSON.stringify([claim(1, FRESH), claim(2, FRESH)]),
+      carried: 2,
+      logged: '',
+    },
+    {
+      name: 'the older single object',
+      content: JSON.stringify(claim(1, FRESH)),
+      carried: 1,
+      logged: '',
+    },
+    {
+      name: 'a stale single claim',
+      content: JSON.stringify(claim(1, STALE)),
+      carried: 0,
+      logged: '60 s',
+    },
+    {
+      name: 'a stale and a fresh claim',
+      content: JSON.stringify([claim(1, STALE), claim(2, FRESH)]),
+      carried: 1,
+      logged: '60 s',
+    },
+    {
+      name: 'a list longer than the lanes',
+      content: JSON.stringify([claim(1, FRESH), claim(2, FRESH), claim(3, FRESH)]),
+      carried: 2,
+      logged: 'lanes',
+    },
+    { name: 'an unparseable file', content: '{nope', carried: 0, logged: 'parsed' },
+  ]
+  it.each(rows)('carries $carried for $name', async (row) => {
+    const t = setUp({ fingerprints: [START_CODE], config: { runSlots: 2 } })
+    writeFileSync(t.handoffPath, row.content)
+    const stop = new AbortController()
+    const loop = t.daemon.loop(stop.signal)
+    await sleep(80)
+    stop.abort()
+    await loop
+    expect(t.phaseSeen.starts).toBe(row.carried)
+    expect(t.phaseSeen.handoffFileThere.every((there) => !there)).toBe(true)
+    expect(existsSync(t.handoffPath)).toBe(false)
+    if (row.logged !== '')
+      expect(t.log.some((l) => l.includes('handoff discarded') && l.includes(row.logged))).toBe(
+        true,
+      )
+  })
+
+  it('starts the title and help lanes beside a taken-over run, and claims again after it (AC15)', async () => {
+    const g = gate()
+    const t = setUp({ fingerprints: [START_CODE], config: { runSlots: 1 }, gate: g.promise })
+    writeFileSync(t.handoffPath, JSON.stringify(claim(1, FRESH)))
+    const stop = new AbortController()
+    const loop = t.daemon.loop(stop.signal)
+    await until(() => t.phaseSeen.now === 1, 'the taken-over run to be in its phase')
+    await until(
+      () => t.events.includes('claim:title') && t.helpAsked() > 0,
+      'the title and help lanes to claim',
+    )
+    expect(MAIN_ASKS(t)).toBe(0)
+    g.open()
+    await until(() => MAIN_ASKS(t) > 0, 'the lane to claim again')
+    stop.abort()
+    await loop
+  })
+})
+
+describe('the help and title lanes beside several run lanes', () => {
+  it('carries at most three helps at once and claims titles one at a time (AC17)', async () => {
+    const g = gate()
+    let open = 0
+    let peak = 0
+    helpMock.carry.mockImplementation(async () => {
+      open += 1
+      peak = Math.max(peak, open)
+      await g.promise
+      open -= 1
+    })
+    try {
+      const t = setUp({
+        fingerprints: [START_CODE],
+        config: { runSlots: 3 },
+        helpClaims: ['a', 'b', 'c', 'd', 'e'].map((helpId) => ({ id: helpId })),
+      })
+      const stop = new AbortController()
+      const loop = t.daemon.loop(stop.signal)
+      await until(() => open === 3, 'three helps in hand')
+      await sleep(60)
+      expect(peak).toBe(3)
+      g.open()
+      await sleep(30)
+      stop.abort()
+      await loop
+      expect(peak).toBe(3)
+      expect(t.titleOpen.peak).toBe(1)
+    } finally {
+      const real = await vi.importActual<typeof import('../../src/help.js')>('../../src/help.js')
+      helpMock.carry.mockImplementation(real.carryHelp)
+    }
   })
 })
