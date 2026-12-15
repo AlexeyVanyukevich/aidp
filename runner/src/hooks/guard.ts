@@ -98,6 +98,9 @@ const READ_TOOLS = new Set(['Read', 'Grep', 'Glob'])
 /** The file in a pull request review's run directory that holds the whole diff. */
 export const PR_DIFF = 'pr.diff'
 
+/** The file beside it that holds the pull request run's test output. */
+export const PR_TEST_OUTPUT = 'pr-test-output.txt'
+
 const within = (base: string, path: string) => path === base || path.startsWith(base + sep)
 
 /** Whether `command` names `base` as a whole path, not as the start of a longer name. */
@@ -250,13 +253,14 @@ export function decide(
   const saved = savedResultsVerdict(input, ctx)
   if (saved !== null) return saved
   const prDiff = ctx.runDir === undefined ? null : resolve(ctx.runDir, PR_DIFF)
+  const prFiles = ctx.runDir === undefined ? [] : [prDiff, resolve(ctx.runDir, PR_TEST_OUTPUT)]
   const named = (key: (typeof READ_PATH_KEYS)[number]) => {
     const raw = input.tool_input[key]
     return typeof raw === 'string' ? (isAbsolute(raw) ? resolve(raw) : resolve(ctx.cwd, raw)) : null
   }
-  if (ctx.phase !== 'help' && prDiff !== null && READ_TOOLS.has(input.tool_name)) {
-    if (READ_PATH_KEYS.some((key) => named(key) === prDiff))
-      return deny('pr.diff is for a pull request review only')
+  if (ctx.phase !== 'help' && READ_TOOLS.has(input.tool_name)) {
+    if (READ_PATH_KEYS.some((key) => prFiles.includes(named(key))))
+      return deny('pr.diff and pr-test-output.txt are for a pull request review only')
   }
   if (ctx.phase === 'help') {
     if (!HELP_TOOLS.has(input.tool_name))
@@ -265,12 +269,8 @@ export function decide(
       const raw = input.tool_input[key]
       if (typeof raw !== 'string') continue
       const absolute = isAbsolute(raw) ? resolve(raw) : resolve(ctx.cwd, raw)
-      // Exactly the diff file of a pull request review, and nothing else of the run directory.
-      if (
-        prDiff !== null &&
-        absolute === prDiff &&
-        (input.tool_name === 'Read' || input.tool_name === 'Grep')
-      )
+      // Exactly the diff and test output files of a pull request review, and nothing else of the run directory.
+      if (prFiles.includes(absolute) && (input.tool_name === 'Read' || input.tool_name === 'Grep'))
         continue
       // The helper's working directory, and the linked checkouts its `linked.json` lists.
       const roots = [ctx.cwd, ...(ctx.linked ?? []).map((l) => l.path)]

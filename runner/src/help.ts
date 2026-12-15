@@ -20,7 +20,7 @@ import { attr, escape, linkedProjects } from './phases/handoff.js'
 import { runPaths } from './run-steps.js'
 import { runProcess, type ProcessResult, type ProcessTiming } from './phases/process.js'
 import { HELP_SAVED_MARKER, prepareRunDir, writeHelpAgents } from './phases/run-dir.js'
-import { PR_DIFF } from './hooks/guard.js'
+import { PR_DIFF, PR_TEST_OUTPUT } from './hooks/guard.js'
 
 /** Helps a runner carries at once, beside its run. */
 export const HELP_SLOTS = 3
@@ -120,9 +120,6 @@ export interface CheckoutMade {
   /** The test output the claim carried, written to `pr-test-output.txt`; absent when none. */
   testOutput?: { path: string; bytes: number; lines: number }
 }
-
-/** The file in a pull request review's run directory that holds the run's test output. */
-export const PR_TEST_OUTPUT = 'pr-test-output.txt'
 
 const lineCount = (text: string) =>
   text === '' ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0)
