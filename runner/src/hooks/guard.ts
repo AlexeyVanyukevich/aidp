@@ -260,7 +260,7 @@ export function decide(
   }
   if (ctx.phase !== 'help' && READ_TOOLS.has(input.tool_name)) {
     if (READ_PATH_KEYS.some((key) => prFiles.includes(named(key))))
-      return deny('pr.diff and pr-test-output.txt are for a pull request review only')
+      return deny('pr.diff is for a pull request review only; so is pr-test-output.txt')
   }
   if (ctx.phase === 'help') {
     if (!HELP_TOOLS.has(input.tool_name))
