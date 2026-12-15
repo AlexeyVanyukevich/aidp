@@ -501,7 +501,14 @@ resume delivers the saved words instead of the nudge and sends the runner `tool_
 `save_spec` is refused outside a spec run. A run's first save inserts the next version, linked
 to the run and superseding earlier drafts; its later saves rewrite that version. It answers with
 the lint in the Spec tab's words (`server/src/modules/specs/spec-lint-text.ts`), and moves no
-card. `get_spec` in a spec run returns the latest version.
+card. The answer also lists the cited places missing from the run's worktree, read from
+`runs.worktree_path`: a backtick-wrapped `path:line` or `path:start-end` in `## Context` and
+`## Requirements` (headings in any case) whose file is not there or whose line is out of range.
+The check is advisory: the spec is saved and approvable either way, and nothing is checked when
+the run has no worktree path yet. It skips a `KEY:path:line` citation into a linked checkout,
+text outside backticks, times such as `12:30`, and every other section; an absolute path, a
+`..` segment, a directory and an unreadable file count as not there
+(`server/src/modules/specs/spec-citations.ts`). `get_spec` in a spec run returns the latest version.
 
 The runner ends a spec run whose phase succeeded with `run_end` `drafted`; the server moves the
 card to Spec review if the run saved a version, and otherwise fails the run with "the
@@ -2326,6 +2333,12 @@ call. A failure to compute them is a `GitError` and blocks the run as `step_fail
 retries; a Build `phase_start` is never sent without them. The server refuses a `phase_start`
 whose `base_commits` is not 1 or 2 full lowercase 40-hex hashes, and `save_build_report` reads
 them back to check a base run's commit. No other phase's `phase_start` carries them.
+
+A spec phase's `phase_start` (a start, a resume, both events of a restart and a rollover) carries
+`worktree_path`, the run's worktree. The server refuses one that is not a non-empty string, and,
+for a fresh or a resumed `phase_start` of a run that is `running`, records it in
+`runs.worktree_path` while the run runs, so `save_spec` can read the checkout; a `run_end` still
+sets the column. No other phase's `phase_start` carries it.
 
 Events, through `POST /api/runner/events`, idempotent on their ids. `phase_start`, `phase_end`,
 `run_end`, `checkpoint`, a blocking `error` and the plan gate's `approval_requested` also move
