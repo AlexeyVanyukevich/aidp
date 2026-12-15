@@ -480,7 +480,6 @@ describe('a pull request review', () => {
     expect(record.verify_report).toMatchObject({ body_md: 'The report' })
   })
 
-  const TAIL_LINE = "[the board kept only the last 4,096 characters of this run's test output]"
   async function testEvent(
     runId: string,
     ts: string,
@@ -551,9 +550,8 @@ describe('a pull request review', () => {
       exit_code: 0,
       timed_out: false,
       truncated: true,
-      text: big,
     })
-    expect(record.test_output.text).toHaveLength(70_000)
+    expect(record.test_output).not.toHaveProperty('text')
   })
 
   const PAYLOADS: {
@@ -564,17 +562,17 @@ describe('a pull request review', () => {
     {
       name: 'no output: the line, then output_tail',
       payload: { exit_code: 1, timed_out: false, truncated: false, output_tail: 'tail' },
-      expected: { exit_code: 1, timed_out: false, truncated: false, text: `${TAIL_LINE}\ntail` },
+      expected: { exit_code: 1, timed_out: false, truncated: false },
     },
     {
       name: 'output without the flags',
       payload: { output: 'out' },
-      expected: { exit_code: null, timed_out: null, truncated: null, text: 'out' },
+      expected: { exit_code: null, timed_out: null, truncated: null },
     },
     {
       name: 'neither output nor output_tail',
       payload: {},
-      expected: { exit_code: null, timed_out: null, truncated: null, text: `${TAIL_LINE}\n` },
+      expected: { exit_code: null, timed_out: null, truncated: null },
     },
   ]
   it.each(PAYLOADS)('AC4: $name', async (row) => {
@@ -636,7 +634,7 @@ describe('a pull request review', () => {
     expect(record).not.toHaveProperty('test_output_missing')
   })
 
-  it('AC8: the get_decision description names the run’s test output', async () => {
+  it('AC6: the get_decision description says where the test output text is', async () => {
     const s = await seed(REVIEWED, 'pull_request', 'code_review')
     const server = new McpServer({ name: 'board', version: '1.0.0' })
     registerBoardTools(server, {
@@ -652,7 +650,10 @@ describe('a pull request review', () => {
     await client.connect(b)
     const listed = await client.listTools()
     const text = listed.tools.find((t) => t.name === 'get_decision')!.description!
-    expect(text).toContain("the run's test output (`test_output`)")
+    expect(text).toContain('`test_output` holds the command and its flags')
+    expect(text).toContain('the text is in the file the first message names')
+    expect(text).not.toContain("the run's test output (`test_output`)")
+    expect(text).not.toMatch(/test output's text|`text`/)
   })
 
   it('returns plan_to_keep when an accepted plan exists, and null when none (AC14)', async () => {

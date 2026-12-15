@@ -322,7 +322,72 @@ describe('the pull request review', () => {
     const { taskId } = await inReview({ branch: row.branch })
     await ask(taskId, PR)
     const help = await claim()
-    expect(help?.decision_work.checkout).toEqual({ source: 'pull_request', branch: row.expected })
+    expect(help?.decision_work.checkout).toEqual({
+      source: 'pull_request',
+      branch: row.expected,
+      test_output: null,
+    })
+  })
+
+  const TAIL_LINE = "[the board kept only the last 4,096 characters of this run's test output]"
+  const BIG = 'z'.repeat(70_000)
+  interface TestOutputRow {
+    name: string
+    events: { ts: string; payload: Record<string, unknown> }[]
+    expected: string | null
+  }
+  const TEST_OUTPUTS: TestOutputRow[] = [
+    {
+      name: 'the newest event, whole',
+      events: [
+        { ts: '2026-11-01T10:00:00Z', payload: { output: 'old' } },
+        { ts: '2026-11-01T11:00:00Z', payload: { output: BIG, output_tail: 'tail' } },
+      ],
+      expected: BIG,
+    },
+    {
+      name: 'no output: the line, then output_tail',
+      events: [{ ts: '2026-11-01T10:00:00Z', payload: { output_tail: 'tail' } }],
+      expected: `${TAIL_LINE}\ntail`,
+    },
+    {
+      name: 'neither field: the line and an empty tail',
+      events: [{ ts: '2026-11-01T10:00:00Z', payload: {} }],
+      expected: `${TAIL_LINE}\n`,
+    },
+    { name: 'no test_command event: null', events: [], expected: null },
+  ]
+  it.each(TEST_OUTPUTS)('carries test_output: $name (AC5)', async (row) => {
+    const { taskId, runId } = await inReview()
+    for (const event of row.events)
+      await db()
+        .insertInto('events')
+        .values({
+          id: crypto.randomUUID(),
+          run_id: runId,
+          phase_id: null,
+          ts: new Date(event.ts),
+          type: 'tool_call',
+          agent: 'runner',
+          model: null,
+          tool: 'test_command',
+          target: 'npm test',
+          status: 'ok',
+          duration_ms: 1,
+          input: 0,
+          output: 0,
+          cache_read: 0,
+          cache_write: 0,
+          payload: JSON.stringify(event.payload),
+        } as never)
+        .execute()
+    await ask(taskId, PR)
+    const help = await claim()
+    expect(help?.decision_work.checkout).toEqual({
+      source: 'pull_request',
+      branch: 'board/PAY-1-r1',
+      test_output: row.expected,
+    })
   })
 
   it('still lists a succeeded review after a push outside the board (AC24)', async () => {
