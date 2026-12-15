@@ -24,6 +24,8 @@ export type Effect =
       agent: string
       model: string
       sessionId: string | null
+      /** A spec phase's worktree, which the server records while the run runs. */
+      worktreePath: string | null
       at: Date
     }
   | {
@@ -37,7 +39,13 @@ export type Effect =
       at: Date
     }
   /** A phase that paused or was blocked runs again, in the same row. */
-  | { kind: 'phase_resume'; phaseId: string; sessionId: string | null; at: Date }
+  | {
+      kind: 'phase_resume'
+      phaseId: string
+      sessionId: string | null
+      worktreePath: string | null
+      at: Date
+    }
   | { kind: 'checkpoint'; checkpoint: Checkpoint }
   | { kind: 'block'; block: Block }
   /** The runner's plan gate; agents ask through the MCP tool instead. */
@@ -205,9 +213,13 @@ export function effectOf(event: RunnerEvent): Effect | undefined {
         )
       )
         bad(event, 'base_commits must be 1 or 2 full commit hashes')
+      const worktree = p.worktree_path
+      if (worktree !== undefined && !(typeof worktree === 'string' && worktree !== ''))
+        bad(event, 'worktree_path must be a non-empty string')
+      const worktreePath = worktree === undefined ? null : (worktree as string)
       if (p.resumed === true) {
         if (phaseId === null) bad(event, 'phase_id is required')
-        return { kind: 'phase_resume', phaseId, sessionId: text(p.session_id), at }
+        return { kind: 'phase_resume', phaseId, sessionId: text(p.session_id), worktreePath, at }
       }
       const name = PHASE_NAMES.find((known) => known === p.name)
       const attempt = typeof p.attempt === 'number' && Number.isInteger(p.attempt) ? p.attempt : 0
@@ -223,6 +235,7 @@ export function effectOf(event: RunnerEvent): Effect | undefined {
         agent,
         model,
         sessionId: text(p.session_id),
+        worktreePath,
         at,
       }
     }

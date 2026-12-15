@@ -185,6 +185,10 @@ async function step(
 const commitsOf = (baseCommits: readonly string[] | undefined) =>
   baseCommits === undefined ? {} : { base_commits: [...baseCommits] }
 
+/** The worktree of a spec phase's `phase_start`, which the board records while the run runs. */
+const worktreeOf = (phase: PhaseName, worktree: string) =>
+  phase === 'spec' ? { worktree_path: worktree } : {}
+
 /** Starts a phase on a new session: its `phase_start`, then its first process. */
 export async function startPhase(
   input: PhaseInput,
@@ -219,6 +223,7 @@ export async function startPhase(
           attempt: input.attempt,
           session_id: record.sessionId,
           ...commitsOf(baseCommits),
+          ...worktreeOf(input.phase, input.worktree),
         },
       },
     ),
@@ -251,6 +256,7 @@ export async function continuePhase(
           session_id: record.sessionId,
           resumed: true,
           ...commitsOf(baseCommits),
+          ...worktreeOf(record.phase, input.worktree),
         },
       },
     ),
@@ -284,6 +290,7 @@ export async function restartPhase(
     attempt: record.attempt,
     session_id: fresh.sessionId,
     ...commitsOf(baseCommits),
+    ...worktreeOf(record.phase, input.worktree),
   }
   await deps.sink.send([
     newEvent(base, { payload }),
@@ -321,6 +328,7 @@ export async function rolloverPhase(
           session_id: record.sessionId,
           resumed: true,
           ...commitsOf(baseCommits),
+          ...worktreeOf(record.phase, input.worktree),
         },
       },
     ),

@@ -415,6 +415,60 @@ describe('POST /api/runner/events', () => {
     expect(run.current_phase).toBe('plan')
   })
 
+  describe('the worktree path of a phase_start', () => {
+    const pathOf = async (runId: string) =>
+      (
+        await getTestDb()
+          .selectFrom('runs')
+          .select('worktree_path')
+          .where('id', '=', runId)
+          .executeTakeFirstOrThrow()
+      ).worktree_path
+    const start = (
+      runId: string,
+      payload: Record<string, unknown>,
+      phaseId = crypto.randomUUID(),
+    ) =>
+      event(
+        runId,
+        'phase_start',
+        { name: 'spec', attempt: 1, session_id: crypto.randomUUID(), ...payload },
+        { phase_id: phaseId, agent: 'spec-writer', model: 'm' },
+      )
+
+    it('is recorded while the run runs, kept by a start without one, and replaced by a run_end', async () => {
+      const { runId, token } = await claimed()
+      await send(token, [start(runId, { worktree_path: '/wt/spec' })])
+      expect(await pathOf(runId)).toBe('/wt/spec')
+      await send(token, [start(runId, {})])
+      expect(await pathOf(runId)).toBe('/wt/spec')
+      await send(token, [
+        event(runId, 'run_end', { outcome: 'failed', reason: 'x', worktree_path: '/wt/other' }),
+      ])
+      expect(await pathOf(runId)).toBe('/wt/other')
+    })
+
+    it('is recorded by a resumed start too', async () => {
+      const { runId, token } = await claimed()
+      const phaseId = crypto.randomUUID()
+      await send(token, [start(runId, {}, phaseId)])
+      expect(await pathOf(runId)).toBeNull()
+      await send(token, [start(runId, { resumed: true, worktree_path: '/wt/spec' }, phaseId)])
+      expect(await pathOf(runId)).toBe('/wt/spec')
+    })
+
+    it('is not recorded once the run no longer runs', async () => {
+      const { runId, token } = await claimed()
+      await getTestDb()
+        .updateTable('runs')
+        .set({ status: 'blocked' })
+        .where('id', '=', runId)
+        .execute()
+      await send(token, [start(runId, { worktree_path: '/wt/spec' })])
+      expect(await pathOf(runId)).toBeNull()
+    })
+  })
+
   it('stores the largest test_command event whole (AC4)', async () => {
     const { runId, token } = await claimed()
     const lines: string[] = []
