@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { partCommand } from '../../src/run-part.js'
+import { partCommand } from '../../scripts/run-part.js'
 
 // The server and the web app start through their npm scripts. The runner starts as
 // `node runner/bin/board-cli.mjs daemon`, never through npm, so the daemon's own environment is

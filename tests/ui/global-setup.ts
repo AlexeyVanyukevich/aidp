@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { endTree, nodeHost } from '@board/platform'
 import pg from 'pg'
-import type { Core } from '../../platform/src/run.js'
+import type { Core } from '../../scripts/run.js'
 import { fakeClaude, fakeGh } from '../../runner/tests/fake/programs.js'
 import { startTestDatabase } from '../../server/tests/test-database.js'
 

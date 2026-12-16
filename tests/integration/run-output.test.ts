@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
 
-const RUN_TS = new URL('../../src/run.ts', import.meta.url).href
+const RUN_TS = new URL('../../scripts/run.ts', import.meta.url).href
 
 interface Row {
   stream: 'stdout' | 'stderr'

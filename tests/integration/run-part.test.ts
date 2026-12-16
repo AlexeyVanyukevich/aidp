@@ -5,7 +5,7 @@ import { closeSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { partStart } from '../../src/run.js'
+import { partStart } from '../../scripts/run.js'
 
 /** Starts the launcher for `part` with `partStart`'s options, and waits for its exit. */
 async function launch(part: string, env: NodeJS.ProcessEnv) {
@@ -47,6 +47,19 @@ describe('the launcher', () => {
     const { code, log } = await launch('web', standInNpm())
     expect(log).toContain('npm got: run --workspace web dev')
     expect(code).toBe(3)
+  })
+
+  it("starts the runner's entry from the checkout", async () => {
+    // No RUNNER_KEY, so the runner refuses before it reaches any board.
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'RUNNER_KEY'),
+    )
+    const { code, log } = await launch('runner', {
+      ...env,
+      BOARD_HOME: mkdtempSync(join(tmpdir(), 'board-home-')),
+    })
+    expect(log).toContain('RUNNER_KEY is required')
+    expect(code).toBe(1)
   })
 
   it('refuses an unknown part, into the log', async () => {

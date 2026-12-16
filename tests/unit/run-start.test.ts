@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { background, foreground, type Machine, OUTPUT_LOST, type Part } from '../../src/run.js'
+import { background, foreground, type Machine, OUTPUT_LOST, type Part } from '../../scripts/run.js'
 import { Died, launcher, World, type WorldOptions } from './run-world.js'
 
 const PIDS: Record<Part, number> = { runner: 101, server: 102, web: 103 }

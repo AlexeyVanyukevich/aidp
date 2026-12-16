@@ -727,12 +727,14 @@ async function stop(m: Machine): Promise<number> {
 
 /** A step of the checks, by the key the path map names it with. */
 type StepKey =
+  | 'types_root'
   | 'types_platform'
   | 'types_server'
   | 'types_runner'
   | 'types_web'
   | 'lint'
   | 'formatting'
+  | 'suite_root'
   | 'suite_platform'
   | 'suite_server'
   | 'suite_runner'
@@ -766,8 +768,10 @@ export function pathSteps(path: string): StepKey[] | null {
   let keys: StepKey[]
   let journeys = true
   if (path.startsWith('platform/')) {
-    // server and runner import the platform workspace.
+    // ./run's logic, server and runner import the platform workspace.
     keys = [
+      'types_root',
+      'suite_root',
       'types_platform',
       'suite_platform',
       'types_server',
@@ -786,6 +790,10 @@ export function pathSteps(path: string): StepKey[] | null {
   } else if (path.startsWith('web/')) {
     keys = ['types_web', 'lint', 'suite_web', 'formatting']
     journeys = !under(['web/tests/'])
+  } else if (under(['scripts/', 'tests/unit/', 'tests/integration/'])) {
+    // ./run's logic and its tests, the root package's own.
+    keys = ['types_root', 'suite_root', 'formatting']
+    journeys = path.startsWith('scripts/')
   } else if (path.startsWith('tests/ui/') || path === 'playwright.config.ts') {
     keys = ['journeys', 'formatting']
     journeys = false
@@ -868,22 +876,27 @@ function needDatabase(m: Machine): void {
   if (!m.env.TEST_DATABASE_URL?.trim()) m.core.needDocker()
 }
 
-const SUITES: [StepKey, string, string][] = [
-  ['suite_platform', 'Platform suite', 'platform'],
-  ['suite_server', 'Server suite', 'server'],
-  ['suite_runner', 'Runner suite', 'runner'],
-  ['suite_web', 'Web suite', 'web'],
+/**
+ * Each suite and its command: the root's through vitest itself, since the root's own `npm test` is
+ * `./run check:all`; each workspace's through its `test` script.
+ */
+const SUITES: [StepKey, string, string, string[]][] = [
+  ['suite_root', 'Root suite', 'npx', ['vitest', 'run']],
+  ['suite_platform', 'Platform suite', 'npm', ['run', '--workspace', 'platform', 'test']],
+  ['suite_server', 'Server suite', 'npm', ['run', '--workspace', 'server', 'test']],
+  ['suite_runner', 'Runner suite', 'npm', ['run', '--workspace', 'runner', 'test']],
+  ['suite_web', 'Web suite', 'npm', ['run', '--workspace', 'web', 'test']],
 ]
 
-/** The four suites. Called from `check`, it runs under that scenario's steps. */
+/** The five suites. Called from `check`, it runs under that scenario's steps. */
 async function test(m: Machine, outer?: Steps): Promise<number> {
   if (outer === undefined) {
     prepare(m)
     needDatabase(m)
   }
   const steps = outer ?? chooseSteps(m)
-  for (const [key, title, workspace] of SUITES)
-    await gated(m, steps, key, true, title, 'npm', ['run', '--workspace', workspace, 'test'])
+  for (const [key, title, command, args] of SUITES)
+    await gated(m, steps, key, true, title, command, args)
   return outer === undefined ? finishSteps(m, steps) : 0
 }
 
@@ -894,11 +907,13 @@ function testUi(m: Machine): number {
   return m.core.run('npx', ['playwright', 'test'])
 }
 
-const TYPES: [StepKey, string][] = [
-  ['types_platform', 'platform'],
-  ['types_server', 'server'],
-  ['types_runner', 'runner'],
-  ['types_web', 'web'],
+/** Each type check, by the name its step carries and its directory: the root's is the checkout. */
+const TYPES: [StepKey, string, string | undefined][] = [
+  ['types_root', 'root', undefined],
+  ['types_platform', 'platform', 'platform'],
+  ['types_server', 'server', 'server'],
+  ['types_runner', 'runner', 'runner'],
+  ['types_web', 'web', 'web'],
 ]
 
 /**
@@ -913,8 +928,17 @@ async function check(m: Machine, outer?: Steps): Promise<number> {
   }
   const steps = outer ?? chooseSteps(m)
   if (TYPES.some(([key]) => wanted(steps, key))) m.core.step('Types')
-  for (const [key, cwd] of TYPES)
-    await gated(m, steps, key, false, `Types (${cwd})`, 'npx', ['tsc', '--noEmit'], { cwd })
+  for (const [key, name, cwd] of TYPES)
+    await gated(
+      m,
+      steps,
+      key,
+      false,
+      `Types (${name})`,
+      'npx',
+      ['tsc', '--noEmit'],
+      cwd === undefined ? {} : { cwd },
+    )
   await gated(m, steps, 'lint', true, 'Lint', 'npx', ['oxlint', '--deny-warnings'], {
     cwd: 'web',
   })

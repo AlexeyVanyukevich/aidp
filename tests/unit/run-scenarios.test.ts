@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { main, needLocalEnv } from '../../src/run.js'
+import { main, needLocalEnv } from '../../scripts/run.js'
 import { Died, World, type WorldOptions } from './run-world.js'
 
 const JOURNEYS = 'The browser journeys against the whole product'
@@ -10,12 +10,14 @@ const COMPOSE_DB_URL = 'postgres://postgres:postgres@localhost:5435/board'
 
 /** What `check` runs, in order, when every step passes. */
 const CHECK = [
+  'npx tsc --noEmit',
   'platform: npx tsc --noEmit',
   'server: npx tsc --noEmit',
   'runner: npx tsc --noEmit',
   'web: npx tsc --noEmit',
   'web: npx oxlint --deny-warnings',
   'npx prettier --check .',
+  'npx vitest run',
   'npm run --workspace platform test',
   'npm run --workspace server test',
   'npm run --workspace runner test',
@@ -70,7 +72,7 @@ describe('the check steps keep going', () => {
       argv: ['test'],
       statuses: { 'npm run --workspace server test': 4 },
       exit: 4,
-      lines: CHECK.slice(6),
+      lines: CHECK.slice(7),
       printed: ['- Server suite: exit 4'],
       absent: [],
     },
@@ -160,6 +162,7 @@ describe('the check steps keep going', () => {
       'TYPES-OUT',
       '→ Lint',
       '→ Formatting',
+      '→ Root suite',
       '→ Platform suite',
       '→ Server suite',
       '→ Runner suite',
@@ -196,12 +199,14 @@ describe('the check steps keep going', () => {
 describe('the check steps limited to what changed since a passing commit', () => {
   const SHA = 'a'.repeat(40)
   type Step =
+    | 'Types (root)'
     | 'Types (platform)'
     | 'Types (server)'
     | 'Types (runner)'
     | 'Types (web)'
     | 'Lint'
     | 'Formatting'
+    | 'Root suite'
     | 'Platform suite'
     | 'Server suite'
     | 'Runner suite'
@@ -209,12 +214,14 @@ describe('the check steps limited to what changed since a passing commit', () =>
     | typeof JOURNEYS
   /** Each step, in run order, with its command. */
   const STEPS: [Step, string][] = [
+    ['Types (root)', 'npx tsc --noEmit'],
     ['Types (platform)', 'platform: npx tsc --noEmit'],
     ['Types (server)', 'server: npx tsc --noEmit'],
     ['Types (runner)', 'runner: npx tsc --noEmit'],
     ['Types (web)', 'web: npx tsc --noEmit'],
     ['Lint', 'web: npx oxlint --deny-warnings'],
     ['Formatting', 'npx prettier --check .'],
+    ['Root suite', 'npx vitest run'],
     ['Platform suite', 'npm run --workspace platform test'],
     ['Server suite', 'npm run --workspace server test'],
     ['Runner suite', 'npm run --workspace runner test'],
@@ -272,9 +279,11 @@ describe('the check steps limited to what changed since a passing commit', () =>
       ],
     },
     {
-      name: 'only platform code, which server and runner import',
+      name: 'only platform code, which ./run, server and runner import',
       changed: ['platform/src/index.ts'],
       runs: [
+        'Types (root)',
+        'Root suite',
         'Types (platform)',
         'Platform suite',
         'Types (server)',
@@ -289,6 +298,8 @@ describe('the check steps limited to what changed since a passing commit', () =>
       name: 'only a platform test',
       changed: ['platform/tests/unit/x.test.ts'],
       runs: [
+        'Types (root)',
+        'Root suite',
         'Types (platform)',
         'Platform suite',
         'Types (server)',
@@ -304,6 +315,21 @@ describe('the check steps limited to what changed since a passing commit', () =>
       runs: ['Types (web)', 'Lint', 'Web suite', 'Formatting'],
     },
     { name: 'only a journey', changed: ['tests/ui/a.spec.ts'], runs: [JOURNEYS, 'Formatting'] },
+    {
+      name: "only ./run's logic, which starts the board the journeys use",
+      changed: ['scripts/run.ts'],
+      runs: ['Types (root)', 'Root suite', 'Formatting', JOURNEYS],
+    },
+    {
+      name: "only a unit test of ./run's logic",
+      changed: ['tests/unit/run-board.test.ts'],
+      runs: ['Types (root)', 'Root suite', 'Formatting'],
+    },
+    {
+      name: "only an integration test of ./run's logic",
+      changed: ['tests/integration/run-part.test.ts'],
+      runs: ['Types (root)', 'Root suite', 'Formatting'],
+    },
     {
       name: 'a doc and the lockfile',
       changed: ['docs/a.md', 'package-lock.json'],
@@ -369,7 +395,7 @@ describe('the check steps limited to what changed since a passing commit', () =>
     const { w, lines: ran } = await scenario(['test'], since(['docs/architecture.md']))
     expect(ran).toEqual([])
     const out = printed(w)
-    for (const s of ['Platform suite', 'Server suite', 'Runner suite', 'Web suite']) {
+    for (const s of ['Root suite', 'Platform suite', 'Server suite', 'Runner suite', 'Web suite']) {
       expect(count(out, `${s}: unchanged since ${SHA}, passed there`)).toBe(1)
       expect(count(out, `→ ${s}`)).toBe(0)
     }
@@ -416,6 +442,7 @@ describe('the scenarios run what they run today', () => {
         '→ Lint',
         '→ Formatting',
         '→ Tests',
+        '→ Root suite',
         '→ Platform suite',
         '→ Server suite',
         '→ Runner suite',
@@ -423,7 +450,7 @@ describe('the scenarios run what they run today', () => {
         '✓ Everything is clean',
       ],
     },
-    { name: 'test', argv: ['test'], commands: CHECK.slice(6).map((line) => ({ line })) },
+    { name: 'test', argv: ['test'], commands: CHECK.slice(7).map((line) => ({ line })) },
     {
       name: 'test:ui',
       argv: ['test:ui'],

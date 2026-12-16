@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ProcessHost } from '@board/platform'
-import type { Core, Machine, Part } from '../../src/run.js'
+import type { Core, Machine, Part } from '../../scripts/run.js'
 
 export interface Proc {
   pid: number
@@ -263,7 +263,7 @@ export const record = (pid: number, startedAt: Date | null) => JSON.stringify({ 
  * account's home renamed. macOS's rows reuse it until it is recorded there.
  */
 export const launcher = (part: Part) =>
-  `/home/owner/.local/aidp-node/bin/node /home/owner/aidp/platform/src/run-part.ts ${part}`
+  `/home/owner/.local/aidp-node/bin/node /home/owner/aidp/scripts/run-part.ts ${part}`
 
 /** The title npm gives itself under the bash `./run`, as `ps` printed it in WSL Ubuntu on 2026-12-08. */
 export const NPM_TITLE: Record<Part, string> = {

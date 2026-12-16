@@ -1,0 +1,5 @@
+{
+  "extends": "charter/stacks/node/tsconfig",
+  "compilerOptions": { "noEmit": true, "verbatimModuleSyntax": true, "erasableSyntaxOnly": true },
+  "include": ["scripts/run.ts", "scripts/run-part.ts", "tests/unit", "tests/integration"]
+}

@@ -1,4 +1,4 @@
-// One part of the board, as `./run dev` starts it: `node platform/src/run-part.ts <part>`, detached
+// One part of the board, as `./run dev` starts it: `node scripts/run-part.ts <part>`, detached
 // and hidden, its output appended to the part's log. It starts the part, the server and the web app
 // through their npm scripts and the runner as `node runner/bin/board-cli.mjs daemon`, never through
 // npm, so the daemon's own environment is the owner's; it exits with the part's code, so it is the
@@ -42,8 +42,8 @@ async function main(part: string): Promise<number> {
   if (command === null) return fail(`unknown part "${part}"; expected server, web or runner`)
   if (command.via === 'node') {
     const [script = '', ...rest] = command.args
-    // The checkout is two levels above this file, whatever the working directory.
-    const file = fileURLToPath(new URL(`../../${script}`, import.meta.url))
+    // The checkout is one level above this file, whatever the working directory.
+    const file = fileURLToPath(new URL(`../${script}`, import.meta.url))
     return started(
       spawn(process.execPath, [file, ...rest], { stdio: 'inherit', windowsHide: true }),
       'node',

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { findBoard, refusal, stopBoard, type Part } from '../../src/run.js'
+import { findBoard, refusal, stopBoard, type Part } from '../../scripts/run.js'
 import {
   Died,
   launcher,

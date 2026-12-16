@@ -2,7 +2,7 @@ import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { rotateLog, type Part } from '../../src/run.js'
+import { rotateLog, type Part } from '../../scripts/run.js'
 
 const STARTED = '2026-11-02T10:15:00Z'
 const LINE = `── ./run dev started ${STARTED} ──\n`
