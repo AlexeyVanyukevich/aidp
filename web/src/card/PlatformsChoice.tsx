@@ -93,11 +93,14 @@ export function PlatformsChoice({
 
 /**
  * Says when the board's own machine is not one of the task's platforms. The region is in the card
- * empty and written from an effect, so a mismatch the card opens with is announced too.
+ * empty and written a frame later, so a mismatch the card opens with is announced too.
  */
 export function PlatformWarning({ task }: { task: TaskView }) {
   const line = warningLine(task.platforms, task.host_os) ?? ''
   const [text, setText] = useState('')
-  useEffect(() => setText(line), [line])
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => setText(line))
+    return () => cancelAnimationFrame(frame)
+  }, [line])
   return <Notice className="announce">{text}</Notice>
 }
