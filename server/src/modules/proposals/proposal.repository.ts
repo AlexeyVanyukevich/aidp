@@ -1,5 +1,6 @@
 import type { Kysely, Transaction } from 'kysely'
 import type { Database, ProposalKind } from '../../db/schema.js'
+import type { Platform } from '../../shared/platforms.js'
 import type { ProposalOutcome } from '../../shared/vocabulary.js'
 import { offeredVariants } from './proposal.rules.js'
 
@@ -14,6 +15,8 @@ export interface ProposalView {
   title: string
   description_md: string
   kind: ProposalKind
+  /** The platforms the proposed task is specific to; empty when it concerns them all. */
+  platforms: Platform[]
   related: boolean
   bearing_md: string | null
   workaround_md: string | null
@@ -44,6 +47,7 @@ export async function proposalsOf(db: Db, taskId: string): Promise<ProposalView[
       'proposals.title',
       'proposals.description_md',
       'proposals.kind as proposal_kind',
+      'proposals.platforms',
       'proposals.related',
       'proposals.bearing_md',
       'proposals.workaround_md',
@@ -70,6 +74,7 @@ export async function proposalsOf(db: Db, taskId: string): Promise<ProposalView[
     title: row.title,
     description_md: row.description_md,
     kind: row.proposal_kind,
+    platforms: row.platforms,
     related: row.related,
     bearing_md: row.bearing_md,
     workaround_md: row.workaround_md,

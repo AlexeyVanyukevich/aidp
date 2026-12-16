@@ -1,4 +1,5 @@
 import { sql, type Kysely } from 'kysely'
+import { PLATFORMS } from '../../shared/platforms.js'
 import { z } from 'zod'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { Database } from '../../db/schema.js'
@@ -1533,7 +1534,7 @@ function registerProposalTools(server: McpServer, ctx: ToolContext): void {
     'propose_task',
     {
       description:
-        'Propose a task for a finding or an improvement outside your task. `kind` is required: `finding` for something wrong, a bug noticed on the way or a document that has drifted, or `improvement` for something that is not wrong but could be better, such as a simpler design, a missing capability or a cheaper way to run. Propose only a finding that passes the filing test: it does harm now, and you can show it (a run that failed or was sent back, a decision that went wrong, a command and its output line, or a measured time or amount, named in its Impact), and leaving it costs more over a month than one run to fix it. Propose only an improvement that passes the improvement test: its gain can be shown (a measured time or amount, or a run or decision the change would have altered, named in its Benefit), and the gain over a month is more than one run to make the change. It never creates a task; the owner settles each proposal on the card, by filing it, filing it with your workaround, or dismissing it. `project` is the task’s own project or one in your linked projects. `description_md` of a finding has the labels **Where:**, **Found:**, **Problem:** and **Impact:**; that of an improvement has **Where:**, **Found:**, **Idea:** and **Benefit:**; each at the start of a line. `related` says whether a finding bears on this task. A related finding needs `bearing_md` (how it bears on this task), may carry `workaround_md`, and pauses the run until the owner settles it; build and verify propose unrelated findings only. An improvement is always unrelated: `related` is false in every phase. An unrelated proposal may carry `bearing_md` (why it came up here) and never `workaround_md`. Search with list_tasks and list_proposals first. A run makes at most 10 proposals, findings and improvements together.',
+        'Propose a task for a finding or an improvement outside your task. `kind` is required: `finding` for something wrong, a bug noticed on the way or a document that has drifted, or `improvement` for something that is not wrong but could be better, such as a simpler design, a missing capability or a cheaper way to run. Propose only a finding that passes the filing test: it does harm now, and you can show it (a run that failed or was sent back, a decision that went wrong, a command and its output line, or a measured time or amount, named in its Impact), and leaving it costs more over a month than one run to fix it. Propose only an improvement that passes the improvement test: its gain can be shown (a measured time or amount, or a run or decision the change would have altered, named in its Benefit), and the gain over a month is more than one run to make the change. It never creates a task; the owner settles each proposal on the card, by filing it, filing it with your workaround, or dismissing it. `project` is the task’s own project or one in your linked projects. `description_md` of a finding has the labels **Where:**, **Found:**, **Problem:** and **Impact:**; that of an improvement has **Where:**, **Found:**, **Idea:** and **Benefit:**; each at the start of a line. `related` says whether a finding bears on this task. A related finding needs `bearing_md` (how it bears on this task), may carry `workaround_md`, and pauses the run until the owner settles it; build and verify propose unrelated findings only. An improvement is always unrelated: `related` is false in every phase. An unrelated proposal may carry `bearing_md` (why it came up here) and never `workaround_md`. Search with list_tasks and list_proposals first. A run makes at most 10 proposals, findings and improvements together. `platforms` is optional: the platforms the task is specific to, a list of `windows`, `macos` and `ubuntu`; leave it out when the task concerns them all.',
       inputSchema: {
         project: z.string(),
         title: z.string(),
@@ -1542,6 +1543,7 @@ function registerProposalTools(server: McpServer, ctx: ToolContext): void {
         related: z.boolean(),
         bearing_md: z.string().optional(),
         workaround_md: z.string().optional(),
+        platforms: z.array(z.string()).optional(),
       },
     },
     async (input) => {
@@ -1595,6 +1597,13 @@ function registerProposalTools(server: McpServer, ctx: ToolContext): void {
       if (workaround !== undefined && (workaround === '' || workaround.length > WORKAROUND_LIMIT))
         return reply(`workaround_md must be 1–${WORKAROUND_LIMIT} characters after trimming.`, true)
 
+      const platforms = PLATFORMS.filter((value) => input.platforms?.includes(value))
+      if (input.platforms?.some((given) => !(PLATFORMS as readonly string[]).includes(given)))
+        return reply(
+          `platforms may hold only ${PLATFORMS.join(', ')}; leave it out when the task concerns them all. Nothing was saved.`,
+          true,
+        )
+
       const titled = checkTitle(input.title)
       if ('error' in titled) return reply(titled.error, true)
       const missing = missingLabels(input.description_md, proposalKind)
@@ -1621,6 +1630,7 @@ function registerProposalTools(server: McpServer, ctx: ToolContext): void {
           related: input.related,
           bearing_md: bearing === '' ? null : bearing,
           workaround_md: workaround ?? null,
+          platforms,
         })
         if (saved.paused) return reply(PAUSED_REPLY)
         return reply(
@@ -1637,7 +1647,7 @@ function registerProposalTools(server: McpServer, ctx: ToolContext): void {
     'list_proposals',
     {
       description:
-        'List every proposal of this task’s spec and delivery runs, newest run first, then by number: title, target project, its kind (finding or improvement), whether it is related, its outcome (null while open) and the task it filed.',
+        'List every proposal of this task’s spec and delivery runs, newest run first, then by number: title, target project, its kind (finding or improvement), the platforms it is specific to, whether it is related, its outcome (null while open) and the task it filed.',
     },
     async () => json(await proposalsOf(ctx.db, ctx.taskId)),
   )

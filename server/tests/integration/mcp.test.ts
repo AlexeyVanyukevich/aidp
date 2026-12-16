@@ -202,6 +202,16 @@ describe('the board MCP server', () => {
       expect(description).toContain(part)
   })
 
+  it('offers platforms as an optional argument of propose_task and names its values', async () => {
+    const { client } = await session()
+    const { tools } = await client.listTools()
+    const tool = tools.find((t) => t.name === 'propose_task')
+    expect(Object.keys(tool?.inputSchema.properties ?? {})).toContain('platforms')
+    expect(tool?.inputSchema.required ?? []).not.toContain('platforms')
+    for (const part of ['`platforms`', 'windows', 'macos', 'ubuntu'])
+      expect(tool?.description).toContain(part)
+  })
+
   it('lists the plan length limit in the save_plan description', async () => {
     const { client } = await session()
     const { tools } = await client.listTools()
