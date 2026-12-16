@@ -27,14 +27,15 @@ charter's bootstrap when `node_modules/charter/core/lib.mjs` is missing (`npm in
 running Node with npm's `npm-cli.js`, from `npm_execpath` else beside Node, with `GITHUB_TOKEN` or
 the GitHub CLI's login), stopping with a `✗` line and a hint, never a stack trace, when npm's
 script is not there or the install leaves no core; imports `charter/core/lib` and loads `.env` with
-its `loadEnvFile`; and hands over to `platform/src/run.ts`. `AIDP_RUN_PRINT_CWD` makes it print
+its `loadEnvFile`; and hands over to `scripts/run.ts`. `AIDP_RUN_PRINT_CWD` makes it print
 its working directory and exit, for a test.
 
-**The logic** is `platform/src/run.ts`, which plain Node loads through type stripping before
-anything else of the repository is built: erasable syntax only (`platform/tsconfig.json` has
-`verbatimModuleSyntax` and `erasableSyntaxOnly`, so tsc refuses what Node cannot strip), no
-relative imports, and `@board/platform` by the package's own name, which Node resolves through
-its `exports`. Everything it touches outside its files comes in as a `Machine`: charter's core
+**The logic** is `scripts/run.ts`, the root package's, which plain Node loads through type
+stripping before anything else of the repository is built: erasable syntax only (the root's
+`tsconfig.json` has `verbatimModuleSyntax` and `erasableSyntaxOnly`, so tsc refuses what Node
+cannot strip), no relative imports, and `@board/platform` by the package's own name, which Node
+resolves through its `exports`. The root's `package.json` declares both packages the logic and
+its launcher load, `@board/platform` and charter. Everything it touches outside its files comes in as a `Machine`: charter's core
 (typed there by what is used of it, since the core ships no types, CHR-18), the process host,
 the clock, the signals, the part starts and the HTTP and port checks; its datasets inject them.
 Every program a scenario starts goes through the core: `run` for a step on the terminal, `ask`
@@ -45,7 +46,7 @@ Chromium's probe are the running Node itself, and `@board/platform`'s helpers st
 status, as `set -e` did.
 
 **The parts.** `./run dev` starts the server, the web app and the runner, in that order, each
-through a launcher: `node platform/src/run-part.ts <part>`, started detached and hidden, its
+through a launcher: `node scripts/run-part.ts <part>`, started detached and hidden, its
 output appended to `.run/<part>.log`, which is rotated first (the five earlier logs kept as
 `.1` to `.5`, the new one beginning `── ./run dev started <UTC time> ──`). The launcher starts the
 server and the web app through their npm scripts (`npm run --workspace server dev`, `web dev`)
@@ -1061,10 +1062,10 @@ the tests stay portable. It checks `needNode`, `needDeps` and, unless `TEST_DATA
 that Chromium starts (it launches and closes `chromium` from `@playwright/test`); when it does not,
 the scenario exits non-zero naming `npx playwright install chromium`, before any step, so `Types`
 is never printed. Every step of `./run test`, `./run check` and `./run check:all` runs whatever the
-earlier ones returned: the four type checks, Lint, Formatting, the four suites and, in
+earlier ones returned: the five type checks, Lint, Formatting, the five suites and, in
 `check:all`, the journeys, so one round shows every layer that failed. `check` needs Docker
 up front, like `check:all`, and checks it before `Types`. Each step's output still streams as it
-runs and its `→ <step>` line is printed before it (`runStep` in `platform/src/run.ts` pipes it
+runs and its `→ <step>` line is printed before it (`runStep` in `scripts/run.ts` pipes it
 to the terminal and keeps its last lines). A failed step is recorded with its exit code by the
 outermost scenario, which a nested one (`check` under `check:all`, `test` under `check`) runs
 under. `check:all`
@@ -1127,9 +1128,11 @@ scenario chooses once, after the preflight, and prints one line: `Checking every
 the paths with `git diff --name-only --no-renames <sha> HEAD` and prints `Checking everything:
 <path> is outside the path map` for the first path no rule names, or `Checking only what changed
 since <sha>`. The first rule that matches a path decides: a path under `docs/` or a root `*.md`
-file reaches Formatting; `platform/**`, which `server` and `runner` import, reaches Types
-(platform), the platform suite and everything `server/**` reaches, the journeys unless under
-`platform/tests/`; `server/**` reaches Types (server), the server suite, Types (runner), the
+file reaches Formatting; `platform/**`, which `./run`'s logic, `server` and `runner` import,
+reaches Types (root), the root suite, Types (platform), the platform suite and everything
+`server/**` reaches, the journeys unless under `platform/tests/`; `scripts/**`,
+`tests/unit/**` and `tests/integration/**`, `./run`'s logic and its tests, reach Types (root),
+the root suite and Formatting, and the journeys from `scripts/` alone; `server/**` reaches Types (server), the server suite, Types (runner), the
 runner suite and Formatting, and the journeys unless under `server/tests/unit/` or
 `server/tests/integration/`; `runner/**` reaches Types (runner), the runner suite and Formatting,
 and the journeys unless under `runner/tests/unit/` or `runner/tests/integration/`; `web/**`
@@ -1141,7 +1144,7 @@ and never a missed failure. A step no path reaches prints one line, `<step name>
 unchanged. A group header (`→ Types`, `→ Tests`) and a step's own `→` line print only when a
 step under them runs, and `runner/scripts/flaky-journeys.ts` runs only when the journeys do.
 `Everything is clean`, `Failed steps:` and the exit code concern the steps that ran. `./run test`
-on its own chooses among its four suites.
+on its own chooses among its five suites.
 
 **How the stream fixtures are recorded.** The `.ndjson` files under `runner/tests/fixtures/stream/`
 are real `claude` output, which the fake claude replays and the normalizer's tests read. They are
@@ -2796,7 +2799,8 @@ until a restart. The fingerprint is a SHA-256 digest over the `.ts` files under 
 each as its path and its content. A missing `platform/src` makes it fail, which the guard refuses
 as it refuses any fingerprint failure. It reads the files as they are on disk, so uncommitted edits
 in the main checkout count, and it makes no `git` call. Nothing else counts: a non-`.ts` file under
-`runner/src`, `runner/tests`, `platform/tests`, `node_modules`, `.env`, `server/`, `web/`, and any
+`runner/src`, `runner/tests`, `platform/tests`, `./run`'s logic in `scripts/`, `node_modules`,
+`.env`, `server/`, `web/`, and any
 other checkout or task worktree. The daemon computes it once at start and gives it to every phase process as
 `BOARD_RUNNER_CODE`.
 

@@ -10,12 +10,15 @@ Everything below is this repository's own.
 `platform/`, `server/`, `runner/` and `web/` are npm workspaces. `platform/` (`@board/platform`)
 holds what the server and the runner both need to know about the OS they run on: how a program
 and a project's shell are found. It is one TypeScript file with no relative imports, which every
-loader here takes as source. Beside it, `platform/src/run.ts` holds `./run`'s logic and
-`platform/src/run-part.ts` the launcher each part of the board starts through; plain Node loads
-both by type stripping, so they keep to erasable syntax, write every type-only import as one, and
-import nothing relative at run time (`platform/tsconfig.json` checks the first two). The server follows the kit's backend
-layout; tests sit in each workspace's `tests/{unit,integration}/`, and the browser journeys,
-which drive the whole product, at the root in `tests/ui/`.
+loader here takes as source. The root package is `./run`'s: `scripts/run.ts` holds its logic and
+`scripts/run-part.ts` the launcher each part of the board starts through, and the root's
+`package.json` declares what they use, charter and `@board/platform`. Plain Node loads both
+`platform/src/index.ts` and these two by type stripping, so they keep to erasable syntax, write
+every type-only import as one, and import nothing relative at run time (`platform/tsconfig.json`
+and the root's `tsconfig.json` check the first two). The server follows the kit's backend layout;
+tests sit in each workspace's `tests/{unit,integration}/`, `./run`'s in the root's
+`tests/{unit,integration}/`, and the browser journeys, which drive the whole product, in the
+root's `tests/ui/`.
 
 ## The runner's copy of the wire types
 
@@ -116,25 +119,26 @@ groups, change the list there.
 
 ## Commit scopes
 
-`db`, `server`, `mcp`, `runner`, `platform`, `web`, `ui` for the browser journeys, `deps`. Omit the scope
+`db`, `server`, `mcp`, `runner`, `platform`, `run` for `./run` and its logic, `web`, `ui` for the browser journeys, `deps`. Omit the scope
 when the change is repository-wide.
 
 ## Before committing
 
-`./run check` — types, formatting, the web app's lint, and every workspace's suite. It needs
+`./run check` — types, formatting, the web app's lint, the root's suite and every workspace's. It needs
 Docker running, unless `TEST_DATABASE_URL` is set (see "Checks in CI"), which it checks first. `./run` starts the same way from bash, Git Bash and PowerShell;
 from cmd it is `.\run check`, and `node run check` works from any shell. Every step runs whatever the earlier ones returned, and a failed run ends with a `Failed steps:` block and the first failed step's exit code. A change to the web app also runs `./run test:ui`, the browser journeys; `./run check:all`
 runs both, the journeys whatever the check returned, and is what `npm test` runs.
 
 A workspace's own commands, for a change that touches one workspace:
 
-- the type check: `npx tsc --noEmit` in `platform`, `server`, `runner` and `web`. A server change also runs it
-  in `runner`, whose tests import server code;
+- the type check: `npx tsc --noEmit` at the root, in `platform`, `server`, `runner` and `web`. A
+  server change also runs it in `runner`, whose tests import server code, and a `platform` change
+  at the root, whose `./run` imports it;
 - web's lint: `npx oxlint --deny-warnings` in `web`;
 - the formatting check of the files you added or modified: `npx prettier --check <files>`, for
   example from `git diff --name-only --diff-filter=d <base>`, never a deleted file;
-- one test file of a workspace's suite: `npx vitest run tests/unit/<file>.test.ts` in that
-  workspace.
+- one test file of a suite: `npx vitest run tests/unit/<file>.test.ts` in that workspace, or at
+  the root for `./run`'s.
 
 A board run's builder uses these commands, and runs `./run check` only when it changed a shared
 file: the root `package.json`, `package-lock.json`, `run`, `.prettierignore`, a `tsconfig` file or
