@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Badge, Button, Empty, Markdown } from '@zellige/react'
 import { api, ApiError } from '../api'
 import { Loaded } from '../Loaded'
+import { PlatformBadges } from '../PlatformBadges'
 import type { HelpView, ProposalOutcome, ProposalView, TaskView } from '../types'
 
 /** The query key of a task's proposals: under `runs`, which every run event refreshes. */
@@ -80,7 +81,7 @@ export function proposalHelpAnnouncement(help: HelpView, title: string): string 
   return null
 }
 
-function ProposalCard({
+export function ProposalCard({
   proposal,
   helps,
   busyVariant,
@@ -109,6 +110,7 @@ function ProposalCard({
         <Badge tone={open ? 'warning' : proposal.outcome === 'dismiss' ? 'neutral' : 'success'}>
           {outcomeText(proposal.outcome)}
         </Badge>{' '}
+        <PlatformBadges platforms={proposal.platforms} />
         <span>
           To {proposal.project} · proposed in {proposal.phase}
         </span>

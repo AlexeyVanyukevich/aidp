@@ -15,6 +15,7 @@ const card = (id: string, state: TaskCard['state'], position: number): TaskCard 
   title: id,
   state,
   position,
+  platforms: [],
   phase: null,
   attempt: null,
   models: [],

@@ -1,6 +1,8 @@
+import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../src/api'
 import {
+  ProposalCard,
   arrivals,
   outcomeText,
   proposalHelp,
@@ -11,9 +13,10 @@ import {
 } from '../../src/card/ProposalsTab'
 import type { HelpView, ProposalView } from '../../src/types'
 
-// The kit's published build cannot load in Node here; these tests use only the tab's pure parts.
+// The kit's published build cannot load in Node here. A badge renders its text, which is all the
+// render tests read; the other tests use only the tab's pure parts.
 vi.mock('@zellige/react', () => ({
-  Badge: () => null,
+  Badge: ({ children }: { children?: unknown }) => <span data-badge>{children as string}</span>,
   Button: () => null,
   Card: () => null,
   Empty: () => null,
@@ -30,6 +33,7 @@ const proposal = (overrides: Partial<ProposalView> = {}): ProposalView => ({
   title: 'Radio cannot be unticked',
   description_md: 'd',
   kind: 'finding',
+  platforms: [],
   related: false,
   bearing_md: null,
   workaround_md: null,
@@ -98,6 +102,28 @@ describe('settleProblem', () => {
     },
     { name: 'a network error', error: new Error('offline'), text: 'That did not work. Try again.' },
   ])('$name', ({ error, text }) => expect(settleProblem(error)).toBe(text))
+})
+
+describe('the platform badges of a proposal', () => {
+  it.each<{ platforms: ProposalView['platforms']; badges: string[] }>([
+    { platforms: ['ubuntu'], badges: ['Ubuntu'] },
+    { platforms: [], badges: [] },
+  ])('for $platforms are $badges', ({ platforms, badges }) => {
+    const html = renderToStaticMarkup(
+      <ProposalCard
+        proposal={proposal({ platforms })}
+        helps={[]}
+        busyVariant={undefined}
+        headingRef={() => undefined}
+        onSettle={() => undefined}
+        onAsk={() => undefined}
+      />,
+    )
+    const shown = [...html.matchAll(/<span data-badge="true">([^<]*)<\/span>/g)].map(
+      (match) => match[1],
+    )
+    expect(shown).toEqual(['finding', 'unrelated', 'open', ...badges])
+  })
 })
 
 describe('arrivals', () => {

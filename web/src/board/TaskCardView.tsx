@@ -1,6 +1,7 @@
 import { Fragment, type DragEvent } from 'react'
 import { Link } from 'react-router'
 import { Badge } from '@zellige/react'
+import { PlatformBadges } from '../PlatformBadges'
 import type { TaskCard } from '../types'
 import { formatUsd, shortModel } from './columns'
 
@@ -50,6 +51,7 @@ export function TaskCardView({
             </Badge>{' '}
           </>
         )}
+        <PlatformBadges platforms={card.platforms} />
         {card.models.map((model) => (
           <Fragment key={model}>
             <Badge>{shortModel(model)}</Badge>{' '}

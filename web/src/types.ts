@@ -37,7 +37,11 @@ export interface ProjectWithLinks extends ProjectView {
   /** Every test command, ordered by lower-case name. */
   test_commands: TestCommand[]
 }
+/** A platform a task can be specific to. */
+export type Platform = 'windows' | 'macos' | 'ubuntu'
 export interface TaskCard {
+  /** The platforms the task is specific to; empty when it concerns them all. */
+  platforms: Platform[]
   id: string
   key: string
   title: string
@@ -52,6 +56,10 @@ export interface TaskCard {
   question_waiting: boolean
 }
 export interface TaskView {
+  /** The platforms the task is specific to; empty when it concerns them all. */
+  platforms: Platform[]
+  /** The machine the board runs on; null for one it has no name for. */
+  host_os: 'windows' | 'macos' | 'linux' | null
   /** Whether the latest delivery run opened a pull request. */
   has_pull_request: boolean
   id: string
@@ -429,6 +437,8 @@ export interface ProposalView {
   title: string
   description_md: string
   kind: 'finding' | 'improvement'
+  /** The platforms the proposed task is specific to; empty when it concerns them all. */
+  platforms: Platform[]
   related: boolean
   bearing_md: string | null
   workaround_md: string | null
