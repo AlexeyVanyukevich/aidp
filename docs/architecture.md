@@ -425,7 +425,9 @@ One that fails is listed under "Not proposed". Like the filing test it is prompt
 
 - `propose_task` takes `project`, `title`, `kind` (required: `finding` or `improvement`; any other
   value or none is refused, the reply naming both, and nothing is saved), `description_md`, `related`, and optionally
-  `bearing_md` and `workaround_md`. `project` is the task's own project or one it links to in
+  `bearing_md`, `workaround_md` and `platforms` (an array of `windows`, `macos` and `ubuntu`: the
+  platforms the task is specific to, left out when it concerns them all; any other value is refused,
+  the reply naming the three, and nothing is saved or paused). `project` is the task's own project or one it links to in
   `project_links`, read when the call is made, with case folded as `list_tasks` folds it; any other
   key is an error reply naming the upper-cased key and the allowed keys, ordered by key. The title
   is trimmed and must then be 1–200 characters. The description of a finding must carry the labels
@@ -454,7 +456,10 @@ One that fails is listed under "Not proposed". Like the filing test it is prompt
 **Storage.** `proposals.kind` (migration 019) is text, not null, with every earlier row set to
 `finding`; one check allows only `finding` and `improvement`, another that an improvement is not
 related. Its down step refuses while an improvement exists. `ProposalView`, the HTTP route,
-`list_proposals` and the proposal decision's `get_decision` carry `kind`.
+`list_proposals` and the proposal decision's `get_decision` carry `kind`. `proposals.platforms`
+holds the proposal's platforms (see Platforms); the HTTP route and `list_proposals` return them,
+the Proposals tab shows them as badges under the card's rule, and a settle as `file` or
+`workaround` creates the task with them.
 
 **Two sorts of proposal, by pause.** An _unrelated_ proposal leaves the run running and holds nothing back: Approve,
 Approve plan, the pull request, Mark done and the drag to Done behave as they do without it, and it
@@ -1330,6 +1335,25 @@ field's hint on the card says so. Resume of any other block leaves `runs.test_co
 and not stored. `GET /api/tasks/:id` carries `test_command_id` and `tested_with`, the
 `test_command` of the task's latest delivery run that has started (a newer run that never started
 does not hide an older one), or null.
+
+**Platforms.** `tasks.platforms` and `proposals.platforms` (migration 020, `text[]`, not null,
+empty by default) say which platforms a task is specific to: any of `windows`, `macos` and
+`ubuntu` (shown as Windows, macOS and Ubuntu; a Linux or WSL task is marked Ubuntu), stored without
+duplicates in that order. They are set by the owner on the card, in any state including Done, by
+the optional `platforms` of `POST /api/projects/:key/tasks`, and by the optional `platforms` of
+`propose_task`, whose filed task keeps them. `PATCH /api/tasks/:id` replaces the set, `[]` clearing
+it, without moving the card; a value outside the three is `validation_error`. An outside finding
+filed from a gate review arrives unmarked, and `get_task`, `read_task`, `list_tasks` and run
+handoffs do not carry the set.
+
+A card on the board shows one badge per platform. A task with no platforms, or with all three,
+shows none. The open card has a fieldset named Platforms with a checkbox per platform; a change
+saves at once, one `PATCH` in flight at a time, a later change being sent once the earlier save
+settles, and a failed save shows the saved set again. `GET /api/tasks/:id` carries `host_os`, the
+server's own machine from `AppDeps.platform` (default `process.platform`): `windows`, `macos`,
+`linux`, or null for any other. When the task has one or two platforms and none matches `host_os`
+(Ubuntu matches `linux`), the open card says `This task is specific to <names>; this board runs on
+<OS>.` in a live region. Nothing is blocked: no action or run reads the platforms.
 
 The settings page, at `/p/<KEY>/settings`, has one `main`: a `Board of <KEY>` link, the h1
 `<KEY> settings` (which takes focus on arrival), a status region, and the list read through the
