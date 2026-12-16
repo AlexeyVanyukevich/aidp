@@ -13,6 +13,7 @@ const proposal = (overrides: Record<string, unknown>) => ({
   title: 'Radio cannot be unticked',
   description_md: description,
   kind: 'finding',
+  platforms: [],
   related: true,
   bearing_md: 'It blocks the form.',
   workaround_md: 'Untick by hand.',
