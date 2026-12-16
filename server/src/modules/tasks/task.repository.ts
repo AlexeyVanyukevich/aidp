@@ -1,5 +1,6 @@
 import { sql, type Kysely, type Transaction } from 'kysely'
 import type { Database } from '../../db/schema.js'
+import { normalisePlatforms, type Platform } from '../../shared/platforms.js'
 import { planToKeepFor } from './plan-history.queries.js'
 import {
   readTitleSuggestion,
@@ -15,6 +16,8 @@ import type {
 } from '../../shared/vocabulary.js'
 
 export interface TaskView {
+  /** The platforms the task is specific to; empty when it concerns them all. */
+  platforms: Platform[]
   id: string
   key: string
   number: number
@@ -58,6 +61,7 @@ export interface RephraseView {
 }
 
 export interface TaskCard {
+  platforms: Platform[]
   id: string
   key: string
   title: string
@@ -152,6 +156,7 @@ export class TaskRepository {
         'tasks.position',
         'tasks.budget_usd',
         'tasks.test_command_id',
+        'tasks.platforms',
         'tasks.project_id',
         'projects.key as project_key',
         'projects.name as project_name',
@@ -219,6 +224,7 @@ export class TaskRepository {
       position: row.position,
       budget_usd: row.budget_usd === null ? null : Number(row.budget_usd),
       test_command_id: row.test_command_id,
+      platforms: row.platforms,
       tested_with: tested?.test_command ?? null,
       project: { key: row.project_key, name: row.project_name, github_repo: row.github_repo },
       approval:
@@ -243,7 +249,7 @@ export class TaskRepository {
   async board(projectId: string, projectKey: string): Promise<TaskCard[]> {
     const rows = await this.db
       .selectFrom('tasks')
-      .select(['id', 'number', 'title', 'state', 'position'])
+      .select(['id', 'number', 'title', 'state', 'position', 'platforms'])
       .where('project_id', '=', projectId)
       .orderBy('state')
       .orderBy('position')
@@ -272,6 +278,7 @@ export class TaskRepository {
       title: row.title,
       state: row.state,
       position: row.position,
+      platforms: row.platforms,
       // Filled in by the service from the latest run and the task's events.
       phase: null,
       attempt: null,
@@ -289,7 +296,12 @@ export class TaskRepository {
    */
   async insert(
     projectId: string,
-    input: { title: string; description_md?: string | undefined; budget_usd?: number | undefined },
+    input: {
+      title: string
+      description_md?: string | undefined
+      budget_usd?: number | undefined
+      platforms?: readonly Platform[] | undefined
+    },
     within?: Transaction<Database>,
   ): Promise<string> {
     const run = async (trx: Transaction<Database>): Promise<string> => {
@@ -315,6 +327,7 @@ export class TaskRepository {
           state: 'backlog',
           position: last + 1,
           budget_usd: input.budget_usd ?? null,
+          platforms: normalisePlatforms(input.platforms ?? []),
           updated_at: new Date(),
         })
         .returning('id')
@@ -332,11 +345,17 @@ export class TaskRepository {
       budget_usd?: number | null
       position?: number
       test_command_id?: string | null
+      platforms?: Platform[]
     },
   ): Promise<void> {
+    const { platforms, ...rest } = fields
     await this.db
       .updateTable('tasks')
-      .set({ ...fields, updated_at: new Date() })
+      .set({
+        ...rest,
+        ...(platforms === undefined ? {} : { platforms: normalisePlatforms(platforms) }),
+        updated_at: new Date(),
+      })
       .where('id', '=', id)
       .execute()
   }

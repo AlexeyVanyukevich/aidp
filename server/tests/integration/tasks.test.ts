@@ -428,6 +428,82 @@ describe('the test command a task chose', () => {
   })
 })
 
+describe('the platforms of a task', () => {
+  const create = (payload: object) =>
+    app.inject({ method: 'POST', url: '/api/projects/PAY/tasks', payload })
+  const patch = (id: string, payload: object) =>
+    app.inject({ method: 'PATCH', url: `/api/tasks/${id}`, payload })
+  const get = async (id: string) =>
+    (await app.inject({ method: 'GET', url: `/api/tasks/${id}` })).json()
+
+  it('are empty without the field, and stored without duplicates in their order', async () => {
+    const plain = await create({ title: 'Plain' })
+    const marked = await create({ title: 'Marked', platforms: ['ubuntu', 'windows', 'ubuntu'] })
+    expect(marked.statusCode).toBe(201)
+    expect((await get(plain.json().id)).platforms).toEqual([])
+    expect((await get(marked.json().id)).platforms).toEqual(['windows', 'ubuntu'])
+    const board = await app.inject({ method: 'GET', url: '/api/projects/PAY/tasks' })
+    expect(
+      board.json().tasks.map((t: { title: string; platforms: string[] }) => [t.title, t.platforms]),
+    ).toEqual([
+      ['Plain', []],
+      ['Marked', ['windows', 'ubuntu']],
+    ])
+  })
+
+  it.each(['backlog', 'done'] as const)(
+    'are replaced and cleared by a patch in %s, which moves nothing',
+    async (state) => {
+      const id = (await create({ title: 'T', platforms: ['windows'] })).json().id as string
+      if (state === 'done') expect((await patch(id, { state: 'done' })).statusCode).toBe(200)
+      for (const platforms of [['macos', 'ubuntu'], []]) {
+        const response = await patch(id, { platforms })
+        expect(response.statusCode).toBe(200)
+        expect(response.json()).toMatchObject({ platforms, state })
+        expect(await get(id)).toMatchObject({ platforms, state })
+      }
+    },
+  )
+
+  const refusals: {
+    name: string
+    send: (id: string) => ReturnType<typeof create>
+  }[] = [
+    { name: 'POST', send: () => create({ title: 'Bad', platforms: ['linux'] }) },
+    { name: 'PATCH', send: (id) => patch(id, { platforms: ['linux'] }) },
+  ]
+  it.each(refusals)('refuse a value outside the three on $name, writing nothing', async (row) => {
+    const created = await create({ title: 'T', platforms: ['windows'] })
+    expect(created.statusCode).toBe(201)
+    const id = created.json().id as string
+    const response = await row.send(id)
+    expect(response.statusCode).toBe(400)
+    expect(response.json().error).toBe('validation_error')
+    const tasks = await getTestDb().selectFrom('tasks').select('id').execute()
+    expect(tasks).toEqual([{ id }])
+    expect((await get(id)).platforms).toEqual(['windows'])
+  })
+})
+
+describe('host_os', () => {
+  const hosts: { platform: NodeJS.Platform; host: string | null }[] = [
+    { platform: 'win32', host: 'windows' },
+    { platform: 'darwin', host: 'macos' },
+    { platform: 'linux', host: 'linux' },
+    { platform: 'freebsd', host: null },
+  ]
+  it.each(hosts)('is $host for a server on $platform', async ({ platform, host }) => {
+    const hosted = await buildTestApp({ platform })
+    try {
+      const { id } = await seedTask(getTestDb(), projectId)
+      const response = await hosted.inject({ method: 'GET', url: `/api/tasks/${id}` })
+      expect(response.json().host_os).toBe(host)
+    } finally {
+      await hosted.close()
+    }
+  })
+})
+
 describe('POST /api/projects/:key/tasks/reorder', () => {
   const reorder = (key = 'PAY') =>
     app.inject({ method: 'POST', url: `/api/projects/${key}/tasks/reorder` })

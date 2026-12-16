@@ -2,6 +2,7 @@ import type { Kysely } from 'kysely'
 import type { Database } from '../../db/schema.js'
 import { publish } from '../../shared/bus.js'
 import { ConflictError, NotFoundError, ValidationError } from '../../shared/errors.js'
+import { hostOs, type HostOs, type Platform } from '../../shared/platforms.js'
 import type { TaskState } from '../../shared/vocabulary.js'
 import type { CostService } from '../costs/cost.service.js'
 import type { ProjectRepository, ProjectView } from '../projects/project.repository.js'
@@ -20,6 +21,8 @@ export class TaskService {
     private readonly projects: ProjectRepository,
     private readonly runs: RunRepository,
     private readonly costs: CostService,
+    /** The Node platform of the machine the board runs on. */
+    private readonly platform: NodeJS.Platform,
   ) {}
 
   private async project(key: string): Promise<ProjectView> {
@@ -28,10 +31,10 @@ export class TaskService {
     return project
   }
 
-  async get(id: string): Promise<TaskView> {
+  async get(id: string): Promise<TaskView & { host_os: HostOs | null }> {
     const task = await this.tasks.get(id)
     if (task === undefined) throw new NotFoundError('No such task')
-    return task
+    return { ...task, host_os: hostOs(this.platform) }
   }
 
   async board(key: string): Promise<{ project: ProjectView; tasks: TaskCard[] }> {
@@ -62,7 +65,7 @@ export class TaskService {
 
   async create(
     key: string,
-    input: { title: string; description_md?: string; budget_usd?: number },
+    input: { title: string; description_md?: string; budget_usd?: number; platforms?: Platform[] },
   ): Promise<TaskView> {
     const project = await this.project(key)
     const id = await this.tasks.insert(project.id, input)
@@ -78,6 +81,7 @@ export class TaskService {
       budget_usd?: number | null
       position?: number
       test_command_id?: string | null
+      platforms?: Platform[]
       state?: 'done'
     },
   ): Promise<TaskView> {
