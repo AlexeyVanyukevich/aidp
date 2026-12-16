@@ -226,3 +226,20 @@ td {
 .build-report code {
   overflow-wrap: anywhere;
 }
+
+.platforms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zl-space-1) var(--zl-space-4);
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.platforms legend {
+  padding: 0;
+  margin-block-end: var(--zl-space-1);
+  font-size: var(--zl-text-sm);
+  color: var(--zl-ink-soft);
+}

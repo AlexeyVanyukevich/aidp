@@ -56,6 +56,7 @@ import { AllowFilesForm } from './AllowFilesForm'
 import { decisionMode, decisionRenderers, HelpButtons, HelpResults } from './HelpPanel'
 import { CostTab } from './CostTab'
 import { PlanTab } from './PlanTab'
+import { PlatformsChoice, PlatformWarning } from './PlatformsChoice'
 import { arrivals, proposalHelpAnnouncement, proposalsKey, ProposalsTab } from './ProposalsTab'
 import { PrTab } from './PrTab'
 import { SpecTab } from './SpecTab'
@@ -651,6 +652,14 @@ export function CardDrawer() {
                 task={t}
                 onChoose={(id, said) => choose.mutate(id, { onSuccess: () => setMessage(said) })}
               />
+              <PlatformsChoice
+                key={t.id}
+                task={t}
+                onStart={() => setProblem(undefined)}
+                onSaved={setMessage}
+                onFail={fail}
+              />
+              <PlatformWarning task={t} />
               <Tabs
                 ref={tabs}
                 label={`${t.key} sections`}
