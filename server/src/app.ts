@@ -33,6 +33,8 @@ export interface AppDeps {
   repoInspector?: RepoInspector
   /** How a repository path is judged: the machine's own rules unless a test injects others. */
   paths?: PathRules
+  /** The Node platform of the board's machine: `process.platform` unless a test injects one. */
+  platform?: NodeJS.Platform
   bus?: Bus
   gh?: Gh
 }
@@ -44,6 +46,7 @@ declare module 'fastify' {
     clock: () => Date
     repoInspector: RepoInspector
     paths: PathRules
+    platform: NodeJS.Platform
     bus: Bus
     gh: Gh
   }
@@ -79,6 +82,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   registerErrorHandler(app)
   app.decorate('repoInspector', deps.repoInspector ?? createRepoInspector())
   app.decorate('paths', deps.paths ?? realPathRules)
+  app.decorate('platform', deps.platform ?? process.platform)
   // One gh for every call: the poller, a pull request opened, a merge or close pressed.
   app.decorate(
     'gh',

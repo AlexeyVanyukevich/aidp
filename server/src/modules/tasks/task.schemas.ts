@@ -1,4 +1,5 @@
 import { Type } from 'typebox'
+import { PlatformList } from '../../shared/platforms.js'
 import { NonBlankString, Uuid } from '../../shared/schemas.js'
 
 const Budget = Type.Number({ exclusiveMinimum: 0, maximum: 10_000 })
@@ -11,6 +12,7 @@ export const CreateTaskBody = Type.Object(
     title: NonBlankString({ maxLength: 200 }),
     description_md: Type.Optional(Type.String({ maxLength: 100_000 })),
     budget_usd: Type.Optional(Budget),
+    platforms: Type.Optional(PlatformList),
   },
   { additionalProperties: false },
 )
@@ -23,6 +25,8 @@ export const PatchTaskBody = Type.Object(
     position: Type.Optional(Type.Number()),
     // A command of the task's project; null follows the project's default.
     test_command_id: Type.Optional(Type.Union([Uuid, Type.Null()])),
+    // Replaces the task's set, in every state; [] clears it.
+    platforms: Type.Optional(PlatformList),
     // Marks the task done: a drag from Review, or Mark done from Backlog, Spec review or Failed.
     // Every other move is a button with its own endpoint.
     state: Type.Optional(Type.Literal('done')),

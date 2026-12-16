@@ -53,6 +53,7 @@ export function registerTasks(instance: FastifyInstance): void {
     new ProjectRepository(app.db),
     new RunRepository(app.db),
     new CostService(app.db),
+    app.platform,
   )
 
   app.get('/api/projects/:key/tasks', { schema: { params: ProjectKeyParams } }, async (request) =>
