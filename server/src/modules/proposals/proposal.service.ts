@@ -1,6 +1,7 @@
 import type { Kysely, Transaction } from 'kysely'
 import type { Database, ProposalKind } from '../../db/schema.js'
 import { publish } from '../../shared/bus.js'
+import { normalisePlatforms, type Platform } from '../../shared/platforms.js'
 import { ConflictError, NotFoundError } from '../../shared/errors.js'
 import type { ProposalOutcome } from '../../shared/vocabulary.js'
 import { settleHelps } from '../approvals/help.service.js'
@@ -49,6 +50,7 @@ export interface ProposeInput {
   related: boolean
   bearing_md: string | null
   workaround_md: string | null
+  platforms?: readonly Platform[]
 }
 
 export interface Proposed {
@@ -231,6 +233,7 @@ export class ProposalService {
           related: input.related,
           bearing_md: input.bearing_md,
           workaround_md: input.workaround_md,
+          platforms: normalisePlatforms(input.platforms ?? []),
           approval_id: approvalId,
           created_at: now,
         })
@@ -380,6 +383,7 @@ export class ProposalService {
           {
             title: proposal.title.trim(),
             description_md: filedDescription(proposal.description_md, line),
+            platforms: proposal.platforms,
           },
           trx,
         )

@@ -494,6 +494,84 @@ describe('propose_task', () => {
   })
 })
 
+describe('the platforms of a proposal', () => {
+  it('are stored in their order without duplicates, and empty when left out', async () => {
+    const w = await world()
+    const marked = await propose(w, { title: 'Marked', platforms: ['macos', 'windows', 'macos'] })
+    expect(marked.isError).toBe(false)
+    expect((await propose(w, { title: 'Plain' })).isError).toBe(false)
+    expect((await proposals(w.runId)).map((p) => [p.title, p.platforms])).toEqual([
+      ['Marked', ['windows', 'macos']],
+      ['Plain', []],
+    ])
+  })
+
+  it('outside the three are refused, naming them, with nothing saved or paused', async () => {
+    const w = await world({ phase: 'spec', kind: 'spec' })
+    await db()
+      .updateTable('tasks')
+      .set({ state: 'spec_draft' })
+      .where('id', '=', w.taskId)
+      .execute()
+    const out = await propose(w, { related: true, bearing_md: 'it blocks', platforms: ['linux'] })
+    expect(out.isError).toBe(true)
+    for (const value of ['windows', 'macos', 'ubuntu']) expect(out.text).toContain(value)
+    expect(await proposals(w.runId)).toHaveLength(0)
+    expect(await db().selectFrom('approval_requests').select('id').execute()).toHaveLength(0)
+    const run = await db()
+      .selectFrom('runs')
+      .select('status')
+      .where('id', '=', w.runId)
+      .executeTakeFirstOrThrow()
+    expect(run.status).toBe('running')
+  })
+
+  it('are returned by the proposals endpoint and by list_proposals', async () => {
+    const w = await world()
+    expect((await propose(w, { platforms: ['ubuntu'] })).isError).toBe(false)
+    const http = await app.inject({ method: 'GET', url: `/api/tasks/${w.taskId}/proposals` })
+    expect(http.json()).toMatchObject([{ platforms: ['ubuntu'] }])
+    expect(JSON.parse((await w.call('list_proposals')).text)).toMatchObject([
+      { platforms: ['ubuntu'] },
+    ])
+  })
+
+  const settlements: { variant: 'file' | 'workaround'; related: boolean }[] = [
+    { variant: 'file', related: false },
+    { variant: 'workaround', related: true },
+  ]
+  it.each(settlements)('are copied to the task filed by $variant', async ({ variant, related }) => {
+    const w = related ? await world({ phase: 'spec', kind: 'spec' }) : await world()
+    if (related)
+      await db()
+        .updateTable('tasks')
+        .set({ state: 'spec_draft' })
+        .where('id', '=', w.taskId)
+        .execute()
+    const out = await propose(w, {
+      platforms: ['windows'],
+      ...(related ? { related: true, bearing_md: 'it blocks', workaround_md: 'do x' } : {}),
+    })
+    expect(out.isError).toBe(false)
+    const { id } = await db()
+      .selectFrom('proposals')
+      .select('id')
+      .where('run_id', '=', w.runId)
+      .executeTakeFirstOrThrow()
+    const settled = await app.inject({
+      method: 'POST',
+      url: `/api/tasks/${w.taskId}/proposals/${id}/settle`,
+      payload: { variant },
+    })
+    expect(settled.statusCode).toBe(200)
+    const filed = await app.inject({
+      method: 'GET',
+      url: `/api/tasks/${settled.json().filed_task.id}`,
+    })
+    expect(filed.json().platforms).toEqual(['windows'])
+  })
+})
+
 describe('list_proposals', () => {
   it('equals the HTTP body, newest run first (AC24, AC25)', async () => {
     const w = await world()
