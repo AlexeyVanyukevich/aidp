@@ -1,4 +1,5 @@
 import type { ColumnType, Generated, JSONColumnType } from 'kysely'
+import type { Platform } from '../shared/platforms.js'
 import type {
   ApprovalKind,
   ApprovalStatus,
@@ -65,6 +66,8 @@ export interface TasksTable {
   budget_usd: ColumnType<string | null, number | null | undefined, number | null>
   /** The project test command the owner chose; null follows the project's default. */
   test_command_id: ColumnType<string | null, string | null | undefined, string | null>
+  /** The platforms the task is specific to; empty when it concerns them all. */
+  platforms: ColumnType<Platform[], Platform[] | undefined, Platform[]>
   created_at: Generated<Date>
   updated_at: Timestamp
 }
@@ -157,6 +160,7 @@ export interface ProposalsTable {
   related: boolean
   bearing_md: string | null
   workaround_md: string | null
+  platforms: ColumnType<Platform[], Platform[] | undefined, Platform[]>
   approval_id: string | null
   outcome: ColumnType<
     ProposalOutcome | null,
