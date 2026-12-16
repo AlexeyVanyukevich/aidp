@@ -14,6 +14,7 @@ import type {
   PrFile,
   ProjectView,
   ProjectWithLinks,
+  Platform,
   RunView,
   SpecView,
   TestCommand,
@@ -106,6 +107,7 @@ export const api = {
       position?: number
       state?: 'done'
       test_command_id?: string | null
+      platforms?: Platform[]
     },
   ) => request<TaskView>('PATCH', `/api/tasks/${id}`, patch),
   action: (
