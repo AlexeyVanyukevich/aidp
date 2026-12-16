@@ -96,6 +96,11 @@ test('a change made while an earlier save is in flight keeps both', async ({ pag
   let release!: () => void
   const gate = new Promise<void>((resolve) => (release = resolve))
   let patches = 0
+  let answered = 0
+  page.on('response', (response) => {
+    const sent = response.request()
+    if (sent.method() === 'PATCH' && sent.url().endsWith(`/api/tasks/${task}`)) answered += 1
+  })
   await page.route(`**/api/tasks/${task}`, async (route) => {
     if (route.request().method() === 'PATCH' && ++patches === 1) await gate
     await route.continue()
@@ -106,6 +111,8 @@ test('a change made while an earlier save is in flight keeps both', async ({ pag
   await expect.poll(() => patches).toBe(1)
   await box(page, 'macOS').check()
   release()
+  // Both saves must have been answered: before the held one lands, the set can look right.
+  await expect.poll(() => answered).toBe(2)
   await expect.poll(() => stored(request, task)).toEqual(['windows', 'macos'])
   await expect(box(page, 'Windows')).toBeChecked()
   await expect(box(page, 'macOS')).toBeChecked()
