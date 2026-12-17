@@ -6,6 +6,7 @@ import {
   BLANK_FAILING_LINE,
   LOAD_ONLY,
   NO_CALL,
+  NO_CALL_CD,
   NO_TALLY,
   refusalOf,
   renderBuildReport,
@@ -185,6 +186,24 @@ const ROWS: Row[] = [
     expected: NO_CALL,
   },
   {
+    name: 'a command with a cd prefix the call did not have',
+    entry: entry({ command: `cd /w/server && ${CMD}` }),
+    calls: [call(TALLY)],
+    expected: NO_CALL_CD,
+  },
+  {
+    name: 'a command with a cd prefix whose remainder matches no call',
+    entry: entry({ command: 'cd /w && ls' }),
+    calls: [call(TALLY)],
+    expected: NO_CALL,
+  },
+  {
+    name: 'a command equal to a call that began with cd',
+    entry: entry({ command: `cd /w && ${CMD}` }),
+    calls: [call(TALLY, `cd /w && ${CMD}`)],
+    expected: null,
+  },
+  {
     name: 'a second quoted line missing',
     entry: entry({ quoted_lines: [TALLY, 'absent line'] }),
     calls: [call(TALLY)],
@@ -262,6 +281,7 @@ const failing = (failing_line: string): BuildEntry => ({
   way: 'before_code',
   failing_line,
 })
+const cdFailing = (command: string): BuildEntry => ({ ...failing(FAILING), command })
 const TEST_ROWS: { name: string; entry: BuildEntry; calls: BashCall[]; expected: string | null }[] =
   [
     {
@@ -287,6 +307,48 @@ const TEST_ROWS: { name: string; entry: BuildEntry; calls: BashCall[]; expected:
       entry: failing("Error: Cannot find module '../x.js'"),
       calls: [call("Error: Cannot find module '../x.js'")],
       expected: LOAD_ONLY,
+    },
+    {
+      name: 'a cd prefix the call did not have',
+      entry: cdFailing('cd /w/server && npx vitest run a.test.ts'),
+      calls: [call(FAILING, 'npx vitest run a.test.ts')],
+      expected: NO_CALL_CD,
+    },
+    {
+      name: 'a double-quoted cd path with a space',
+      entry: cdFailing('cd "/w/my dir" && npx vitest run a.test.ts'),
+      calls: [call(FAILING, 'npx vitest run a.test.ts')],
+      expected: NO_CALL_CD,
+    },
+    {
+      name: 'a single-quoted cd path',
+      entry: cdFailing("cd '/w/server' && npx vitest run a.test.ts"),
+      calls: [call(FAILING, 'npx vitest run a.test.ts')],
+      expected: NO_CALL_CD,
+    },
+    {
+      name: 'a bare cd path',
+      entry: cdFailing('cd server&&  npx vitest run a.test.ts'),
+      calls: [call(FAILING, 'npx vitest run a.test.ts')],
+      expected: NO_CALL_CD,
+    },
+    {
+      name: 'a cd command whose remainder matches no call',
+      entry: cdFailing('cd /w && ls'),
+      calls: [call(FAILING, 'pwd')],
+      expected: NO_CALL,
+    },
+    {
+      name: 'a command with no cd while the call began with it',
+      entry: cdFailing('npx vitest run a.test.ts'),
+      calls: [call(FAILING, 'cd /w && npx vitest run a.test.ts')],
+      expected: NO_CALL,
+    },
+    {
+      name: 'a cd command equal to its call',
+      entry: cdFailing('cd /w/server && npx vitest run a.test.ts'),
+      calls: [call(FAILING, 'cd /w/server && npx vitest run a.test.ts')],
+      expected: null,
     },
     {
       name: 'a line the kept output lacks',
