@@ -150,7 +150,11 @@ export const PLAN = {
 
 export const report = (status: 'pass' | 'fail') => ({
   tool: 'save_report',
-  args: { summary: status, criteria: [{ id: 'AC1', status, evidence: 'src/retry.ts' }] },
+  args: {
+    summary: status,
+    criteria: [{ id: 'AC1', status, evidence: 'src/retry.ts' }],
+    proofs: [],
+  },
 })
 
 /** The few response fields these scenarios read. */

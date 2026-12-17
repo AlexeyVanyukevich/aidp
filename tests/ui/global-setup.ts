@@ -34,6 +34,7 @@ const PASS = {
   args: {
     summary: 'Passed',
     criteria: [{ id: 'AC1', status: 'pass', evidence: 'src/retry.ts lists 1, 2 and 4' }],
+    proofs: [],
   },
 }
 const FAIL = {
@@ -41,6 +42,7 @@ const FAIL = {
   args: {
     summary: 'Failed',
     criteria: [{ id: 'AC1', status: 'fail', evidence: 'src/retry.ts does not list 1, 2 and 4' }],
+    proofs: [],
   },
 }
 /** A builder that asks first, then builds once answered. */
@@ -429,6 +431,7 @@ const SCRIPT = {
             tool: 'save_report',
             args: {
               summary: 'One is yours',
+              proofs: [],
               criteria: [
                 { id: 'AC1', status: 'pass', evidence: 'src/retry.ts lists 1, 2 and 4' },
                 { id: 'AC2', status: 'owner', evidence: 'the banner is not in the diff to run' },
@@ -473,6 +476,7 @@ const SCRIPT = {
             tool: 'save_report',
             args: {
               summary: 'One is withdrawn',
+              proofs: [],
               criteria: [
                 { id: 'AC1', status: 'pass', evidence: 'src/retry.ts lists 1, 2 and 4' },
                 {
@@ -505,6 +509,7 @@ const SCRIPT = {
         tool: 'save_report',
         args: {
           summary: 'Passed',
+          proofs: [],
           criteria: [{ id: 'AC1', status: 'pass', evidence: 'src/retry.ts lists 1, 2 and 4' }],
         },
       },
