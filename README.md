@@ -133,13 +133,14 @@ blocks the run it was carrying out rather than failing it: start the runner agai
 Resume on the card. The timings that govern
 pauses and blocks have defaults, and can be set in `.env`:
 
-| Setting          | Default | What it is                                                    |
-| ---------------- | ------- | ------------------------------------------------------------- |
-| `SWEEP_MS`       | 60 000  | How often the server looks for lost runners and old questions |
-| `PAUSE_GRACE_MS` | 60 000  | How long a paused `claude` has to end its turn                |
-| `STOP_GRACE_MS`  | 10 000  | How long an interrupted `claude` has before its tree is ended |
-| `MARKER_POLL_MS` | 500     | How often the runner looks for the paused marker              |
-| `RUN_SLOTS`      | 1       | How many runs the runner carries at once, one per project     |
+| Setting             | Default | What it is                                                                        |
+| ------------------- | ------- | --------------------------------------------------------------------------------- |
+| `SWEEP_MS`          | 60 000  | How often the server looks for lost runners and old questions                     |
+| `PAUSE_GRACE_MS`    | 60 000  | How long a paused `claude` has to end its turn                                    |
+| `STOP_GRACE_MS`     | 10 000  | How long an interrupted `claude` has before its tree is ended                     |
+| `MARKER_POLL_MS`    | 500     | How often the runner looks for the paused marker                                  |
+| `RUN_SLOTS`         | 1       | How many runs the runner carries at once, one per project                         |
+| `BOARD_PROJECT_KEY` | AIDP    | The board's own project; a run on any other keeps the board out of its repository |
 
     ./run check          # types, lint, formatting, every suite, each run whatever the earlier ones returned (needs Docker, unless TEST_DATABASE_URL is set)
     ./run check:all      # check, then, whatever it returned, the browser journeys with one retry (needs Chromium too); a failure ends with a Failed steps block
