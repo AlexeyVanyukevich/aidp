@@ -5,6 +5,7 @@ import type { PlanData, ReportData, Work } from './contract.js'
 import type { RunnerConfig } from './config.js'
 import { GitError, type Git } from './git.js'
 import { foldBuildReports } from './build-reports.js'
+import { isManagedProject } from './managed-project.js'
 import {
   buildHandoff,
   DIFF_MAX,
@@ -364,6 +365,7 @@ export async function carryOut(
     const changesNote =
       continuing !== null && !ownNote && name !== 'plan' ? (run.note ?? undefined) : undefined
     const approvalNote = specOf().approval_note
+    const managed = isManagedProject(project.key, deps.config.boardProjectKey)
     const common = {
       ...(rerunNote === undefined ? {} : { rerunNote }),
       ...(changesNote === undefined ? {} : { changesNote }),
@@ -381,6 +383,7 @@ export async function carryOut(
       summaries: await summaries(),
       buildReports: await buildReports(),
       linked: linkedForHandoff(runDir),
+      ...(managed ? { managedProject: { baseBranch: project.base_branch } } : {}),
     }
     if (name === 'plan')
       return buildHandoff({
@@ -1114,7 +1117,9 @@ export async function carryOut(
             return { outcome: 'review' as const, extra: {} }
           }
           const report = (await getRun()).artifacts.filter((a) => a.kind === 'verify_report').at(-1)
+          const managed = isManagedProject(project.key, deps.config.boardProjectKey)
           const body = pullRequestBody({
+            managed,
             taskKey: task.key,
             run: run.number,
             specVersion: specOf().version,
@@ -1146,7 +1151,7 @@ export async function carryOut(
               githubRepo: project.github_repo,
               base: project.base_branch,
               branch,
-              title: `${task.key}: ${task.title}`,
+              title: managed ? task.title : `${task.key}: ${task.title}`,
               body,
             }))
           return { outcome: 'review' as const, extra: { pr_number: pr.number, pr_url: pr.url } }

@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
 import type { Work } from './contract.js'
+import { isManagedProject } from './managed-project.js'
 import { buildHandoff } from './phases/handoff.js'
 import { linkedForHandoff } from './linked.js'
 import { clearPendingAnswer, prepareRunDir } from './phases/run-dir.js'
@@ -33,6 +34,9 @@ export async function draftSpec(
       budgetUsd: task.budget_usd,
       summaries: [],
       linked: linkedForHandoff(runDir),
+      ...(isManagedProject(project.key, deps.config.boardProjectKey)
+        ? { managedProject: { baseBranch: project.base_branch } }
+        : {}),
       base: { branch: project.base_branch, commit: await deps.git.head(worktree) },
     })
 

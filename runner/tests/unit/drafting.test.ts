@@ -226,3 +226,19 @@ describe('a refused spec phase (AIDP-14)', () => {
     expect(h.runEnd()).toBeUndefined()
   })
 })
+
+describe('the spec run’s handoff', () => {
+  it.each([
+    { name: 'the board’s own project', boardProjectKey: undefined, managed: false },
+    { name: 'a managed project', boardProjectKey: 'AIDP', managed: true },
+  ])(
+    'AC5: carries the managed project element for $name only when managed',
+    async ({ boardProjectKey, managed }) => {
+      const h = harness(boardProjectKey === undefined ? {} : { boardProjectKey })
+      await draft(START, h)
+      const text = h.handoffs['spec-1'] ?? ''
+      expect(text.length).toBeGreaterThan(0)
+      expect(text.includes('<managed_project base_branch="main">')).toBe(managed)
+    },
+  )
+})
