@@ -576,7 +576,12 @@ const BUILDER_TEST_RULES: { rule: string; clause: string }[] = [
   {
     rule: 'a long failing proof runs in the long-proof form with one test command',
     clause:
-      'When a failing proof’s output may be longer than 8,000 characters, run it in this form, with one test command in place of <command>, optionally after a `cd … &&`, and nothing joined to it by `;`, and save the whole line as the proof’s command:',
+      'When a failing proof’s output may be longer than 8,000 characters, run it in this form, with one test command in place of <command>, and nothing joined to it by `;`, and save the whole line as the proof’s command:',
+  },
+  {
+    rule: 'a saved command is exactly the Bash call’s text, with a cd only when the call began with it',
+    clause:
+      'A saved command is exactly the Bash call’s text: a `cd … &&` belongs in it only when the call itself began with it, because Claude Code keeps the shell’s directory from one call to the next.',
   },
   {
     rule: 'a proof’s command is not piped through tail or head',
