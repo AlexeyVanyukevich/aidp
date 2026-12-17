@@ -271,7 +271,7 @@ not have them. The tool lists, besides Read, Grep, Glob and (planner, verifier) 
 - builder (with Edit, Write, Bash): `get_task`, `get_spec`, `list_tasks`, `read_task`,
   `propose_task`, `list_proposals`, `log_step`, `request_approval`, `save_build_report`;
 - verifier (with Bash): `get_task`, `get_spec`, `list_tasks`, `read_task`, `propose_task`,
-  `list_proposals`, `save_report`, `log_step`, `request_approval`.
+  `list_proposals`, `save_report` (with `proofs`, below), `log_step`, `request_approval`.
 
 - `list_projects` takes no input and returns `[{ key, name }]`, ordered by key.
 - `list_tasks` takes `project`, a project key, and an optional `filter`. It returns
@@ -901,6 +901,25 @@ points.", or "1 note point is yours to check." when no criterion is left to the 
 for an owner-check criterion names the hand check, plus whatever a run can still check. The board
 records no result of the hand check.
 
+**The proofs in the report.** `save_report` takes a `proofs` array of at most 200 entries, `{
+criterion, test, proof, build_attempt?, run? }`, rejecting unknown fields and stored in the
+report's `data`. It lists every test written for a criterion that the diff adds or changes. `test`
+is 1 to 500 characters, the test's name as the build report names it. `proof` is `entry` or `none`:
+`none` marks a test no saved entry proves under the verifier's rules, an entry that exists but is no
+proof included. `build_attempt` (required with `entry`) and `run` (a run of the same task with a
+smaller number than this run's) are allowed only with `entry`. In a delivery run's running Verify
+phase `proofs` is required (`missing_proofs`; an empty array means the diff adds or changes no such
+test); elsewhere it is optional, and a given `proofs` is always checked. The check is a pure
+function, `checkProofs` in `server/src/modules/mcp/proof-check.ts`, which imports nothing from
+`db/`; the tool loads the task's `build_report` artifacts and `foldSavedTests` folds them as the
+runner does (a later entry for a name replaces the earlier within a Build phase; phases of one
+attempt fold together). Refusals, saving nothing: `unknown_proof_criterion`;
+`pass_with_unproved_test` (a `none` on a criterion with verdict `pass` or `owner`, naming the
+criterion and the first such test; `fail` is accepted); `proof_not_saved` (the named run or
+attempt has no entry of that name, after trimming and undoing the handoff's `&amp;`, `&lt;`, `&gt;`,
+`&quot;`); `proof_is_cannot_run`. The report body adds a Tests table after the criteria table when
+`proofs` is not empty.
+
 **The owner's notes in the report.** `save_report` takes an optional `notes` array of `{ note,
 point, status, evidence }`, stored in the report's `data`; a report saved without it reads as having
 none. `note` is `approval` (the spec's approval note) or `plan` (the plan's note, as `planNote`
@@ -1231,7 +1250,10 @@ but a proof counts only for the test as that attempt left it (a later entry that
 attempt whose entry it used. An entry that shows only a load failure, or whose stubs list kept whole
 the code under test, is no proof; a stub kept `partial` counts for a test of that file when
 `removed` names the code the test tests and the failing line meets the same rules, and is no proof
-when `removed` lacks that code or names only a precondition, and neither is a test no entry names. With no proof and no
+when `removed` lacks that code or names only a precondition, and neither is a test no entry names. The verifier lists each such test in `save_report`'s
+`proofs`, with the build attempt of the entry it used and `none` when no entry, and no accepted
+reason, proves it; the board refuses a pass on a criterion that has a test marked `none`, and a
+claim that no saved entry backs. With no proof and no
 accepted reason the criterion fails, with evidence starting `never seen failing:`, naming the test
 and what the saved entries lack. `guards_base` is accepted only when the base's code already shows
 the behaviour, judged from the branch's files the diff leaves unchanged and the lines it removes;
