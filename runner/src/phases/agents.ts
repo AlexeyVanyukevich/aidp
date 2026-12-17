@@ -78,6 +78,7 @@ export const PHASES: Record<PhaseName, PhaseConfig> = {
         'log_step',
         'request_approval',
         'save_build_report',
+        'stop_build',
       ]),
     ],
   },
@@ -312,6 +313,9 @@ export const AFFECTED_TESTS_SEARCH =
 export const LONG_PROOF_FORM =
   'f=$(mktemp); <command> > "$f" 2>&1; s=$?; tail -c 8000 "$f"; rm -f "$f"; exit $s'
 
+const STOP_BUILD =
+  'Call stop_build only when the spec itself says the build stops with no change when a check fails and that check failed; never because the work is hard or a step failed. Then make no commit, leave no edit in the tree, call stop_build once, and reply with one paragraph that says what was checked and what it showed.'
+
 export const AGENTS: Record<
   string,
   { description: string; prompt: string; tools: string[]; model: string }
@@ -410,6 +414,7 @@ export const AGENTS: Record<
       'If the handoff carries a failing verify report, fix exactly what it says failed.',
       PROPOSING('your closing paragraph'),
       PROPOSING_UNRELATED,
+      STOP_BUILD,
       'Finish by saving with save_build_report every proof and every run on the base not yet saved, then reply with one paragraph.',
     ].join('\n\n'),
   },

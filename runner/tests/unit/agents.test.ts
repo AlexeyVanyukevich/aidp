@@ -1006,6 +1006,7 @@ describe('the board-reading tools', () => {
       'mcp__board__log_step',
       'mcp__board__request_approval',
       'mcp__board__save_build_report',
+      'mcp__board__stop_build',
     ],
     verify: [
       'Read',
@@ -1799,5 +1800,24 @@ describe('the builder’s targeted checks', () => {
     'A failure your change did not cause is named in your closing paragraph, and you change nothing for it',
   ])('AC5: the checks paragraph holds %s', (text) => {
     expect(checks()).toContain(text)
+  })
+})
+
+describe('stop_build', () => {
+  it('AC5: is a tool of the build phase only', () => {
+    expect(PHASES.build.tools).toContain('mcp__board__stop_build')
+    for (const [name, phase] of Object.entries(PHASES))
+      if (name !== 'build') expect(phase.tools).not.toContain('mcp__board__stop_build')
+    for (const [name, agent] of Object.entries(AGENTS))
+      if (name !== 'builder') expect(agent.tools).not.toContain('mcp__board__stop_build')
+  })
+
+  it.each([
+    'stop_build',
+    'only when the spec itself says the build stops with no change when a check fails',
+    'never because the work is hard or a step failed',
+    'make no commit, leave no edit in the tree',
+  ])('AC5: the Build prompt says %s', (words) => {
+    expect(AGENTS.builder!.prompt).toContain(words)
   })
 })
