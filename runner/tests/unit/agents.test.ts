@@ -1016,6 +1016,7 @@ describe('the board-reading tools', () => {
       'Agent',
       'mcp__board__get_task',
       'mcp__board__get_spec',
+      'mcp__board__list_projects',
       'mcp__board__list_tasks',
       'mcp__board__read_task',
       'mcp__board__propose_task',
@@ -1819,5 +1820,127 @@ describe('stop_build', () => {
     'make no commit, leave no edit in the tree',
   ])('AC5: the Build prompt says %s', (words) => {
     expect(AGENTS.builder!.prompt).toContain(words)
+  })
+})
+
+describe('the managed project clauses', () => {
+  const ROWS: { agent: string; clause: string; text: string }[] = [
+    { agent: 'spec-writer', clause: 'element', text: '<managed_project>' },
+    {
+      agent: 'spec-writer',
+      clause: 'no board requirement',
+      text: 'write no requirement or criterion that asks for a board mention in the repository or for a spec or plan file',
+    },
+    { agent: 'planner', clause: 'element', text: '<managed_project>' },
+    {
+      agent: 'planner',
+      clause: 'no spec or plan file step',
+      text: 'list no step or file that is a spec or plan file under `docs/superpowers/`, nor an archive of one, and no step that writes a board fact into the repository',
+    },
+    { agent: 'builder', clause: 'element', text: '<managed_project>' },
+    {
+      agent: 'builder',
+      clause: 'no mention',
+      text: 'write no board mention in any file or commit message',
+    },
+    {
+      agent: 'builder',
+      clause: 'no spec or plan file',
+      text: 'write no spec or plan file under `docs/superpowers/`',
+    },
+    {
+      agent: 'builder',
+      clause: 'no copied key',
+      text: 'copy no board key from the spec, the plan or the handoff into the repository',
+    },
+    {
+      agent: 'builder',
+      clause: 'documentation current',
+      text: 'still update the project’s own documentation',
+    },
+    {
+      agent: 'builder',
+      clause: 'reword',
+      text: 'When Verify’s failure names a commit by a `board mention:` evidence line, reword that commit’s message so that it names no board fact',
+    },
+    {
+      agent: 'builder',
+      clause: 'reword without an editor, last commit',
+      text: '`git commit --amend -m "<subject>"` for the last commit',
+    },
+    {
+      agent: 'builder',
+      clause: 'reword without an editor, older commit',
+      text: 'for an older commit a rebase driven by `GIT_SEQUENCE_EDITOR` (or `git rebase --exec`)',
+    },
+    {
+      agent: 'builder',
+      clause: 'the one exception',
+      text: 'This is the one exception to never rewriting history, and it covers only the commits the failure names',
+    },
+    { agent: 'builder', clause: 'never push', text: 'Never push and never rewrite history.' },
+    {
+      agent: 'builder',
+      clause: 'the runner pushes',
+      text: 'the builder never pushes, since the runner pushes the branch',
+    },
+    { agent: 'verifier', clause: 'element', text: '<managed_project>' },
+    {
+      agent: 'verifier',
+      clause: 'reads keys',
+      text: 'read the board’s project keys with `list_projects`',
+    },
+    {
+      agent: 'verifier',
+      clause: 'reads commits',
+      text: '`git log origin/<base_branch>..HEAD`',
+    },
+    {
+      agent: 'verifier',
+      clause: 'mention counts only for this board',
+      text: 'counts only when it refers to this board',
+    },
+    {
+      agent: 'verifier',
+      clause: 'other senses of board',
+      text: 'The word `board` in another sense, such as `keyboard`, `dashboard` or a circuit board, never counts',
+    },
+    {
+      agent: 'verifier',
+      clause: 'key prefix',
+      text: 'only when its prefix is the key of a project `list_projects` returned',
+    },
+    {
+      agent: 'verifier',
+      clause: 'added spec or plan file',
+      text: 'the diff adds a spec or plan file under `docs/superpowers/`',
+    },
+    {
+      agent: 'verifier',
+      clause: 'fail the criterion served',
+      text: 'gives `fail` to the criterion the offending change serves, or to the first criterion when none',
+    },
+    {
+      agent: 'verifier',
+      clause: 'evidence prefix',
+      text: 'evidence that starts `board mention:`',
+    },
+    {
+      agent: 'verifier',
+      clause: 'no quoting',
+      text: 'without quoting the key or the board fact',
+    },
+    {
+      agent: 'verifier',
+      clause: 'report names no board fact',
+      text: 'the report names no board key or other board fact, in its summary, evidence, notes or any other text, because the report is the body of the pull request',
+    },
+  ]
+  it.each(ROWS)('$agent: $clause', ({ agent, text }) => {
+    expect(AGENTS[agent]!.prompt).toContain(text)
+  })
+
+  it('gives the verifier list_projects', () => {
+    expect(PHASES.verify.tools).toContain('mcp__board__list_projects')
   })
 })
