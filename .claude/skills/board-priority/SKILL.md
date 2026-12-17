@@ -26,24 +26,31 @@ that makes it check more. Top to bottom:
    stranded, a guard refusing a path the plan lists, a flaky test failing a correct branch, an
    agent editing or publishing what nobody allowed.
 3. **A failure that does not say why.**
-4. **The owner's time per run**: test time, spec redrafts, a run that cannot pause, an idle run
+4. **The team edition's MVP**: three to five people on one shared board server, each with a
+   runner on their own machine — measuring what runs deliver, a hosted board with sign-in,
+   users, a local runner serving it, agent accounts in the app, roles on the gates, a record of
+   who decided what, telling a person a run waits on them, a project's spending limit. The
+   owner put it here on 2026-12-17, below the run failures that must be gone before other
+   people use the board. The web edition beyond it — no local runner, no Claude Code, other
+   providers — stays in group 10.
+5. **The owner's time per run**: test time, spec redrafts, a run that cannot pause, an idle run
    slot.
-5. **Running the board on projects other than itself**: registration, base branches, a run
+6. **Running the board on projects other than itself**: registration, base branches, a run
    leaving the board in another project.
-6. **Runs costing more than they need**: models, context, the prompt cache, budgets, prices.
-7. **A gap in the owner's flow that has a workaround**: no way to go back to the spec, add a note
+7. **Runs costing more than they need**: models, context, the prompt cache, budgets, prices.
+8. **A gap in the owner's flow that has a workaround**: no way to go back to the spec, add a note
    to a batch, find or delete a task.
-8. **The board getting in the owner's way**: cards, columns and layout as the board grows.
-9. **New capabilities nobody is blocked without**: autopilot, releases, upgrades, other agent
-   harnesses, imports, attachments.
-10. **More checks on agent output, and run corner cases**: Verify, handoffs, build reports,
+9. **The board getting in the owner's way**: cards, columns and layout as the board grows.
+10. **New capabilities nobody is blocked without**: autopilot, releases, upgrades, other agent
+    harnesses, imports, attachments.
+11. **More checks on agent output, and run corner cases**: Verify, handoffs, build reports,
     commit checks, helper independence, migrations, stopping, rare races in the runner. A task
     here moves up only once it has cost a real run, and its fix should remove or loosen a
     check where it can, not add one.
-11. **Races, lock order and duplicated logic** that let fixes drift apart.
-12. **Test hygiene**: flaky tests that have not yet failed a run, test code nothing checks.
-13. **Accessibility and small interface defects.**
-14. **Tidy-ups**: naming, wording, leftover copies.
+12. **Races, lock order and duplicated logic** that let fixes drift apart.
+13. **Test hygiene**: flaky tests that have not yet failed a run, test code nothing checks.
+14. **Accessibility and small interface defects.**
+15. **Tidy-ups**: naming, wording, leftover copies.
 
 The groups are a guide, not fences: their edges move as tasks are added and done. When the owner
 moves tasks in a way these groups do not explain, ask why and update this list in the same
@@ -57,7 +64,8 @@ order its own Backlog already has; this list is AIDP's.
 1. **Read the column as it is now**: `GET /api/projects/<KEY>/tasks`, the Backlog tasks sorted
    by `position`, not by key. Never place from memory of an earlier read.
 2. **Find its group** by asking what leaving the task undone costs, not what kind of change it
-   is. A test-time task belongs with the costs (7), not with the test command's failures (3).
+   is. A test-time task belongs with the owner's time per run, not with the runs that fail a
+   correct branch.
 3. **Place it inside the group** by comparing it with each neighbour: if both were left undone
    for a month, which would the owner miss more? A task that takes in others ranks as the
    highest of them. Within a group, these go first:
