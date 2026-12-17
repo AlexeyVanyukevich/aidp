@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { unchangedBuildReason, verifyFailedReason } from '../../src/failure-reason.js'
+import {
+  stoppedBuildBlock,
+  unchangedBuildReason,
+  verifyFailedReason,
+} from '../../src/failure-reason.js'
 
 type Criteria = { id: string; status: string }[]
 const dropped = (n: number) => Array.from({ length: n }, () => ({ status: 'dropped' as const }))
@@ -155,5 +159,43 @@ const UNCHANGED_ROWS: {
 describe('unchangedBuildReason', () => {
   it.each(UNCHANGED_ROWS)('$name', ({ buildAttempt, runs, criteria, notes, summary, text }) => {
     expect(unchangedBuildReason(buildAttempt, runs, criteria, summary, notes)).toBe(text)
+  })
+})
+
+const STOP_ROWS: {
+  name: string
+  check: string
+  result: string
+  why: string
+  command: string
+}[] = [
+  {
+    name: 'a short check',
+    check: 'the gate',
+    result: 'it failed',
+    why: 'the spec says stop',
+    command: 'the Build stopped at its spec’s gate: the gate',
+  },
+  {
+    name: 'a long check',
+    check: 'c'.repeat(400),
+    result: 'it failed',
+    why: 'the spec says stop',
+    command: `the Build stopped at its spec’s gate: ${'c'.repeat(200)}`,
+  },
+  {
+    name: 'a multi-line result',
+    check: 'the gate',
+    result: 'line one\nline two',
+    why: 'because\nof it',
+    command: 'the Build stopped at its spec’s gate: the gate',
+  },
+]
+describe('stoppedBuildBlock', () => {
+  it.each(STOP_ROWS)('AC7: $name', ({ check, result, why, command }) => {
+    expect(stoppedBuildBlock({ check, result, why })).toEqual({
+      command,
+      output: `Result: ${result}\nWhy the build stops: ${why}\nResume runs Build again, once what the check needs has changed.`,
+    })
   })
 })
