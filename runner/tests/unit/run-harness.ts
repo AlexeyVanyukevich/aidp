@@ -170,6 +170,7 @@ export function harness(script: Script) {
   const gitCalls: string[] = []
   /** The body of each pull request created. */
   const prBodies: string[] = []
+  const prTitles: string[] = []
   let diffCalls = 0
   /** Where each push and pull request was made. */
   const writes: string[] = []
@@ -477,8 +478,12 @@ export function harness(script: Script) {
         ? { number: 5, url: 'https://github.com/owner/pay/pull/5' }
         : null
     },
-    createPr: async (dir: string, pr: { githubRepo: string; base: string; body: string }) => {
+    createPr: async (
+      dir: string,
+      pr: { githubRepo: string; base: string; title: string; body: string },
+    ) => {
       prBodies.push(pr.body)
+      prTitles.push(pr.title)
       writes.push(`create pr in ${dir} for ${pr.githubRepo} on ${pr.base}`)
       gitCalls.push('create pr')
       return { number: 9, url: 'https://github.com/owner/pay/pull/9' }
@@ -597,6 +602,7 @@ export function harness(script: Script) {
     testSaw,
     gitCalls,
     prBodies,
+    prTitles,
     writes,
     handoffs,
     baseCommits,

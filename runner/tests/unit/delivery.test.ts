@@ -93,6 +93,18 @@ describe('a run carried out from the start, as slice 1 did', () => {
     })
   })
 
+  it('AC5: hands every phase the managed project element only on a managed project', async () => {
+    const own = harness({ verdicts: ['pass'] })
+    await carryOut(START as Extract<Work, { kind: 'start' }>, own.deps)
+    const managed = harness({ verdicts: ['pass'], boardProjectKey: 'AIDP' })
+    await carryOut(START as Extract<Work, { kind: 'start' }>, managed.deps)
+    const keys = ['plan-1', 'build-1', 'verify-1']
+    for (const key of keys) {
+      expect(own.handoffs[key]).not.toContain('<managed_project')
+      expect(managed.handoffs[key]).toContain('<managed_project base_branch="main">')
+    }
+  })
+
   it('hands every build the base branch and the verifier none', async () => {
     const h = harness({ verdicts: ['fail', 'pass'] })
     await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)
@@ -2666,6 +2678,30 @@ describe('the tests stage on the current base', () => {
       expect(h.prBodies[0]).toBe('PAY-1, run 2, spec v1.\n\n## Verify report\n\n\n')
     })
 
+    it.each([
+      { name: 'no tested mark', files: {}, begins: '## Verify report' },
+      { name: 'a tested mark', files: { 'tested-base.txt': FORK }, begins: 'Tested on' },
+    ])(
+      'AC9: a managed project’s pull request names no board fact: $name',
+      async ({ files, begins }) => {
+        const { h } = await pushed({ boardProjectKey: 'AIDP' }, files)
+        expect(h.prTitles[0]).toBe(RUN.task.title)
+        const body = h.prBodies[0]!
+        expect(body.startsWith(begins)).toBe(true)
+        for (const fact of ['PAY-1', 'run 2', 'spec v1']) {
+          expect(h.prTitles[0]).not.toContain(fact)
+          expect(body).not.toContain(fact)
+        }
+        expect(BRANCH).toBe('board/PAY-1-r2')
+      },
+    )
+
+    it('AC10: the board’s own project keeps the key in the title and the body', async () => {
+      const { h } = await pushed({}, {})
+      expect(h.prTitles[0]).toBe(`PAY-1: ${RUN.task.title}`)
+      expect(h.prBodies[0]).toBe('PAY-1, run 2, spec v1.\n\n## Verify report\n\n\n')
+    })
+
     it('R12: a failed fetch blocks the run at push', async () => {
       const { h, outcome } = await pushed({ fails: 'fetch' }, { 'tested-base.txt': FORK })
       expect(outcome).toBe('released')
@@ -3615,6 +3651,14 @@ describe('a continuing run (AIDP-59)', () => {
       '["src/retry.ts","src/old.ts"]',
     )
     expect(LEASE).toContain(S)
+  })
+
+  it('AC9: a managed project’s send-back rewrites the body without a board fact', async () => {
+    const { h, bodies } = continuing({ commits: [0], buildHeads: [NEW], boardProjectKey: 'AIDP' })
+    expect(await carryOut(START_CONT, h.deps)).toBe('review')
+    expect(bodies[0]).toMatch(/^[^]*## Verify report\n\n\| AC1 \| pass \|\n$/)
+    for (const fact of ['PAY-1', 'run 2', 'spec v1']) expect(bodies[0]).not.toContain(fact)
+    expect(h.runEnd()).toMatchObject({ payload: { branch: 'board/PAY-1-r1' } })
   })
 
   it('AC6: a first run in the same suite sends with no lease', async () => {
