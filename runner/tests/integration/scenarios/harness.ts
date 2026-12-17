@@ -212,6 +212,7 @@ export function daemon(
       CLAIM_WAIT_MS: '1',
       HEARTBEAT_MS: '200',
       TEST_TIMEOUT_MS: '60000',
+      BOARD_PROJECT_KEY: 'PAY',
     }),
     { keepAwake: NO_HOLD, ...overrides },
   )

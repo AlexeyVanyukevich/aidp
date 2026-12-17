@@ -22,7 +22,17 @@ describe('loadRunnerConfig', () => {
       markerPollMs: 500,
       contextCeilingTokens: 150_000,
       runSlots: 1,
+      boardProjectKey: 'AIDP',
     })
+  })
+
+  it.each([
+    ['absent', undefined, 'AIDP'],
+    ['empty', '', 'AIDP'],
+    ['padded', '  BRD  ', 'BRD'],
+  ])('reads the board project key when %s', (_n, value, expected) => {
+    const env = value === undefined ? BASE : { ...BASE, BOARD_PROJECT_KEY: value }
+    expect(loadRunnerConfig(env).boardProjectKey).toBe(expected)
   })
 
   it.each([
