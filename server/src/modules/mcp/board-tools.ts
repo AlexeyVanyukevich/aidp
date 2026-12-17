@@ -1406,6 +1406,37 @@ function registerRunTools(server: McpServer, ctx: ToolContext): void {
   )
 
   server.registerTool(
+    'stop_build',
+    {
+      description:
+        'Stop the Build with no change, only when the spec itself says the build stops when a check fails and that check failed. `check` (1 to 300 characters) is what was checked, `result` (1 to 2,000) what the check showed, and `why` (1 to 1,000) why the spec says the build stops. Make no commit and leave no edit in the tree; call it once.',
+      inputSchema: z
+        .object({
+          check: z.string().trim().min(1).max(300),
+          result: z.string().trim().min(1).max(2000),
+          why: z.string().trim().min(1).max(1000),
+        })
+        .strict(),
+    },
+    async (input) => {
+      const phase = await runningPhase(ctx)
+      if ((await runKind(ctx)) !== 'delivery' || phase?.name !== 'build')
+        return reply('stop_build belongs to a delivery run’s Build phase; nothing was saved.', true)
+      const stop = { check: input.check, result: input.result, why: input.why }
+      const body = [
+        '## The Build stopped at its spec’s gate',
+        '',
+        `**Check:** ${stop.check}`,
+        '',
+        `**Result:** ${stop.result}`,
+        '',
+        `**Why the build stops:** ${stop.why}`,
+      ].join('\n')
+      return (await attach(ctx, 'build_report', body, { stop })) ?? reply('Stop saved.')
+    },
+  )
+
+  server.registerTool(
     'suggest_title',
     {
       description:

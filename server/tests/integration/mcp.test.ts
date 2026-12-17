@@ -101,7 +101,7 @@ describe('the board MCP server', () => {
     expect(response.status).toBe(401)
   })
 
-  it('offers the fifteen tools', async () => {
+  it('offers the sixteen tools', async () => {
     const { client } = await session()
     const { tools } = await client.listTools()
     expect(tools.map((t) => t.name).sort()).toEqual([
@@ -119,6 +119,7 @@ describe('the board MCP server', () => {
       'save_report',
       'save_spec',
       'save_suggestion',
+      'stop_build',
       'suggest_title',
     ])
   })
@@ -1652,6 +1653,68 @@ describe('save_build_report', () => {
     })
     expect(answer.isError).toBe(true)
     expect(await saved(runId)).toEqual([])
+  })
+})
+
+describe('stop_build', () => {
+  const VALID = { check: 'the spec’s gate', result: 'the gate failed', why: 'the spec says stop' }
+  const NOT_BUILD = 'stop_build belongs to a delivery run’s Build phase; nothing was saved.'
+  const artifacts = (runId: string) =>
+    getTestDb().selectFrom('artifacts').selectAll().where('run_id', '=', runId).execute()
+  async function inPhase(name: 'plan' | 'build' | 'verify', kind: 'delivery' | 'spec') {
+    const s = await session()
+    await getTestDb()
+      .updateTable('phases')
+      .set({ name, agent: name === 'build' ? 'builder' : 'planner' })
+      .where('id', '=', s.phaseId)
+      .execute()
+    await getTestDb().updateTable('runs').set({ kind }).where('id', '=', s.runId).execute()
+    return s
+  }
+
+  it('saves one build_report with data.stop and no tests key', async () => {
+    const { client, runId } = await inPhase('build', 'delivery')
+    const answer = await client.callTool({ name: 'stop_build', arguments: VALID })
+    expect(answer.isError).not.toBe(true)
+    const rows = await artifacts(runId)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.kind).toBe('build_report')
+    const data = (
+      typeof rows[0]?.data === 'string' ? JSON.parse(rows[0].data) : rows[0]?.data
+    ) as Record<string, unknown>
+    expect(data).toEqual({ stop: VALID })
+    expect('tests' in data).toBe(false)
+    expect(rows[0]?.body_md).toContain(VALID.check)
+    expect(rows[0]?.body_md).toContain(VALID.result)
+    expect(rows[0]?.body_md).toContain(VALID.why)
+  })
+
+  const REFUSED: { name: string; args: Record<string, unknown> }[] = [
+    { name: 'a blank why', args: { ...VALID, why: '' } },
+    { name: 'a why of spaces', args: { ...VALID, why: '   ' } },
+    { name: 'a check of 301 characters', args: { ...VALID, check: 'c'.repeat(301) } },
+    { name: 'an unknown field', args: { ...VALID, extra: 1 } },
+    { name: 'a missing result', args: { check: VALID.check, why: VALID.why } },
+  ]
+  it.each(REFUSED)('refuses $name and saves nothing', async ({ args }) => {
+    const { client, runId } = await inPhase('build', 'delivery')
+    const answer = await client.callTool({ name: 'stop_build', arguments: args })
+    expect(answer.isError).toBe(true)
+    expect(await artifacts(runId)).toEqual([])
+  })
+
+  const OUTSIDE: { name: string; phase: 'plan' | 'build' | 'verify'; kind: 'delivery' | 'spec' }[] =
+    [
+      { name: 'a spec run’s phase', phase: 'plan', kind: 'spec' },
+      { name: 'a Verify phase', phase: 'verify', kind: 'delivery' },
+      { name: 'a Plan phase', phase: 'plan', kind: 'delivery' },
+    ]
+  it.each(OUTSIDE)('answers an error in $name and saves nothing', async ({ phase, kind }) => {
+    const { client, runId } = await inPhase(phase, kind)
+    const answer = await client.callTool({ name: 'stop_build', arguments: VALID })
+    expect(answer.isError).toBe(true)
+    expect(text(answer)).toBe(NOT_BUILD)
+    expect(await artifacts(runId)).toEqual([])
   })
 })
 
