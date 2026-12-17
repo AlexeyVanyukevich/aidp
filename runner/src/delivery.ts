@@ -62,7 +62,19 @@ import {
 import { ApiError } from './api.js'
 import { childEnv } from './child-env.js'
 import type { CheckTestCommand } from './command-check.js'
-import { REMINDER_TEXT, unchangedBuildReason, verifyFailedReason } from './failure-reason.js'
+import {
+  REMINDER_TEXT,
+  stoppedBuildBlock,
+  unchangedBuildReason,
+  verifyFailedReason,
+} from './failure-reason.js'
+
+/** What a Build's `stop_build` call saved. */
+interface StopData {
+  check: string
+  result: string
+  why: string
+}
 import { linkedForHandoff, removeLinked } from './linked.js'
 import { newEvent } from './sink.js'
 import { removeCheckout, type LogContext } from './worktree-log.js'
@@ -235,6 +247,24 @@ export async function carryOut(
 
   const uncommitted = async () =>
     (await deps.git.changedPaths(worktree, project.base_branch)).uncommitted
+
+  /** Whether a Build that saved a stop made no commit and left no edit outside the excluded paths. */
+  const stopStands = async () => {
+    const gateHead = join(runDir, GATE_HEAD)
+    let made: boolean
+    if (existsSync(gateHead))
+      made = (await deps.git.head(worktree)) !== readFileSync(gateHead, 'utf8').trim()
+    else {
+      await deps.git.fetchBase(project.repo_path, project.base_branch)
+      made =
+        continuing === null
+          ? (await deps.git.newCommits(worktree, project.base_branch)) > 0
+          : (await deps.git.head(worktree)) !== startHead()
+    }
+    if (made) return false
+    const left = new Set(readExcluded(runDir))
+    return (await uncommitted()).every((path) => left.has(path))
+  }
 
   const tests = async () => {
     // The test command judges only committed work: the builder's leftovers go first.
@@ -863,6 +893,15 @@ export async function carryOut(
           })
           if (!result.ok) await steps.failPhase('build')
           await steps.endPhase(true)
+          // A Build that stopped at its spec's gate, with no change, blocks here, at stage build.
+          const stop = (await getRun()).artifacts
+            .filter((a) => a.kind === 'build_report' && a.phase_id === result.record.phaseId)
+            .map((a) => (a.data as { stop?: StopData } | null)?.stop)
+            .filter((v): v is StopData => v !== undefined)
+            .at(-1)
+          if (stop !== undefined && (await stopStands())) {
+            await steps.block('step_failed', stoppedBuildBlock(stop))
+          }
           state.stage = 'tests'
           // A Build that fixed nothing is not tested again: the same failure would come back.
           const gateHead = join(runDir, GATE_HEAD)

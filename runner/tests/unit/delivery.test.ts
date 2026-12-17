@@ -4231,3 +4231,189 @@ describe('the commit a passing test command marks (AIDP-192)', () => {
     expect(givenOf(h)).toEqual(['older'])
   })
 })
+
+describe('a Build that stops at its spec’s gate (AIDP-299)', () => {
+  type H = ReturnType<typeof harness>
+  const STOP = { check: 'the gate', result: 'the gate failed', why: 'the spec says stop' }
+  const PREFIX = 'the Build stopped at its spec’s gate:'
+  const blocks = (h: H) =>
+    h
+      .of('error')
+      .map(
+        (e) =>
+          e.payload as {
+            blocks?: boolean
+            cause?: string
+            stage?: string
+            command?: string
+            output?: string
+          },
+      )
+      .filter((p) => p.blocks === true)
+  const starts = (h: H) =>
+    h.calls.filter((c) => c.startsWith('start ')).map((c) => c.slice('start '.length))
+  /** Makes the Build phases whose 1-based number is listed save a stop artifact as they end. */
+  const stopping = (h: H, numbers: number[], onEnd?: (h: H) => void) => {
+    const end = h.deps.phases.end
+    let n = 0
+    h.deps.phases.end = async (record, ok, ...rest) => {
+      if (record.phase === 'build') {
+        n += 1
+        if (numbers.includes(n)) {
+          h.artifacts.push({
+            id: `stop-${n}`,
+            kind: 'build_report',
+            phase_id: record.phaseId,
+            body_md: '-',
+            uri: null,
+            data: { stop: STOP },
+          })
+          onEnd?.(h)
+        }
+      }
+      return end(record, ok, ...rest)
+    }
+    return h
+  }
+  const go = (h: H) => carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)
+
+  it('AC6: a stop with no commit and a clean tree blocks at stage build', async () => {
+    const h = stopping(harness({ commits: [0] }), [1])
+    expect(await go(h)).toBe('released')
+    const [block, ...more] = blocks(h)
+    expect(more).toEqual([])
+    expect(block).toMatchObject({ cause: 'step_failed', stage: 'build' })
+    expect(block?.command?.startsWith(PREFIX)).toBe(true)
+    expect(block?.output).toContain(STOP.result)
+    expect(block?.output).toContain(STOP.why)
+    expect(h.calls).toContain('end build-1 ok')
+    expect(h.testRuns).toHaveLength(0)
+    expect(starts(h)).toEqual(['plan-1', 'build-1'])
+  })
+
+  interface Row {
+    name: string
+    script: Script
+    seedExcluded?: boolean
+    verdicts?: ('fail' | 'pass')[]
+    stands: boolean
+    /** Every Build whose number is listed saves a stop. */
+    builds: number[]
+  }
+  const ROWS: Row[] = [
+    { name: 'the branch has a new commit', script: { commits: [1] }, stands: false, builds: [1] },
+    {
+      name: 'an uncommitted path outside excluded-paths.json',
+      script: { commits: [0], trees: [{ uncommitted: ['src/x.ts'] }] },
+      stands: false,
+      builds: [1],
+    },
+    {
+      name: 'the only uncommitted path is in excluded-paths.json',
+      script: { commits: [0], trees: [{ uncommitted: ['setup.out'] }] },
+      seedExcluded: true,
+      stands: true,
+      builds: [1],
+    },
+    {
+      name: 'a Build after a failed Verify moves HEAD from the recorded head',
+      script: { buildHeads: [undefined, 'head-2'] },
+      verdicts: ['fail', 'pass'],
+      stands: false,
+      builds: [2],
+    },
+  ]
+  it.each(ROWS)('AC8: $name', async (row) => {
+    const h = stopping(
+      harness({ ...row.script, ...(row.verdicts === undefined ? {} : { verdicts: row.verdicts }) }),
+      row.builds,
+      (h) => {
+        if (row.seedExcluded === true) {
+          mkdirSync(RUN_DIR(h.home), { recursive: true })
+          writeFileSync(join(RUN_DIR(h.home), 'excluded-paths.json'), '["setup.out"]')
+        }
+      },
+    )
+    const outcome = await go(h)
+    if (row.stands) {
+      expect(outcome).toBe('released')
+      expect(blocks(h).filter((b) => b.command?.startsWith(PREFIX))).toHaveLength(1)
+      expect(h.testRuns).toHaveLength(0)
+    } else {
+      expect(blocks(h).filter((b) => b.command?.startsWith(PREFIX))).toEqual([])
+      if (row.verdicts !== undefined) {
+        expect(outcome).toBe('review')
+        expect(h.testRuns.length).toBeGreaterThan(0)
+      }
+    }
+  })
+
+  it('AC9: the checkpoint names stage build, and a resume starts a Build first', async () => {
+    const h = stopping(harness({ commits: [0, 0, 0] }), [1])
+    await go(h)
+    const cp = h.checkpoints().at(-1)
+    expect(cp).toMatchObject({ stage: 'build', attempt: 1 })
+    if (cp === undefined) throw new Error('no checkpoint')
+    const before = starts(h).length
+    await carryOut(resume(cp, null) as Extract<Work, { kind: 'resume' }>, h.deps)
+    expect(starts(h)[before]).toBe('build-1')
+  })
+
+  it('AC11: a Build after a failed Verify stops, and the run does not end failed', async () => {
+    const h = stopping(harness({ verdicts: ['fail', 'pass'] }), [2])
+    expect(await go(h)).toBe('released')
+    const [block, ...more] = blocks(h)
+    expect(more).toEqual([])
+    expect(block).toMatchObject({ cause: 'step_failed', stage: 'build' })
+    expect(block?.command?.startsWith(PREFIX)).toBe(true)
+    expect(h.runEnd()).toBeUndefined()
+  })
+
+  it('AC12: the second Build is judged by its own phase, not the earlier stop', async () => {
+    const h = stopping(harness({ commits: [0, 0, 0, 0] }), [1])
+    await go(h)
+    const cp = h.checkpoints().at(-1)
+    if (cp === undefined) throw new Error('no checkpoint')
+    const outcome = await carryOut(resume(cp, null) as Extract<Work, { kind: 'resume' }>, h.deps)
+    expect(blocks(h).filter((b) => b.command?.startsWith(PREFIX))).toHaveLength(1)
+    expect(outcome).toBe('failed')
+  })
+
+  it('AC4: a stop artifact never shows in a handoff’s build_reports', async () => {
+    const h = harness({})
+    const end = h.deps.phases.end
+    h.deps.phases.end = async (record, ok, ...rest) => {
+      if (record.phase === 'build') {
+        h.artifacts.push(
+          {
+            id: 'stop-x',
+            kind: 'build_report',
+            phase_id: record.phaseId,
+            body_md: '-',
+            uri: null,
+            data: { stop: STOP },
+          },
+          {
+            id: 'br-x',
+            kind: 'build_report',
+            phase_id: record.phaseId,
+            body_md: '-',
+            uri: null,
+            data: {
+              tests: [
+                { name: 'a > b', reason: 'refactor', why: 'only moved', changed_assertions: false },
+              ],
+              base_runs: [],
+            },
+          },
+        )
+      }
+      return end(record, ok, ...rest)
+    }
+    await go(h)
+    const handoff = h.handoffs['verify-1'] ?? ''
+    expect(handoff).toContain('<test name="a &gt; b"')
+    expect(handoff).not.toContain(STOP.result)
+    expect(handoff.match(/<build_report /g)).toHaveLength(1)
+  })
+})
