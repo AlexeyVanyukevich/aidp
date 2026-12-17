@@ -269,10 +269,18 @@ not have them. The tool lists, besides Read, Grep, Glob and (planner, verifier) 
   `propose_task`, `list_proposals`, `save_spec`, `log_step`, `request_approval`;
 - planner: the same with `save_plan` for `save_spec`;
 - builder (with Edit, Write, Bash): `get_task`, `get_spec`, `list_tasks`, `read_task`,
-  `propose_task`, `list_proposals`, `log_step`, `request_approval`, `save_build_report`;
+  `propose_task`, `list_proposals`, `log_step`, `request_approval`, `save_build_report`, `stop_build`;
 - verifier (with Bash): `get_task`, `get_spec`, `list_tasks`, `read_task`, `propose_task`,
   `list_proposals`, `save_report` (with `proofs`, below), `log_step`, `request_approval`.
 
+- `stop_build` takes `check` (1 to 300 characters), `result` (1 to 2,000) and `why` (1 to 1,000),
+  each trimmed and refused when blank, in a strict schema that refuses an unknown field. It saves
+  one `build_report` artifact in the running Build phase whose `data` is
+  `{ "stop": { check, result, why } }`, with no `tests` or `base_runs`, so no handoff's
+  `<build_reports>` and no proof or base run ever reads it. It adds no artifact kind. Outside a
+  delivery run's Build phase it saves nothing and answers `stop_build belongs to a delivery run’s
+Build phase; nothing was saved.`. The builder calls it only when the spec itself says the build
+  stops with no change when a check fails and that check failed.
 - `list_projects` takes no input and returns `[{ key, name }]`, ordered by key.
 - `list_tasks` takes `project`, a project key, and an optional `filter`. It returns
   `[{ key, title, state }]` for every task of the project in every state, ordered by number; a
@@ -2292,6 +2300,22 @@ reviewed run has its own run directory, so its first round has no file and runs 
   equals that mark; and no uncommitted path is absent from `excluded-paths.json`. If one does not
   hold, the run goes on to the tests stage. The reason is the failed-Verify reason followed by
   `; the build on attempt <n> changed nothing: <summary>`. The other runner causes are not checked.
+
+- A Build that stopped at its spec's gate: when a Build ends ok and its own phase (found by phase id,
+  never by attempt) saved a `stop_build` artifact, the latest counting, the runner decides before the
+  tests stage whether the stop stands. It stands when this Build made no commit (HEAD equals the
+  commit in `gate-head.txt` when an earlier tests stage recorded one; otherwise, after the base is
+  fetched, the tests stage's own measure: no new commits over the base, or on a continuing run HEAD
+  equal to its start head) and no uncommitted path is absent from `excluded-paths.json`. A stop that
+  stands records the Build phase as succeeded, runs no tests stage, files gate, Verify or further
+  Build, sends no `no_commit` round, and blocks the run as `step_failed` at stage `build`, attempt
+  unchanged: the command is `the Build stopped at its spec’s gate: <check>` (the check cut to 200
+  characters) and the output is `Result: <result>`, `Why the build stops: <why>` and `Resume runs
+Build again, once what the check needs has changed.`; Resume starts a new Build phase on that
+  attempt. A stop that does not stand is ignored and the run goes on as before; it also skips the
+  check of the previous item (a failed Verify's round that changed nothing), because the stop is a
+  `build_report` artifact. A Build with no stop is unchanged: no commit sends a Build round with
+  `no_commit`, and on attempt 3 ends the run `failed` with `the build made no commit on attempt 3`.
 
 The blocks' first lines, and the line on a cause outside the code that only a timeout or a
 command that did not run adds before the instruction:
