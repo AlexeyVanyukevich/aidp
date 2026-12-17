@@ -19,8 +19,8 @@ export interface ClaudeArgsInput {
 }
 
 /**
- * The spec's §6 call. `--setting-sources project` keeps the owner's plugins and hooks out. A
- * resume repeats every flag: the role, its tools and its model survive it only so (slice 2
+ * The spec's §6 call. `--setting-sources project` keeps the owner's plugins and hooks out, and
+ * `--disable-slash-commands` the project's mirrored skills (AIDP-230). A resume repeats every flag: the role, its tools and its model survive it only so (slice 2
  * spec, §3, fact 4). The prompt is written to stdin as stream-json, and the agents are read from
  * their file, so the line stays under Windows' 32,767 characters (AIDP-265).
  */
@@ -50,6 +50,7 @@ export function buildClaudeArgs(input: ClaudeArgsInput): string[] {
     '--strict-mcp-config',
     '--setting-sources',
     'project',
+    '--disable-slash-commands',
     ...(input.addDirs ?? []).flatMap((dir) => ['--add-dir', dir]),
     ...(input.budgetUsd === null ? [] : ['--max-budget-usd', String(input.budgetUsd)]),
     '--include-partial-messages',
