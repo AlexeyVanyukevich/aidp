@@ -237,6 +237,72 @@ describe('buildHandoff', () => {
     )
   })
 
+  const MANAGED_PHASES: PhaseName[] = ['spec', 'plan', 'build', 'verify']
+  const MANAGED_WORDS = [
+    'name this board',
+    'its task keys',
+    'its API',
+    'its projects',
+    'no file under `docs/superpowers/`',
+    'overrides a repository rule',
+    '`docs/architecture.md` and the README',
+  ]
+
+  it.each(MANAGED_PHASES)(
+    'puts the managed project element before the constraints in %s',
+    (phase) => {
+      const text = buildHandoff({ ...BASE, phase, managedProject: { baseBranch: 'main' } })
+      const at = text.indexOf('<managed_project base_branch="main">')
+      expect(at).toBeGreaterThan(-1)
+      expect(at).toBeLessThan(text.indexOf('<constraints>'))
+      const element = text.slice(at, text.indexOf('</managed_project>'))
+      for (const words of MANAGED_WORDS) expect(element).toContain(words)
+    },
+  )
+
+  it.each(MANAGED_PHASES)(
+    'leaves the managed project element out of %s for the board itself',
+    (phase) => {
+      expect(buildHandoff({ ...BASE, phase })).not.toContain('<managed_project')
+    },
+  )
+
+  it.each([
+    {
+      name: 'managed, nothing before the report',
+      managed: true,
+      tested: '',
+      cuts: '',
+      body: '## Verify report\n\nall pass\n',
+    },
+    {
+      name: 'managed, tested',
+      managed: true,
+      tested: 'Tested on `main` at `abc`.\n\n',
+      cuts: '',
+      body: 'Tested on `main` at `abc`.\n\n## Verify report\n\nall pass\n',
+    },
+    {
+      name: 'managed, cuts',
+      managed: true,
+      tested: '',
+      cuts: 'Cuts.\n\n',
+      body: 'Cuts.\n\n## Verify report\n\nall pass\n',
+    },
+  ])('writes a managed project pull request body: $name', ({ tested, cuts, body }) => {
+    expect(
+      pullRequestBody({
+        taskKey: 'PAY-42',
+        run: 2,
+        specVersion: 3,
+        tested,
+        cuts,
+        report: 'all pass',
+        managed: true,
+      }),
+    ).toBe(body)
+  })
+
   const PHASES_FOR_NOTE: { phase: PhaseName; carries: boolean }[] = [
     { phase: 'plan', carries: true },
     { phase: 'build', carries: true },
