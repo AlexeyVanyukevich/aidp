@@ -134,7 +134,7 @@ A workspace's own commands, for a change that touches one workspace:
 - the type check: `npx tsc --noEmit` at the root, in `platform`, `server`, `runner` and `web`. A
   server change also runs it in `runner`, whose tests import server code, and a `platform` change
   at the root, whose `./run` imports it;
-- web's lint: `npx oxlint --deny-warnings` in `web`;
+- web's lint: `npm run lint` in `web`;
 - the formatting check of the files you added or modified: `npx prettier --check <files>`, for
   example from `git diff --name-only --diff-filter=d <base>`, never a deleted file;
 - one test file of a suite: `npx vitest run tests/unit/<file>.test.ts` in that workspace, or at

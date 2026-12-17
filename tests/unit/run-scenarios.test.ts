@@ -37,6 +37,20 @@ async function scenario(argv: string[], o: Partial<WorldOptions> = {}) {
   return { w, code, died, lines: w.commands.map((c) => c.line) }
 }
 
+describe("web's lint script", () => {
+  it('is the oxlint command the check runs in web', async () => {
+    const { lines } = await scenario(['check'])
+    const ran = lines
+      .filter((l) => l.startsWith('web: ') && l.includes('oxlint'))
+      .map((l) => l.slice('web: '.length).replace(/^npx /, ''))
+    const manifest = JSON.parse(readFileSync('web/package.json', 'utf8')) as {
+      scripts?: Record<string, string>
+    }
+    expect(ran).toHaveLength(1)
+    expect(manifest.scripts?.lint).toBe(ran[0])
+  })
+})
+
 describe('check:all', () => {
   it('stops before anything when Chromium cannot start', async () => {
     const { died, lines } = await scenario(['check:all'], { node: 1 })
