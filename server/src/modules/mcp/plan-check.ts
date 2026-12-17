@@ -1,4 +1,5 @@
 import type { SpecCriterion } from '../../shared/vocabulary.js'
+import type { ProofEntry } from './proof-check.js'
 
 export interface PlanInput {
   summary: string
@@ -19,6 +20,8 @@ export interface ReportInput {
   criteria: { id: string; status: 'pass' | 'fail' | 'owner' | 'withdrawn'; evidence: string }[]
   withdrawn?: Withdrawal[]
   notes?: NoteEntry[]
+  /** The tests written for a criterion that the diff adds or changes, and what proves each. */
+  proofs?: ProofEntry[]
 }
 
 /** The verifier's verdict on one point of the owner's approval note or plan note. */
@@ -260,6 +263,15 @@ export function renderReport(report: ReportInput): string {
   const sentence = ownerSentence(report)
   const withdrawn = report.withdrawn ?? []
   const notes = report.notes ?? []
+  const proofs = report.proofs ?? []
+  const proofRows = proofs.map(
+    (p) =>
+      `| ${cell(p.criterion)} | ${cell(p.test)} | ${
+        p.proof === 'none'
+          ? 'none'
+          : `entry (attempt ${p.build_attempt ?? '?'}${p.run === undefined ? '' : `, run ${p.run}`})`
+      } |`,
+  )
   const noteRows = notes.map(
     (n) =>
       `| ${n.note} | ${cell(n.point)} | ${NOTE_VERDICT_TEXT[n.status]} | ${cell(n.evidence)} |`,
@@ -274,6 +286,9 @@ export function renderReport(report: ReportInput): string {
     '| Criterion | Verdict | Evidence |',
     '| --- | --- | --- |',
     ...rows,
+    ...(proofs.length === 0
+      ? []
+      : ['', 'Tests', '', '| Criterion | Test | Proof |', '| --- | --- | --- |', ...proofRows]),
     ...(notes.length === 0
       ? []
       : [

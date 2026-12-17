@@ -64,6 +64,7 @@ import {
   type PlanInput,
   type ReportInput,
 } from './plan-check.js'
+import { checkProofs, foldSavedTests, type SavedTests } from './proof-check.js'
 
 export interface ToolContext {
   db: Kysely<Database>
@@ -149,6 +150,48 @@ async function attach(
     .execute()
   await publish(ctx.db, { topic: 'run.event', runId: ctx.runId, taskId: ctx.taskId })
   return undefined
+}
+
+const PROOF = z
+  .object({
+    criterion: z.string(),
+    test: z.string().min(1).max(500),
+    proof: z.enum(['entry', 'none']),
+    build_attempt: z.number().int().min(1).optional(),
+    run: z.number().int().min(1).optional(),
+  })
+  .strict()
+  .refine((p) => p.proof === 'entry' || (p.build_attempt === undefined && p.run === undefined), {
+    message: 'build_attempt and run are allowed only with proof entry',
+  })
+  .refine((p) => p.proof === 'none' || p.build_attempt !== undefined, {
+    message: 'build_attempt is required with proof entry',
+  })
+
+/** The saved build reports of this task's delivery runs up to this run, in save order. */
+async function savedTestsOf(ctx: ToolContext, runNumber: number): Promise<SavedTests[]> {
+  const rows = await ctx.db
+    .selectFrom('artifacts')
+    .innerJoin('phases', 'phases.id', 'artifacts.phase_id')
+    .innerJoin('runs', 'runs.id', 'artifacts.run_id')
+    .select(['runs.number as run', 'phases.id as phaseId', 'phases.attempt', 'artifacts.data'])
+    .where('artifacts.kind', '=', 'build_report')
+    .where('runs.task_id', '=', ctx.taskId)
+    .where('runs.kind', '=', 'delivery')
+    .where('runs.number', '<=', runNumber)
+    .orderBy('artifacts.created_at')
+    .execute()
+  return rows.map((row) => {
+    const data = (typeof row.data === 'string' ? JSON.parse(row.data) : row.data) as {
+      tests?: { name: string; reason?: 'guards_base' | 'refactor' | 'cannot_run' }[]
+    } | null
+    return {
+      run: row.run,
+      phaseId: row.phaseId,
+      attempt: row.attempt,
+      tests: data?.tests ?? [],
+    }
+  })
 }
 
 const STUB = z
@@ -1248,7 +1291,7 @@ function registerRunTools(server: McpServer, ctx: ToolContext): void {
     'save_report',
     {
       description:
-        'Save the verify report: a verdict, with evidence, on every acceptance criterion. A criterion the spec marks as an owner check (owner in its parentheses) gets fail when you can see the work is wrong, and otherwise owner, with evidence of what you did check; it never gets pass. An owner verdict sends the criterion to the owner at the pull request, not back to Build. Every other criterion gets pass or fail, never owner, except that save_report accepts owner on an unmarked criterion only when its evidence starts `not checkable in a run:` and then the reason. You judge by the spec, the plan’s `Withdrawn by the owner` list, the owner’s plan-gate answers, the diff and the test output. A criterion the plan lists as withdrawn gets withdrawn, with evidence naming the owner’s answer it rests on. No other criterion gets withdrawn. A withdrawn criterion never goes back to Build. `notes` lists every point of the owner’s notes, one entry per point, as { note, point, status, evidence }: note is `approval` for `<approval_note>` and `plan` for `<plan_note>` (an approved `<plan_answer>` whose words are the same text counts as the plan note); point quotes the point, whole or as one unbroken excerpt, with no ellipsis; evidence is never empty. Give notes an entry for each note the run has, and none for a note it lacks. Status kept: the branch keeps the point. Status dropped: the branch does not keep it, or keeps only part of it; a dropped point sends the run back to Build like a failed criterion. Status ruled_out: only for an approval-note point the plan names and rules out, with the plan’s reason as evidence. Status owner: a run cannot check the point, and the evidence starts `not checkable in a run:`.',
+        'Save the verify report: a verdict, with evidence, on every acceptance criterion. A criterion the spec marks as an owner check (owner in its parentheses) gets fail when you can see the work is wrong, and otherwise owner, with evidence of what you did check; it never gets pass. An owner verdict sends the criterion to the owner at the pull request, not back to Build. Every other criterion gets pass or fail, never owner, except that save_report accepts owner on an unmarked criterion only when its evidence starts `not checkable in a run:` and then the reason. You judge by the spec, the plan’s `Withdrawn by the owner` list, the owner’s plan-gate answers, the diff and the test output. A criterion the plan lists as withdrawn gets withdrawn, with evidence naming the owner’s answer it rests on. No other criterion gets withdrawn. A withdrawn criterion never goes back to Build. `notes` lists every point of the owner’s notes, one entry per point, as { note, point, status, evidence }: note is `approval` for `<approval_note>` and `plan` for `<plan_note>` (an approved `<plan_answer>` whose words are the same text counts as the plan note); point quotes the point, whole or as one unbroken excerpt, with no ellipsis; evidence is never empty. Give notes an entry for each note the run has, and none for a note it lacks. Status kept: the branch keeps the point. Status dropped: the branch does not keep it, or keeps only part of it; a dropped point sends the run back to Build like a failed criterion. Status ruled_out: only for an approval-note point the plan names and rules out, with the plan’s reason as evidence. Status owner: a run cannot check the point, and the evidence starts `not checkable in a run:`. `proofs` lists every test written for a criterion that the diff adds or changes, as { criterion, test, proof, build_attempt, run }: test is the test’s name as the build report names it; proof is `entry` when a saved build report entry proves it, with build_attempt the build attempt of the entry you used (required) and run the number of an earlier run of the task only when the entry is from that run, or `none` for any such test that no entry proves under the rules in your instructions, including an entry that exists but is no proof. The board refuses a pass over a `none`, and a claim no saved entry backs. A delivery run’s Verify phase must give `proofs`: an empty list means the diff adds or changes no such test.',
       inputSchema: {
         summary: z.string().min(1).max(4000),
         criteria: z
@@ -1270,6 +1313,7 @@ function registerRunTools(server: McpServer, ctx: ToolContext): void {
             }),
           )
           .optional(),
+        proofs: z.array(PROOF).max(200).optional(),
       },
     },
     async (input) => {
@@ -1282,8 +1326,21 @@ function registerRunTools(server: McpServer, ctx: ToolContext): void {
         new Set(entries.map((e) => e.criterion)),
         { approval: spec.approvalNote, plan: planNote(plans, approvals, ctx.runId) },
       )
-      if (findings.length > 0)
-        return reply(findingsText('The report was not saved:', findings), true)
+      const phase = await runningPhase(ctx)
+      const run = await ctx.db
+        .selectFrom('runs')
+        .select(['kind', 'number'])
+        .where('id', '=', ctx.runId)
+        .executeTakeFirstOrThrow()
+      const proofFindings = checkProofs(
+        input as ReportInput,
+        spec.criteria,
+        foldSavedTests(input.proofs === undefined ? [] : await savedTestsOf(ctx, run.number)),
+        run.number,
+        run.kind === 'delivery' && phase?.name === 'verify',
+      )
+      const all = [...findings, ...proofFindings]
+      if (all.length > 0) return reply(findingsText('The report was not saved:', all), true)
       // The server writes the withdrawn list, from the accepted plan; the agent cannot supply it.
       const report: ReportInput = {
         ...(input as ReportInput),
