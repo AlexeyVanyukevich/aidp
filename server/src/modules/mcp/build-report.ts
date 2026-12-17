@@ -31,6 +31,23 @@ export type BuildEntry = FailingRun | ReasonEntry
 export const isReason = (entry: BuildEntry): entry is ReasonEntry => 'reason' in entry
 
 export const NO_CALL = 'no Bash call in this Build phase ran the command'
+export const NO_CALL_CD = `${NO_CALL}: the saved command begins with a \`cd … &&\` the Bash call did not have; save the command exactly as the Bash call ran it`
+
+const LEADING_CD = /^cd\s+(?:"[^"]*"|'[^']*'|[^\s&"']+)\s*&&/
+
+/** A command without one leading `cd <path> &&`, trimmed. */
+export function stripLeadingCd(command: string): string {
+  const trimmed = command.trim()
+  return trimmed.replace(LEADING_CD, '').trim()
+}
+
+/** NO_CALL, or NO_CALL_CD when the command's remainder after a leading `cd … &&` equals a call. */
+function noCallRefusal(command: string, calls: readonly BashCall[]): string {
+  const stripped = stripLeadingCd(command)
+  return stripped !== command && calls.some((c) => c.command.trim() === stripped)
+    ? NO_CALL_CD
+    : NO_CALL
+}
 /** How much of a call's output the board keeps: the hook keeps the end, but Claude Code cuts a failing call's output to its start before the hook sees it. */
 const KEPT =
   'the output kept from it (the last 64 KiB of a call that succeeded, about the first 10 KB of one that failed)'
@@ -61,7 +78,7 @@ export function refusalOf(entry: BuildEntry, calls: readonly BashCall[]): string
   if (showsOnlyLoadFailure(entry.failing_line)) return LOAD_ONLY
   const command = entry.command.trim()
   const matching = calls.filter((c) => c.command.trim() === command)
-  if (matching.length === 0) return NO_CALL
+  if (matching.length === 0) return noCallRefusal(command, calls)
   if (!matching.some((c) => stripAnsi(c.output).includes(line))) return NOT_KEPT
   return null
 }
@@ -116,7 +133,7 @@ export function baseRunRefusal(
   if (wrong >= 0) return tallyMismatch(wrong + 1, entry)
   const command = entry.command.trim()
   const matching = calls.filter((c) => c.command.trim() === command)
-  if (matching.length === 0) return NO_CALL
+  if (matching.length === 0) return noCallRefusal(command, calls)
   const outputs = matching.map((c) => stripAnsi(c.output))
   const outputLines = outputs.map((o) => new Set(o.split(/\r?\n/).map((l) => l.trim())))
   const missing = wanted.findIndex((line, i) =>

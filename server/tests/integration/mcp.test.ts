@@ -1127,6 +1127,8 @@ describe('get_question for a plan review: approval_note', () => {
 
 describe('save_build_report', () => {
   const NO_CALL = 'no Bash call in this Build phase ran the command'
+  const NO_CALL_CD =
+    'no Bash call in this Build phase ran the command: the saved command begins with a `cd … &&` the Bash call did not have; save the command exactly as the Bash call ran it'
   const NOT_KEPT =
     'the command ran in this Build phase, but the output kept from it (the last 64 KiB of a call that succeeded, about the first 10 KB of one that failed) does not contain the quoted failing line; a command that fails keeps only its start, so run a failing command with long output again as `f=$(mktemp); <command> > "$f" 2>&1; s=$?; tail -c 8000 "$f"; rm -f "$f"; exit $s` and save that whole line as the command'
   const LOAD_ONLY =
@@ -1317,6 +1319,12 @@ describe('save_build_report', () => {
       events: [ran(FAILING, { command: 'ls' })],
       tests: [failing()],
       result: { refused: [[failing().name, NO_CALL]] },
+    },
+    {
+      name: 'a command with a cd prefix the Bash event did not have',
+      events: [ran(FAILING)],
+      tests: [failing({ command: `cd /w/server && ${CMD}` })],
+      result: { refused: [[failing().name, NO_CALL_CD]] },
     },
     {
       name: 'a command that ran without the line in its output',
@@ -1573,6 +1581,15 @@ describe('save_build_report', () => {
     const description = tools.find((t) => t.name === 'save_build_report')?.description ?? ''
     expect(description).toContain('kept: stubbed, whole or partial')
     expect(description).toContain('removed')
+  })
+
+  it('says the command is exactly the Bash call’s text, with no cd added', async () => {
+    const { client } = await buildSession()
+    const { tools } = await client.listTools()
+    const description = tools.find((t) => t.name === 'save_build_report')?.description ?? ''
+    expect(description).toContain(
+      'The command is exactly the Bash call’s text, with no `cd … &&` added.',
+    )
   })
 
   it('describes the recorded-commit rule, not a git merge-base call', async () => {

@@ -302,7 +302,7 @@ to a delivery run’s Build phase; nothing was saved.`. Each failing run is chec
   with "the failing line shows only a load failure; a test is seen failing only once every
   file and name it imports has loaded, so stub the missing file or name, as your instructions say,
   and run the test again"; then a command no event ran is refused with "no Bash call in this Build
-  phase ran the command", and a command that ran, but none of whose kept output holds the line, with
+  phase ran the command" (matching is exact; when the saved command with one leading `cd <path> &&` removed equals a call's trimmed command, the text is instead "no Bash call in this Build phase ran the command: the saved command begins with a `cd … &&` the Bash call did not have; save the command exactly as the Bash call ran it"), and a command that ran, but none of whose kept output holds the line, with
   "the command ran in this Build phase, but the output kept from it (the last 64 KiB of a call that
   succeeded, about the first 10 KB of one that failed) does not contain the quoted failing line; a command that fails keeps only its start, so run a failing command with long output again as `f=$(mktemp); <command> > "$f" 2>&1; s=$?; tail -c 8000 "$f"; rm -f "$f"; exit $s` and save that whole line as the command"
   (Claude Code cuts a failing call's output to its start before the hook sees it). A reason is not checked against events. When any entry is
@@ -320,7 +320,7 @@ quoted_lines }`: `criterion` 1 to 20 characters, `command` 1 to 4,000, `base_com
   lines hold no tally: one of them must be exactly `runs <n> passed <n> failed <n>`, printed by the
   command", where a tally line is, ANSI-stripped and trimmed, lowercase words, single spaces and whole
   numbers; "quoted line <k> is a tally that does not give the counts: it must read `runs R passed P
-failed F`, with R, P and F the entry's counts", for the first tally line whose numbers are not the entry's counts; "no Bash call in this Build phase ran the command";
+failed F`, with R, P and F the entry's counts", for the first tally line whose numbers are not the entry's counts; "no Bash call in this Build phase ran the command", or, when the saved command with one leading `cd <path> &&` removed equals a call's trimmed command (exact matching is unchanged), the same text followed by ": the saved command begins with a `cd … &&` the Bash call did not have; save the command exactly as the Bash call ran it";
   "the command ran in this Build phase, but the output kept from it (the last 64 KiB of a call that
   succeeded, about the first 10 KB of one that failed) does not contain quoted line <n>", where
   each quoted line is looked for only in the output of the calls whose trimmed command equals the
