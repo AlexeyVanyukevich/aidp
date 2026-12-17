@@ -46,11 +46,34 @@ describe('buildClaudeArgs', () => {
       '--strict-mcp-config',
       '--setting-sources',
       'project',
+      '--disable-slash-commands',
       '--include-partial-messages',
       '--output-format',
       'stream-json',
       '--verbose',
     ])
+  })
+
+  // AIDP-230: the mirrored skills are not reviewed for a board agent.
+  const phaseCalls: [string, Partial<Parameters<typeof buildClaudeArgs>[0]>][] = [
+    ['a start', {}],
+    ['a resume', { resume: true }],
+    ...(Object.keys(PHASES) as (keyof typeof PHASES)[]).map(
+      (name): [string, Partial<Parameters<typeof buildClaudeArgs>[0]>] => [
+        `the ${name} phase`,
+        {
+          role: PHASES[name].agent,
+          model: PHASES[name].model,
+          effort: PHASES[name].effort,
+          permissionMode: PHASES[name].permissionMode,
+          tools: PHASES[name].tools,
+        },
+      ],
+    ),
+  ]
+  it.each(phaseCalls)('passes --disable-slash-commands once for %s', (_name, change) => {
+    const args = buildClaudeArgs({ ...BASE, ...change })
+    expect(args.filter((arg) => arg === '--disable-slash-commands')).toHaveLength(1)
   })
 
   it('caps the phase’s spend when the task has a budget', () => {

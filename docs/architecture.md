@@ -1425,8 +1425,9 @@ by both kinds of run, in `runner/src/run-steps.ts`.
 
 **A phase is one Claude Code session**, carried by one or more `claude -p` processes: the first
 with `--session-id`, later ones with `--resume` and every other flag repeated. Each process has
-`--setting-sources project`, a run token in its environment, and the board MCP server as its only
-MCP server. It is started with `--input-format stream-json`: the prompt is written to its stdin as
+`--setting-sources project`, `--disable-slash-commands` (the project's mirrored skills, such as
+the release and mockup ones, were not written or reviewed for a board agent, and no agent uses a
+skill), a run token in its environment, and the board MCP server as its only MCP server. It is started with `--input-format stream-json`: the prompt is written to its stdin as
 the first user message, never put on the command line, and the agent definitions are named by
 their file, `--agents <run dir>/agents.json` (Claude Code 2.1.295 takes a file there under `-p`).
 So the command line stays under Windows' 32,767 characters, which the definitions alone (some
