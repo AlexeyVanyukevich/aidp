@@ -1755,3 +1755,195 @@ describe('directories in a plan and an out-of-plan request', () => {
     },
   )
 })
+
+describe('save_report proofs', () => {
+  const REPORT = {
+    summary: 's',
+    criteria: [{ id: 'AC1', status: 'pass', evidence: 'x' }],
+  }
+  const FAILING = (name: string) => ({
+    name,
+    command: 'c',
+    way: 'before_code',
+    failing_line: 'l',
+  })
+  const stored = (runId: string, kind: 'verify_report' | 'build_report' = 'verify_report') =>
+    getTestDb()
+      .selectFrom('artifacts')
+      .selectAll()
+      .where('run_id', '=', runId)
+      .where('kind', '=', kind)
+      .execute()
+
+  /** A delivery run whose running phase is Verify, with Build phases of attempts 1 and 2. */
+  async function verifySession() {
+    const s = await session()
+    const db = getTestDb()
+    await db
+      .updateTable('phases')
+      .set({ name: 'verify', agent: 'verifier' })
+      .where('id', '=', s.phaseId)
+      .execute()
+    const build = async (runId: string, attempt: number, tests: unknown[]) => {
+      const id = crypto.randomUUID()
+      await db
+        .insertInto('phases')
+        .values({
+          id,
+          run_id: runId,
+          name: 'build',
+          attempt,
+          agent: 'builder',
+          model: 'm',
+          status: 'succeeded',
+          started_at: new Date(Date.now() - 60_000),
+        })
+        .execute()
+      await db
+        .insertInto('artifacts')
+        .values({
+          run_id: runId,
+          phase_id: id,
+          kind: 'build_report',
+          body_md: 'b',
+          uri: null,
+          data: JSON.stringify({ tests, base_runs: [] }),
+        })
+        .execute()
+    }
+    return { ...s, build }
+  }
+
+  it('refuses a delivery Verify report without proofs, and saves it with an empty list', async () => {
+    const { client, runId } = await verifySession()
+    const refused = await client.callTool({ name: 'save_report', arguments: REPORT })
+    expect(refused.isError).toBe(true)
+    expect(text(refused).split('\n')[0]).toBe('The report was not saved:')
+    expect(text(refused)).toContain('- missing_proofs')
+    expect(await stored(runId)).toEqual([])
+    const saved = await client.callTool({
+      name: 'save_report',
+      arguments: { ...REPORT, proofs: [] },
+    })
+    expect(saved.isError).toBeFalsy()
+    const [artifact] = await stored(runId)
+    expect(artifact?.body_md).not.toContain('| Test |')
+  })
+
+  it('still saves a report without proofs in a plan phase', async () => {
+    const { client, runId } = await session()
+    expect((await client.callTool({ name: 'save_report', arguments: REPORT })).isError).toBeFalsy()
+    expect(await stored(runId)).toHaveLength(1)
+  })
+
+  it('checks the claims against the saved entries of each attempt', async () => {
+    const { client, runId, build } = await verifySession()
+    await build(runId, 1, [FAILING('t > one')])
+    await build(runId, 2, [
+      FAILING('t > two'),
+      { name: 't > stuck', reason: 'cannot_run', why: 'w' },
+    ])
+    const call = (proofs: unknown[], status = 'pass') =>
+      client.callTool({
+        name: 'save_report',
+        arguments: { ...REPORT, criteria: [{ id: 'AC1', status, evidence: 'x' }], proofs },
+      })
+    const none = { criterion: 'AC1', test: 't > one', proof: 'none' }
+    const refusedNone = await call([none])
+    expect(text(refusedNone)).toContain('- pass_with_unproved_test AC1 t > one')
+    const claim = (test: string, build_attempt: number) => ({
+      criterion: 'AC1',
+      test,
+      proof: 'entry',
+      build_attempt,
+    })
+    expect(text(await call([claim('t > two', 1)]))).toContain('- proof_not_saved t > two')
+    expect(text(await call([claim('t > stuck', 2)]))).toContain('- proof_is_cannot_run t > stuck')
+    expect(await stored(runId)).toEqual([])
+    expect((await call([none], 'fail')).isError).toBeFalsy()
+    expect((await call([claim('t > two', 2)])).isError).toBeFalsy()
+    expect(await stored(runId)).toHaveLength(2)
+  })
+
+  it('reads the entries of an earlier run of the same task, and no other', async () => {
+    const { client, runId, taskId, projectId, build } = await verifySession()
+    const db = getTestDb()
+    await db.updateTable('runs').set({ number: 2 }).where('id', '=', runId).execute()
+    const earlier = await db
+      .insertInto('runs')
+      .values({ task_id: taskId, kind: 'delivery', number: 1, spec_version: 1, status: 'failed' })
+      .returning('id')
+      .executeTakeFirstOrThrow()
+    const otherTask = await seedTask(db, projectId, { number: 2 })
+    const foreign = await db
+      .insertInto('runs')
+      .values({
+        task_id: otherTask.id,
+        kind: 'delivery',
+        number: 1,
+        spec_version: 1,
+        status: 'failed',
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow()
+    await build(earlier.id, 1, [FAILING('t > old')])
+    await build(foreign.id, 1, [FAILING('t > foreign')])
+    const call = (test: string, run: number) =>
+      client.callTool({
+        name: 'save_report',
+        arguments: {
+          ...REPORT,
+          proofs: [{ criterion: 'AC1', test, proof: 'entry', build_attempt: 1, run }],
+        },
+      })
+    expect(text(await call('t > old', 2))).toContain('- proof_not_saved t > old')
+    expect(text(await call('t > old', 3))).toContain('- proof_not_saved t > old')
+    expect(text(await call('t > foreign', 1))).toContain('- proof_not_saved t > foreign')
+    expect(await stored(runId)).toEqual([])
+    expect((await call('t > old', 1)).isError).toBeFalsy()
+  })
+
+  it('stores the proofs in data and renders them, escaping a pipe', async () => {
+    const { client, runId, build } = await verifySession()
+    await build(runId, 2, [FAILING('t > a|b')])
+    const proofs = [
+      { criterion: 'AC1', test: 't > a|b', proof: 'entry', build_attempt: 2 },
+      { criterion: 'AC1', test: 't > c', proof: 'none' },
+    ]
+    const result = await client.callTool({
+      name: 'save_report',
+      arguments: { ...REPORT, criteria: [{ id: 'AC1', status: 'fail', evidence: 'x' }], proofs },
+    })
+    expect(result.isError).toBeFalsy()
+    const [artifact] = await stored(runId)
+    expect((artifact?.data as { proofs: unknown }).proofs).toEqual(proofs)
+    expect(artifact?.body_md).toContain('| AC1 | t > a\\|b | entry (attempt 2) |')
+    expect(artifact?.body_md).toContain('| AC1 | t > c | none |')
+  })
+
+  it('rejects an unknown field and a build_attempt on none', async () => {
+    const { client } = await verifySession()
+    const bad = [
+      { criterion: 'AC1', test: 't', proof: 'none', build_attempt: 1 },
+      { criterion: 'AC1', test: 't', proof: 'entry' },
+      { criterion: 'AC1', test: 't', proof: 'none', extra: 1 },
+    ]
+    for (const proof of bad) {
+      const result = await client.callTool({
+        name: 'save_report',
+        arguments: { ...REPORT, proofs: [proof] },
+      })
+      expect(result.isError).toBe(true)
+    }
+  })
+
+  it('describes proofs in the save_report description', async () => {
+    const { client } = await session()
+    const { tools } = await client.listTools()
+    const description = tools.find((t) => t.name === 'save_report')?.description ?? ''
+    expect(description).toContain('`proofs`')
+    expect(description).toContain('`none`')
+    expect(description).toContain('build attempt')
+    expect(description).toContain('refuses a pass over a `none`')
+  })
+})
