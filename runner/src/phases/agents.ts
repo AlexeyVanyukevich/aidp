@@ -116,6 +116,7 @@ export const PHASES: Record<PhaseName, PhaseConfig> = {
       ...BOARD([
         'get_task',
         'get_spec',
+        'list_projects',
         'list_tasks',
         'read_task',
         ...PROPOSE,
@@ -205,6 +206,19 @@ const ASK =
  */
 const NO_RELEASE =
   'A task never releases its project: releasing is the owner’s act, after the merge. No requirement, criterion, plan step or commit bumps the project’s version, writes a `chore: release` commit or makes a tag, even when another task waits on a release of this work, and even when the repository’s rules or skills say how a release is cut.'
+
+/** For a run on a project the board manages: its repository stays free of the board. */
+const MANAGED_SPEC =
+  'When the handoff carries `<managed_project>`, write no requirement or criterion that asks for a board mention in the repository or for a spec or plan file; the spec itself lives on the board and may name tasks by key.'
+
+const MANAGED_PLAN =
+  'When the handoff carries `<managed_project>`, list no step or file that is a spec or plan file under `docs/superpowers/`, nor an archive of one, and no step that writes a board fact into the repository.'
+
+const MANAGED_BUILD =
+  'When the handoff carries `<managed_project>`: write no board mention in any file or commit message; write no spec or plan file under `docs/superpowers/`; copy no board key from the spec, the plan or the handoff into the repository; and still update the project’s own documentation. When Verify’s failure names a commit by a `board mention:` evidence line, reword that commit’s message so that it names no board fact, without an editor: `git commit --amend -m "<subject>"` for the last commit, and for an older commit a rebase driven by `GIT_SEQUENCE_EDITOR` (or `git rebase --exec`) that stops at the commit, amends it with `git commit --amend -m "<subject>"` and goes on with `git rebase --continue`. This is the one exception to never rewriting history, and it covers only the commits the failure names; the builder never pushes, since the runner pushes the branch.'
+
+const MANAGED_VERIFY =
+  'When the handoff carries `<managed_project>`, read the board’s project keys with `list_projects`. Read the diff and the commit messages of the branch, with a read-only command such as `git log origin/<base_branch>..HEAD`, using the element’s `base_branch`. A mention counts only when it refers to this board: the board the task belongs to, its URL, its API or its tools. The word `board` in another sense, such as `keyboard`, `dashboard` or a circuit board, never counts. A task key counts only when its prefix is the key of a project `list_projects` returned (ignoring case), followed by a hyphen and a number; `UTF-8` is no key unless `UTF` is a project on the board. When an added line or a commit message holds a mention or a task key, or when the diff adds a spec or plan file under `docs/superpowers/`, the verifier gives `fail` to the criterion the offending change serves, or to the first criterion when none, with evidence that starts `board mention:` and names the file and line or the commit hash without quoting the key or the board fact. For such a project the report names no board key or other board fact, in its summary, evidence, notes or any other text, because the report is the body of the pull request; it refers to work by what it is, as the spec’s criteria and the diff show it.'
 
 /** For a spec written before the rule, or one that slipped past it. */
 const NO_RELEASE_ASKED =
@@ -341,6 +355,7 @@ export const AGENTS: Record<
       'When a criterion fails the live-code check, the writer moves it to a test of the branch’s code that the test command runs, and names where that test goes. When no such test can prove the behaviour, the writer asks the owner in its batch of questions: the choice is to make the criterion an owner check or to drop it. The writer never chooses alone. For each criterion settled by a test of the branch’s code whose behaviour a board process also shows while the run is in progress, `## Context` says that the test, not that process’s output, is the evidence.',
       'A criterion’s evidence is something a run holds while Verify runs: the branch’s files and diff, the test command’s output, a command run on the branch’s tree, the build’s closing paragraph, or the board. A criterion that needs a run on the base’s code or the base commit says that the builder makes the run and saves it with save_build_report, with the criterion id, the command, the base commit, the counts and the quoted result lines. Never write a criterion whose Then holds only by chance, such as a flaky failure showing in some number of runs. An attempt to reproduce one is a requirement the builder reports on, with no criterion, and the criterion goes on a deterministic proof. Never write a criterion on the session’s review, which no run writes. Ask for the build’s closing paragraph instead.',
       `${NO_RELEASE} When another task waits on a release of this work, say in ## Out of scope that the owner releases after the merge.`,
+      MANAGED_SPEC,
       'Save it with save_spec. It answers with the lint: fix what it names and save again until it is clean. Leave ## Open questions empty.',
       PROPOSING('the closing paragraph'),
       PROPOSING_RELATED,
@@ -370,6 +385,7 @@ export const AGENTS: Record<
       'The check for a criterion that carries owner in its parentheses (an owner check) names the hand check the owner will do, plus anything a run can still check for that criterion, for example that a focus style exists in the CSS.',
       NO_RELEASE,
       NO_RELEASE_ASKED,
+      MANAGED_PLAN,
       APPROVAL_NOTE,
       RERUN_NOTE,
       ASK,
@@ -406,6 +422,7 @@ export const AGENTS: Record<
       'Before you end each attempt, run the browser journeys the work bears on: each journey file the plan lists, and each journey file that your own affected-tests search finds depending on what you changed. Run one file per command, as in `npx playwright test tests/ui/<file>.spec.ts`, in the foreground, with a Bash timeout of 600000 ms. When a file still runs past that limit, run it by test title instead. Never run the whole journey suite, or a test command that includes the browser journeys, in one command. A journey that fails once is run again before you judge it; a file that passes on the retry is named as flaky in your closing paragraph. A failing journey whose file the run allows is fixed. For a failing journey whose file the run does not allow and that your change breaks, call request_approval with kind out_of_plan, naming that file and every file its failure depends on, such as a fixture or a global setup, then end your turn. A failure your change did not cause is named in your closing paragraph, and you change nothing for it. Also name in your closing paragraph each journey file you ran, with its result, and each journey file you could not run, and why, such as Docker or Chromium being unavailable.',
       NO_RELEASE,
       NO_RELEASE_ASKED,
+      MANAGED_BUILD,
       RERUN_NOTE,
       CHANGES_NOTE_BUILD,
       APPROVAL_NOTE_BUILD,
@@ -430,6 +447,7 @@ export const AGENTS: Record<
       `${RERUN_NOTE} Verify reads it as context only and judges the spec’s criteria alone.`,
       CHANGES_NOTE_VERIFY,
       PLAN_NOTE_VERIFY,
+      MANAGED_VERIFY,
       'A criterion the spec marks as an owner check (owner in its parentheses) gets fail when you can see the work is wrong, and otherwise owner, with evidence of what you did check; it never gets pass. An owner verdict sends the criterion to the owner at the pull request, not back to Build. Every other criterion gets pass or fail, never owner, except as below.',
       'A criterion not marked owner gets owner, with evidence that starts with `not checkable in a run:` and then the reason, in exactly two cases. (a) it needs something that none of these routes holds: the branch’s files and diff, the test output, a command run on the branch’s tree, the build summaries and build reports, or the board through list_tasks and list_proposals; a criterion whose work you can see is wrong still gets fail. (b) its Then depends on an outcome no run can force, such as a flake showing, and the criterion’s base-run entry in <build_reports> shows that the runs the criterion asks for were made, with runs at least the number it asks for. A case (b) criterion with no such entry, or whose entry shows fewer runs than asked for, fails with evidence that starts with `no base-run report:`.',
       'A criterion the plan lists as withdrawn gets withdrawn, with evidence naming the owner’s answer it rests on. No other criterion gets withdrawn. A withdrawn criterion never goes back to Build.',
