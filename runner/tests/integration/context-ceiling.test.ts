@@ -194,6 +194,7 @@ function setUp(options: Options = {}) {
     markerPollMs: 20,
     contextCeilingTokens: 150_000,
     runSlots: 1,
+    boardProjectKey: 'PAY',
   }
   const deps = (): RunDeps => ({
     api,

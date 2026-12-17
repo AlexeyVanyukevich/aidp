@@ -31,6 +31,8 @@ export interface RunnerConfig {
   contextCeilingTokens: number
   /** How many spec and delivery runs the daemon carries at once. Read once at start. */
   runSlots: number
+  /** The key of the board's own project; a run on any other project is a managed project's. */
+  boardProjectKey: string
 }
 
 /**
@@ -67,5 +69,6 @@ export function loadRunnerConfig(env: NodeJS.ProcessEnv): RunnerConfig {
     markerPollMs: positiveInt(env, 'MARKER_POLL_MS', 500),
     contextCeilingTokens: positiveInt(env, 'CONTEXT_CEILING_TOKENS', 150_000),
     runSlots: positiveInt(env, 'RUN_SLOTS', 1),
+    boardProjectKey: env.BOARD_PROJECT_KEY?.trim() || 'AIDP',
   }
 }

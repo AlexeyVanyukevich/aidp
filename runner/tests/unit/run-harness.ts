@@ -61,6 +61,8 @@ export type Act =
 export type Verdict =
   'pass' | 'fail' | 'fail-twice' | 'owner-pass' | 'owner-fail' | 'withdrawn-pass' | 'no-report'
 export interface Script {
+  /** The board's own project key; the default `PAY` makes the harness's runs the board's own. */
+  boardProjectKey?: string
   /** Per phase and attempt, what each of its processes does in turn: `{ 'build-1': ['paused', 'ok'] }`. */
   acts?: Record<string, Act[]>
   /** The confidence of each plan the planner saves, in turn. */
@@ -574,6 +576,7 @@ export function harness(script: Script) {
       markerPollMs: 50,
       contextCeilingTokens: 150_000,
       runSlots: 1,
+      boardProjectKey: script.boardProjectKey ?? 'PAY',
     },
     pauseRequested: () => pauseNow,
     runnerCode: 'start-code',
