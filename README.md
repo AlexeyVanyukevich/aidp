@@ -12,12 +12,14 @@ that drives Claude Code in git worktrees of the owner's repositories.
 
 **The MVP's three slices are built:** one task from the board to a pull request; runs that pause
 on a question, wait in Blocked when interrupted, and resume; and specs drafted by a spec-writer
-from the task's description, its questions answered on the board. The MVP's exit gate is being
-measured: 10 real tasks across at least two target repositories reach Review with a pull
+from the task's description, its questions answered on the board. The MVP's exit gate is met. It
+asked for 10 real tasks across at least two target repositories to reach Review with a pull
 request, each showing the cost of every step on the card, with the board's computed cost within
 2% of what Claude Code reported, and at least one of them pausing on an approval request and
-resuming correctly from the answer. What the board does today is in
-[docs/architecture.md](docs/architecture.md).
+resuming correctly from the answer. On 2026-12-17, 146 tasks across four repositories had a pull
+request and every phase compared within 2% (7 more had a phase outside it or a model with no
+price), and by 2026-11-13, 29 delivery runs had resumed from an answered approval. What the board
+does today is in [docs/architecture.md](docs/architecture.md).
 
 ## Running it
 
