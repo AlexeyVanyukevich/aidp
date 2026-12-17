@@ -45,3 +45,14 @@ export function refusedReason(
   const reset = refusal.resets_at === null ? '' : ` (resets at ${refusal.resets_at})`
   return `the ${kind} run was refused: ${refusal.kind}: ${refusal.message}${reset}`
 }
+
+/** The command and output of the block a Build makes when it stops at its spec's gate. */
+export function stoppedBuildBlock(stop: { check: string; result: string; why: string }): {
+  command: string
+  output: string
+} {
+  return {
+    command: `the Build stopped at its spec’s gate: ${stop.check.slice(0, 200)}`,
+    output: `Result: ${stop.result}\nWhy the build stops: ${stop.why}\nResume runs Build again, once what the check needs has changed.`,
+  }
+}
