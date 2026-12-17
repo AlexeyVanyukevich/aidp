@@ -464,6 +464,11 @@ const VERIFIER_TEST_RULES: { rule: string; clause: string }[] = [
       'For each test written for a criterion that the branch’s diff adds or changes, look for its proof in <build_reports>, the entries each Build saved with save_build_report. The proof is an entry with the test’s name, the command, which way the run was made, and the quoted failing line. The board saved it only once it found that command among the Build’s own Bash calls and that line in their output. A build summary is never proof, whatever it says, and neither is a test no entry names.',
   },
   {
+    rule: 'the verifier lists each test in the proofs of save_report',
+    clause:
+      'List every such test in the `proofs` of save_report, with the build attempt of the entry you used, and with proof none when no entry, and no accepted reason, proves it. A test you find without proof is never passed over: its criterion fails with `never seen failing:`, and the board refuses a pass on a criterion that has a test marked none, and a proof that no saved entry backs.',
+  },
+  {
     rule: 'a test with no proof fails the criterion with never seen failing',
     clause:
       'the criterion fails, and its evidence starts with `never seen failing:`, names the test and says what the saved entries lack',
@@ -777,6 +782,13 @@ describe('the verifier’s rules for tests', () => {
 
   it.each(VERIFIER_TEST_RULES)('says $rule', ({ clause }) => {
     expect(AGENTS.verifier!.prompt).toContain(clause)
+  })
+
+  it('puts the proofs sentence right after the one that ends with no entry names', () => {
+    const anchor = 'and neither is a test no entry names.'
+    const text =
+      'List every such test in the `proofs` of save_report, with the build attempt of the entry you used, and with proof none when no entry, and no accepted reason, proves it. A test you find without proof is never passed over: its criterion fails with `never seen failing:`, and the board refuses a pass on a criterion that has a test marked none, and a proof that no saved entry backs.'
+    expect(AGENTS.verifier!.prompt).toContain(`${anchor}\n\n${text}`)
   })
 })
 
