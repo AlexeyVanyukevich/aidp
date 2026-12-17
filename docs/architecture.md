@@ -260,8 +260,8 @@ commits, pushes or opens a pull request in a linked repository.
 ## Reading the board from a run
 
 The spec writer, the planner and the helper can read the whole board, every project and not only
-the task's own and its linked ones, with three tools. The builder and the verifier have two of
-them, `list_tasks` and `read_task`. They only read: no row is written and nothing is published.
+the task's own and its linked ones, with three tools. The builder has two of them, `list_tasks`
+and `read_task`; the verifier has all three, so that it reads the board's project keys. They only read: no row is written and nothing is published.
 Their tokens (run tokens and helper tokens alike) reach them; the title writer and rephraser do
 not have them. The tool lists, besides Read, Grep, Glob and (planner, verifier) Agent, are:
 
@@ -270,7 +270,7 @@ not have them. The tool lists, besides Read, Grep, Glob and (planner, verifier) 
 - planner: the same with `save_plan` for `save_spec`;
 - builder (with Edit, Write, Bash): `get_task`, `get_spec`, `list_tasks`, `read_task`,
   `propose_task`, `list_proposals`, `log_step`, `request_approval`, `save_build_report`, `stop_build`;
-- verifier (with Bash): `get_task`, `get_spec`, `list_tasks`, `read_task`, `propose_task`,
+- verifier (with Bash): `get_task`, `get_spec`, `list_projects`, `list_tasks`, `read_task`, `propose_task`,
   `list_proposals`, `save_report` (with `proofs`, below), `log_step`, `request_approval`.
 
 - `stop_build` takes `check` (1 to 300 characters), `result` (1 to 2,000) and `why` (1 to 1,000),
@@ -668,6 +668,42 @@ share one `Git`, which runs the steps that change a repository's remote refs or 
 fetches of one base collide on its ref lock; steps in different repositories still run at once.
 A repository's queue is keyed by its canonical path (see "Paths by the OS's rules"), ignoring
 case on Windows and macOS, so `D:\repos\pay`, `d:/repos/pay/` and `/d/repos/pay` wait in one.
+
+### Managed projects
+
+The runner setting `BOARD_PROJECT_KEY` (default `AIDP`, trimmed; empty gives the default) is the
+key of the board's own project. A run on any other project is a managed project's: its key differs
+from the setting ignoring case, which `isManagedProject` in `runner/src/managed-project.ts`
+decides for the spec run and every delivery run. The setting is read once at start, so a change
+reaches runs only after the runner restarts.
+
+For a managed project the repository must stay free of the board: no task key, API, project or
+other board fact, no spec or plan file under `docs/superpowers/` (the spec and plan stay on the
+board, which overrides a repository rule that says otherwise), while the project's own
+documentation is still kept current. To say so:
+
+- the handoff of the spec, Plan, Build and Verify phases carries
+  `<managed_project base_branch="…">` before `<constraints>`, with the rule in words; the board's
+  own project gets none;
+- the spec writer writes no requirement that asks for a board mention or a spec or plan file; the
+  planner lists no spec or plan file step; the builder writes no board mention, spec or plan file,
+  copies no key, and keeps the documentation current. When Verify's failure names a commit by a
+  `board mention:` evidence line, the builder rewords that commit's message without an editor
+  (`git commit --amend -m`, or a rebase driven by `GIT_SEQUENCE_EDITOR` or `git rebase --exec`):
+  the one exception to never rewriting history, for the commits named only; the runner pushes;
+- the verifier reads the project keys with `list_projects` and the branch's diff and commit
+  messages (`git log origin/<base_branch>..HEAD`). A mention counts only when it refers to this
+  board (`keyboard` and `dashboard` never count); a task key counts only when its prefix is a
+  project key the board returned. A mention, a key or an added spec or plan file fails the
+  criterion the change serves, or the first, with evidence starting `board mention:` that names
+  the file and line or the commit and does not quote the fact. The report, which is the pull
+  request body, names no board fact either; the board does not check that;
+- the pull request's title is the task's title alone and its body starts at the tested section,
+  the Verify cuts or the `## Verify report` heading, with no key, run number or spec version, also
+  when a send-back rewrites it. The branch `board/<KEY>-r<run>` keeps its name for every project.
+
+Out of scope: text already in other repositories, a scan of the diff or report by the runner,
+a key in the task's own title, and the generated-by line of a pull request.
 
 ### Run slots and one run per project
 
