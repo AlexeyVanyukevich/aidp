@@ -20,6 +20,8 @@ export interface HandoffInput {
   changesNote?: string | undefined
   /** Plan phase only: the owner's note for the planner, given when the spec was approved. */
   approvalNote?: string | undefined
+  /** A run on a managed project (not the board's own): the project's base branch, for the `<managed_project>` element. */
+  managedProject?: { baseBranch: string } | undefined
   budgetUsd: number | null
   summaries: { phase: string; attempt: number; text: string; run?: number }[]
   plan?: string
@@ -232,6 +234,8 @@ const RETURNS: Record<HandoffInput['phase'], string> = {
  * Verify cuts and the latest Verify report. `createPr` and `pr edit` both take it from here.
  */
 export function pullRequestBody(input: {
+  /** A managed project's body names neither the key, the run nor the spec version. */
+  managed?: boolean
   taskKey: string
   run: number
   specVersion: number
@@ -239,8 +243,22 @@ export function pullRequestBody(input: {
   cuts: string
   report: string
 }): string {
-  return `${input.taskKey}, run ${input.run}, spec v${input.specVersion}.\n\n${input.tested}${input.cuts}## Verify report\n\n${input.report}\n`
+  const head =
+    input.managed === true
+      ? ''
+      : `${input.taskKey}, run ${input.run}, spec v${input.specVersion}.\n\n`
+  return `${head}${input.tested}${input.cuts}## Verify report\n\n${input.report}\n`
 }
+
+/** The text of the `<managed_project>` element: what a run on a managed project keeps out of the repository. */
+export const MANAGED_PROJECT_TEXT =
+  'This project is managed by the board, and its repository must stay free of the board. ' +
+  "Nothing in the repository's history may name this board, its task keys, its API or its projects, in code, comments, tests, documentation, rules, configuration files, commit messages or the pull request. " +
+  'Add no file or setting that exists only because the board works on the project. ' +
+  'Refer to other work by what it is, never by a board key. ' +
+  'The spec and the plan stay on the board: no file under `docs/superpowers/` is written, changed or archived for them. ' +
+  'This overrides a repository rule that says otherwise. ' +
+  "The project's own documentation, such as `docs/architecture.md` and the README, is still kept current."
 
 /** The platform design's handoff contract: the same tags for every phase. */
 export function buildHandoff(input: HandoffInput): string {
@@ -316,6 +334,16 @@ export function buildHandoff(input: HandoffInput): string {
     parts.push(`<diff>\n${escape(diffCut(input.diff.text, input.diff.path))}\n</diff>`)
   const linked = input.linked ?? []
   if (linked.length > 0) parts.push(linkedProjects(linked))
+  if (
+    input.managedProject !== undefined &&
+    (input.phase === 'spec' ||
+      input.phase === 'plan' ||
+      input.phase === 'build' ||
+      input.phase === 'verify')
+  )
+    parts.push(
+      `<managed_project base_branch="${attr(input.managedProject.baseBranch)}">${escape(MANAGED_PROJECT_TEXT)}</managed_project>`,
+    )
   parts.push(
     linked.length > 0
       ? '<constraints>Work only inside this worktree. The linked checkouts may be read and never changed. Never push. Stop and say so in your reply if the spec cannot be met as written.</constraints>'
