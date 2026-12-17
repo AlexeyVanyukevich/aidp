@@ -683,8 +683,8 @@ board, which overrides a repository rule that says otherwise), while the project
 documentation is still kept current. To say so:
 
 - the handoff of the spec, Plan, Build and Verify phases carries
-  `<managed_project base_branch="…">` before `<constraints>`, with the rule in words; the board's
-  own project gets none;
+  `<managed_project base_branch="…">` before `<constraints>`, with the rule in words (the element
+  `<managed_project>` is what the prompts below test for); the board's own project gets none;
 - the spec writer writes no requirement that asks for a board mention or a spec or plan file; the
   planner lists no spec or plan file step; the builder writes no board mention, spec or plan file,
   copies no key, and keeps the documentation current. When Verify's failure names a commit by a
