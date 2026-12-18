@@ -122,4 +122,77 @@ export class CostService {
     }
     return result
   }
+
+  /** Dollars per starter of a project's runs, priced as `totals` prices a task. */
+  async byUser(projectId: string): Promise<
+    {
+      user: { id: string; email: string | null } | null
+      usd: number
+      complete: boolean
+      runs: number
+    }[]
+  > {
+    const runs = await this.db
+      .selectFrom('runs')
+      .innerJoin('tasks', 'tasks.id', 'runs.task_id')
+      .select(['runs.started_by', sql<number>`count(*)::int`.as('n')])
+      .where('tasks.project_id', '=', projectId)
+      .groupBy('runs.started_by')
+      .execute()
+    const rows = await this.db
+      .selectFrom('events')
+      .innerJoin('runs', 'runs.id', 'events.run_id')
+      .innerJoin('tasks', 'tasks.id', 'runs.task_id')
+      .select((eb) => [
+        'runs.started_by',
+        'events.model',
+        eb.fn<Date>('date_trunc', [eb.val('day'), eb.ref('events.ts')]).as('day'),
+        eb.fn.sum<number>('events.input').as('input'),
+        eb.fn.sum<number>('events.output').as('output'),
+        eb.fn.sum<number>('events.cache_read').as('cache_read'),
+        eb.fn.sum<number>('events.cache_write').as('cache_write'),
+      ])
+      .where('tasks.project_id', '=', projectId)
+      .where('events.model', 'is not', null)
+      .where(sql`events.input + events.output + events.cache_read + events.cache_write`, '>', 0)
+      .groupBy(['runs.started_by', 'events.model', 'day'])
+      .execute()
+    const prices = await loadPrices(this.db)
+    const sums = new Map<string | null, { usd: number; complete: boolean }>()
+    for (const row of rows) {
+      const entry = sums.get(row.started_by) ?? { usd: 0, complete: true }
+      const price = priceAt(prices, row.model ?? '', new Date(row.day))
+      if (price === undefined) entry.complete = false
+      else
+        entry.usd += costOf(
+          {
+            input: Number(row.input),
+            output: Number(row.output),
+            cacheRead: Number(row.cache_read),
+            cacheWrite: Number(row.cache_write),
+          },
+          price,
+        )
+      sums.set(row.started_by, entry)
+    }
+    const ids = runs.flatMap((run) => (run.started_by === null ? [] : [run.started_by]))
+    const users =
+      ids.length === 0
+        ? []
+        : await this.db.selectFrom('users').select(['id', 'email']).where('id', 'in', ids).execute()
+    return runs
+      .map((run) => ({
+        user:
+          run.started_by === null
+            ? null
+            : {
+                id: run.started_by,
+                email: users.find((u) => u.id === run.started_by)?.email ?? null,
+              },
+        usd: sums.get(run.started_by)?.usd ?? 0,
+        complete: sums.get(run.started_by)?.complete ?? true,
+        runs: Number(run.n),
+      }))
+      .sort((a, b) => (a.user?.email ?? '￿').localeCompare(b.user?.email ?? '￿'))
+  }
 }
