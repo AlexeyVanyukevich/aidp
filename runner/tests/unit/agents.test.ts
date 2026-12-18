@@ -1739,6 +1739,11 @@ describe('the affected-tests search', () => {
       'name in your closing paragraph each journey file you ran, with its result',
     ],
     ['the review_plan paragraph holds it', planMode, AFFECTED_TESTS_SEARCH],
+    [
+      'the runner owns the branch',
+      planMode,
+      'The runner owns the run’s branch: a note for the builder never tells it to work on a branch of its own and never names one.',
+    ],
     ['a missing_file blocker', planMode, 'a `missing_file` finding with destination blocker'],
   ])('AC2/AC3/AC5: %s', (_name, get, text) => {
     expect(get()).toContain(text)
@@ -1879,6 +1884,11 @@ describe('the managed project clauses', () => {
       text: 'This is the one exception to never rewriting history, and it covers only the commits the failure names',
     },
     { agent: 'builder', clause: 'never push', text: 'Never push and never rewrite history.' },
+    {
+      agent: 'builder',
+      clause: 'the runner owns the branch',
+      text: "The runner owns the run's branch: stay on the branch the worktree starts on and never create, switch or delete a branch",
+    },
     {
       agent: 'builder',
       clause: 'the runner pushes',
