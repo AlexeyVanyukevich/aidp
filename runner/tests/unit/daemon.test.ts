@@ -878,3 +878,46 @@ describe('the help and title lanes beside several run lanes', () => {
     }
   })
 })
+
+describe('a run end spooled by an earlier claim', () => {
+  const spool = (home: string) => {
+    const dir = join(home, 'runs', RUN.id)
+    mkdirSync(dir, { recursive: true })
+    const mk = (type: string, id: string) =>
+      JSON.stringify({
+        id,
+        run_id: RUN.id,
+        phase_id: null,
+        ts: NOW.toISOString(),
+        type,
+        agent: null,
+        model: null,
+        tool: null,
+        target: null,
+        status: null,
+        duration_ms: null,
+        usage: {},
+        payload: {},
+      })
+    writeFileSync(
+      join(dir, 'events.ndjson'),
+      `${mk('message', 'spooled-message')}\n${mk('run_end', 'spooled-end')}\n`,
+    )
+  }
+
+  it('is not replayed by a resume claim, the other spooled events are', async () => {
+    const t = setUp({ fingerprints: [START_CODE], claims: [RESUME] })
+    spool(t.h.home)
+    await t.daemon.runOnce(never).catch(() => undefined)
+    const ids = t.h.sent.map((e) => e.id)
+    expect(ids).toContain('spooled-message')
+    expect(ids).not.toContain('spooled-end')
+  })
+
+  it('is left for the first send by a start claim', async () => {
+    const t = setUp({ fingerprints: [START_CODE], claims: [START] })
+    spool(t.h.home)
+    await t.daemon.runOnce(never).catch(() => undefined)
+    expect(t.h.sent.map((e) => e.id)).toContain('spooled-end')
+  })
+})
