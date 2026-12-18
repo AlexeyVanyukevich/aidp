@@ -516,6 +516,23 @@ export async function carryOut(
   }
 
   /**
+   * The branch the worktree is on when it is not the run's branch, with no rebase of the run's
+   * branch in progress; null otherwise. A failure of `currentBranch` is the caller's.
+   */
+  const offBranch = async (): Promise<string | null> => {
+    const now = await deps.git.currentBranch(worktree)
+    if (now === branch) return null
+    return (await deps.git.rebaseInProgress(worktree, branch)) === null ? now : null
+  }
+
+  /** Blocks the run: the worktree is off the run's branch, and the owner points the branch at HEAD. */
+  const blockOffBranch = (now: string): Promise<never> =>
+    steps.block('step_failed', {
+      command: 'git checkout',
+      output: `The worktree ${worktree} is ${now === 'HEAD' ? 'on a detached HEAD (HEAD is detached)' : `on the branch ${now}`}, not on the run's branch ${branch}. HEAD's commits are the ones the tests and Verify judged. Run \`git checkout -B ${branch}\` in the worktree to point ${branch} at HEAD and check it out, then Resume.`,
+    })
+
+  /**
    * A rebase onto the base that did not go through, found at the start of the tests stage or made
    * by the runner: the branch is put back as it was, the worktree and the setup record are reset,
    * and the next Build is told which paths conflict. On the last attempt the run is blocked.
@@ -725,7 +742,11 @@ export async function carryOut(
       } else if ((await deps.git.currentBranch(worktree).catch(() => null)) !== branch) {
         // A rebase of the run's branch in progress has HEAD detached: that is not a lost worktree.
         const half = await deps.git.rebaseInProgress(worktree, branch).catch(() => null)
-        if (half === null) throw new End('failed', "the run's worktree is gone")
+        if (half === null) {
+          const now = await deps.git.currentBranch(worktree).catch(() => null)
+          if (now === null) throw new End('failed', "the run's worktree is gone")
+          await blockOffBranch(now)
+        }
         // Build continues with the rebase in place, and the tests stage handles it (R4).
         if (state.stage !== 'build' && state.stage !== 'tests')
           await steps.block('step_failed', {
@@ -969,6 +990,8 @@ export async function carryOut(
             await baseConflict(half.onto, paths, true)
             break
           }
+          const offTests = await offBranch()
+          if (offTests !== null) await blockOffBranch(offTests)
           await deps.git.fetchBase(project.repo_path, base)
           // A continuing run's branch already holds commits: it made none when HEAD has not moved.
           const made =
@@ -1080,6 +1103,8 @@ export async function carryOut(
                 `Verify changed the branch: HEAD is ${now}, Build ended on ${built}`,
               )
           }
+          const offPush = await offBranch()
+          if (offPush !== null) await blockOffBranch(offPush)
           // A base commit that arrived after the tests is recorded, never a reason to stop.
           const tested = readMark(runDir, 'tested')
           if (tested !== null) {
