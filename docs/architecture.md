@@ -1121,7 +1121,7 @@ since those runners cannot run a Linux container. CONTRIBUTING, "Checks in CI", 
 project's default test command, and runs on Windows, macOS and Ubuntu (the README says how far
 each is checked); CONTRIBUTING says how
 the tests stay portable. It checks `needNode`, `needDeps` and, unless `TEST_DATABASE_URL` is set,
-`needDocker` (as do `test` and `test:ui`; `dev`, `migrate` and `price:set` always check it), then
+`needDocker` (as do `test` and `test:ui`; `dev`, `migrate`, `price:set`, `user:add`, `user:reset` and `project:hand-over` always check it), then
 that Chromium starts (it launches and closes `chromium` from `@playwright/test`); when it does not,
 the scenario exits non-zero naming `npx playwright install chromium`, before any step, so `Types`
 is never printed. Every step of `./run test`, `./run check` and `./run check:all` runs whatever the
@@ -2805,6 +2805,78 @@ tab flags a phase more than 2% apart from it, which means a stale price row — 
 marked **interrupted**, one a process of which was stopped or lost, whose own figure in Claude
 Code misses part of it and which is not compared.
 
+## Users and sign-in
+
+**Two modes.** `AUTH_MODE` is `local` (unset means this) or `hosted`; any other value stops the
+start with `Invalid configuration: AUTH_MODE must be local or hosted`. The bind address and
+`ALLOWED_HOSTS` are the same in both. In `local` mode there is one owner and no sign-in: every
+request acts as the built-in user, no membership check hides a project (a project with no
+membership row is still listed), and `POST /api/auth/sign-in` answers `404 not_found`.
+`GET /api/auth/me` answers `{ user, mode }` in both.
+
+**Tables** (migration `021_users.ts`). `users` (`email` unique ignoring case, null for the
+built-in user; `password_hash`, null for it; `is_builtin`, at most one row; `must_change_password`),
+`sessions` (`user_id`, `token_hash` the SHA-256 of the cookie's token, `expires_at`),
+`project_members` (`project_id`, `user_id`, `role` `owner` or `member`; one row per pair),
+`tasks.created_by` and `runs.started_by` (nullable references to users). The migration makes the
+built-in user the owner of every existing project and the author of every existing task and run.
+A project created through the API gets an `owner` row for the acting user in the transaction that
+inserts it. Every path that inserts a task (task creation, an outside finding filed from a help, a
+proposal settled) sets `created_by`, and every path that inserts a run (a draft run, a delivery
+run, a rerun, a help's run) sets `started_by`, to the requester; a run the board starts with no
+user's request stores null.
+
+**Passwords and sessions.** Passwords are salted `scrypt` hashes (`node:crypto`), compared in
+constant time, at least 12 characters. In `hosted` mode `POST /api/auth/sign-in` (`email`,
+`password`) sets the cookie `board_session` (`HttpOnly`, `SameSite=Lax`, `Path=/`; `Secure` waits
+for HTTPS) holding a random token; only its hash is stored, and a session lasts 14 days from the
+injected clock. An unknown email, a wrong password and the built-in user's email all answer the
+same `401 unauthorized`. `POST /api/auth/sign-out` deletes the session; `POST /api/auth/password`
+(`current`, `next`) changes the password and deletes the user's other sessions. A user whose
+`must_change_password` is true has a restricted session: only `me`, `password` and `sign-out`
+work, every other `/api/` route answers the same 401, until the password is changed. In `hosted`
+mode every `/api/` route needs a session except `GET /api/health`, `POST /api/auth/sign-in` and
+`/api/runner/`; `/mcp` keeps its run-token check, and the page itself is served without one.
+
+**Scoping.** In `hosted` mode a user reaches a project, and everything under it, only as a member.
+`GET /api/projects` and `GET /api/approvals` list only the member's projects, and every route that
+takes a project key, a task, run, approval, spec, help or proposal id answers `404 not_found` to a
+non-member, with the body a missing record gives. Links: `POST /api/projects/:key/links` and
+`DELETE .../links/:target` need membership of both projects, and a target the user is not a member
+of answers 404 like a missing one. `GET /api/projects/:key/members` lists members for any member;
+`POST` (`email`) and `DELETE /api/projects/:key/members/:userId` are for the project's owner, and
+another member gets `403 forbidden`; a person already a member is `409`, an unknown email `404`, and
+the owner cannot be removed (`400 validation_error`). `/api/stream` sends a connection only the
+messages about its user's projects, decided as each arrives; `resync` goes to everyone. The MCP
+reading tools (`list_projects`, `list_tasks`, `read_task`) show only the projects the run's
+`started_by` user belongs to, and a project outside them is answered as an unknown project; a run
+started by the built-in user or by nobody, and every run in `local` mode, sees the whole board.
+`propose_task` and a help's outside findings offer the run's own project and the linked projects the
+starter belongs to, and filing such a finding or settling a proposal into a project the requester is
+not a member of answers 404. `GET /api/projects/:key/costs/by-user` (members only) prices a
+project's runs per starter, with one entry for runs with no user; the project's Settings page
+shows it beside the Members section.
+
+**Limits.** Only the creation and removal of links are scoped. A link made while its maker belonged
+to both projects stays when that membership ends, and the runner's and the helper's lists of linked
+checkouts are not scoped: every run of the linking project still gets the target's checkout, so a
+member of the linking project can see the target's code in that run's output. A member sees what a
+member may do today; roles per gate are not here.
+
+**Operator commands**, each a `./run` scenario running a script in `server/scripts/` on the migrated
+local database, as `price:set` does: `./run user:add <email>` makes an account with a generated
+one-time password, printed once, with `must_change_password` set; `./run user:reset <email>` sets a
+new one and deletes the user's sessions; `./run project:hand-over <email> [key…]` makes the user the
+owner of the named projects, or of every project the built-in user owns, and the previous owner
+stops being a member.
+
+**The web app.** In `hosted` mode it shows a sign-in screen while `GET /api/auth/me` answers 401 (and
+when any other call does), a change-password screen for a restricted session, and a Sign out control
+beside the user's email. While `me` reports `must_change_password` the app is not mounted: it calls no
+other route and opens no stream. Focus moves to the page's `h1` after sign-in and sign-out. The UI
+suite's global setup also starts a second server in `hosted` mode on a database of its own, with two
+users and one project, for the sign-in journey; its teardown drops that database.
+
 ## Security
 
 New migrations, and changes to migrations from the base branch, need the owner's approval. A new
@@ -2817,8 +2889,9 @@ gate and the Bash hook allow only the text the owner reviewed at that path, in t
 at `HEAD`, and a `migration` request whose `context_md` is wrapped in a code fence is refused;
 see "Migration approval".
 
-No sign-in: the server binds 127.0.0.1, answers only to `ALLOWED_HOSTS`, and refuses writes
-from a foreign `Origin`. The runner authenticates with `RUNNER_KEY`; each `claude` process gets
+In `local` mode (the default) there is no sign-in: the server binds 127.0.0.1, answers only to `ALLOWED_HOSTS`, and refuses writes
+from a foreign `Origin`. In `hosted` mode every `/api/` route also needs a session (see "Users and
+sign-in"). The runner authenticates with `RUNNER_KEY`; each `claude` process gets
 a run token limited to its run, retired five minutes after the process exits. The runner's own
 events use a separate run token, issued when it takes up the run, that lasts 12 hours; a single
 carry longer than that has its events refused. Runner credentials
@@ -2982,7 +3055,8 @@ call. A missing file keeps its meaning (no plan, no approvals, no exclusions).
 
 The kit's error shape and codes. A move the table refuses, or a stale one, is `409 conflict`;
 a spec that does not lint, or a field that fails a check, is `400 validation_error` with
-`details`. The web app never shows `message`: `web/src/errors.ts` reads the code and the field,
+`details`. `403 forbidden` is a signed-in user who may not do this (a member managing a project's
+members). Every authentication failure is the same `401 unauthorized`. The web app never shows `message`: `web/src/errors.ts` reads the code and the field,
 and each page words the problem itself. A pull request whose files GitHub does not list answers
 `{ files: null }`, not an error.
 
