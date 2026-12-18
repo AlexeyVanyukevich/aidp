@@ -21,7 +21,7 @@ import { suggestTitle } from './titling.js'
 import { Git } from './git.js'
 import { realKeepAwake, type KeepAwake } from './keep-awake.js'
 import { continuePhase, endPhase, restartPhase, rolloverPhase, startPhase } from './phases/phase.js'
-import { EventSink } from './sink.js'
+import { EventSink, dropSpooledRunEnds } from './sink.js'
 import { checkTestCommand, type CheckTestCommand } from './command-check.js'
 import { runTestCommand } from './test-command.js'
 
@@ -319,6 +319,9 @@ export class Daemon {
     shutdown?: AbortSignal,
   ): Promise<Outcome | 'drafted' | 'suggested'> {
     const runId = work.run.id
+    // A resume claim supersedes any end the earlier claim could only spool while the board was down.
+    if (work.kind === 'resume')
+      dropSpooledRunEnds(join(this.config.home, 'runs', runId, 'events.ndjson'))
     const controller = new AbortController()
     let pauseAsked = false
     const heartbeat = setInterval(() => {

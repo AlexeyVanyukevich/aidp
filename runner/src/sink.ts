@@ -80,3 +80,22 @@ export class EventSink {
     }
   }
 }
+
+/**
+ * Removes the `run_end` events from a spool file and keeps every other line as it is, a line that
+ * does not parse included: a hook cut off mid-write leaves one, and `flush` must see it as before.
+ */
+export function dropSpooledRunEnds(file: string): void {
+  if (!existsSync(file)) return
+  const text = readFileSync(file, 'utf8')
+  const isRunEnd = (line: string) => {
+    try {
+      return (JSON.parse(line) as { type?: unknown } | null)?.type === 'run_end'
+    } catch {
+      return false
+    }
+  }
+  const lines = text.split('\n')
+  const kept = lines.filter((line) => !isRunEnd(line))
+  if (kept.length !== lines.length) writeFileSync(file, kept.join('\n'))
+}

@@ -1,9 +1,9 @@
-import { mkdtempSync, readFileSync, existsSync } from 'node:fs'
+import { mkdtempSync, readFileSync, existsSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { BoardApi } from '../../src/api.js'
-import { EventSink, newEvent } from '../../src/sink.js'
+import { EventSink, dropSpooledRunEnds, newEvent } from '../../src/sink.js'
 
 const RUN = '00000000-0000-4000-8000-0000000000aa'
 
@@ -48,5 +48,47 @@ describe('EventSink', () => {
     await sink.send([c!])
     expect(received).toEqual([a!.id, b!.id, c!.id])
     expect(readFileSync(file, 'utf8')).toBe('')
+  })
+})
+
+describe('dropSpooledRunEnds', () => {
+  const line = (type: string, id: string) =>
+    JSON.stringify(
+      newEvent({ runId: RUN, phaseId: null, type: type as 'message' }, {}, undefined, () => id),
+    )
+  const MSG = line('message', 'm1')
+  const END = line('run_end', 'e1')
+  const PHASE = line('phase_start', 'p1')
+  const TORN = '{"id":"t1","type":"run_e'
+  const rows: { name: string; spool: string | null; kept: string; sent: string[] }[] = [
+    {
+      name: 'a run_end between two events',
+      spool: `${MSG}\n${END}\n${PHASE}\n`,
+      kept: `${MSG}\n${PHASE}\n`,
+      sent: ['m1', 'p1', 'x'],
+    },
+    { name: 'only run_end events', spool: `${END}\n${END}\n`, kept: '', sent: ['x'] },
+    { name: 'a missing file', spool: null, kept: '', sent: ['x'] },
+    {
+      name: 'a torn line, kept as it is',
+      spool: `${MSG}\n${END}\n${TORN}`,
+      kept: `${MSG}\n${TORN}`,
+      sent: [],
+    },
+  ]
+  it.each(rows)('with $name', async (row) => {
+    const file = join(mkdtempSync(join(tmpdir(), 'sink-')), 'events.ndjson')
+    if (row.spool !== null) writeFileSync(file, row.spool)
+    expect(() => dropSpooledRunEnds(file)).not.toThrow()
+    if (row.spool === null) expect(existsSync(file)).toBe(false)
+    else if (row.kept === '')
+      expect(!existsSync(file) || readFileSync(file, 'utf8') === '').toBe(true)
+    else expect(readFileSync(file, 'utf8')).toBe(row.kept)
+    if (row.sent.length === 0) return
+    const { api, received } = fakeBoard({ value: false })
+    await new EventSink(api, file, () => 't').send([
+      newEvent({ runId: RUN, phaseId: null, type: 'message' }, {}, undefined, () => 'x'),
+    ])
+    expect(received).toEqual(row.sent)
   })
 })
