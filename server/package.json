@@ -11,6 +11,9 @@
     "dev": "tsx watch src/server.ts",
     "migrate": "tsx src/db/migrate.ts",
     "price:set": "tsx scripts/set-price.ts",
+    "user:add": "tsx scripts/user-add.ts",
+    "user:reset": "tsx scripts/user-reset.ts",
+    "project:hand-over": "tsx scripts/project-hand-over.ts",
     "recommendation-rate": "tsx scripts/recommendation-rate.ts",
     "spec-model-rate": "tsx scripts/spec-model-rate.ts",
     "test": "vitest run"

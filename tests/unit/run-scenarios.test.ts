@@ -510,6 +510,42 @@ describe('the scenarios run what they run today', () => {
       ],
     },
     {
+      name: 'user:add',
+      argv: ['user:add', 'ann@example.com'],
+      commands: [
+        { line: 'docker compose up -d db' },
+        { line: 'npm run --silent --workspace server migrate', database: COMPOSE_DB_URL },
+        {
+          line: 'server: npx tsx scripts/user-add.ts ann@example.com',
+          database: COMPOSE_DB_URL,
+        },
+      ],
+    },
+    {
+      name: 'user:reset',
+      argv: ['user:reset', 'ann@example.com'],
+      commands: [
+        { line: 'docker compose up -d db' },
+        { line: 'npm run --silent --workspace server migrate', database: COMPOSE_DB_URL },
+        {
+          line: 'server: npx tsx scripts/user-reset.ts ann@example.com',
+          database: COMPOSE_DB_URL,
+        },
+      ],
+    },
+    {
+      name: 'project:hand-over',
+      argv: ['project:hand-over', 'ann@example.com', 'AIDP', 'CHR'],
+      commands: [
+        { line: 'docker compose up -d db' },
+        { line: 'npm run --silent --workspace server migrate', database: COMPOSE_DB_URL },
+        {
+          line: 'server: npx tsx scripts/project-hand-over.ts ann@example.com AIDP CHR',
+          database: COMPOSE_DB_URL,
+        },
+      ],
+    },
+    {
       name: 'smoke',
       argv: ['smoke', '--draft'],
       world: {
@@ -639,6 +675,9 @@ describe('the usage list', () => {
       'migrate',
       'smoke',
       'price:set',
+      'user:add',
+      'user:reset',
+      'project:hand-over',
     ])
       expect(text).toContain(`  ${name} `)
   })

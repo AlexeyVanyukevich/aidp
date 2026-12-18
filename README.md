@@ -116,6 +116,12 @@ use, from Anthropic's price list, in USD per million tokens — a help that answ
 
 The Cost tab names any model that still has no price. Cache writes take the one-hour rate.
 
+A board started with `AUTH_MODE=hosted` has accounts. The operator makes them, as `price:set` records prices:
+
+    ./run user:add <email>                      # prints a one-time password, once
+    ./run user:reset <email>                    # a new one-time password; ends the user's sessions
+    ./run project:hand-over <email> [key...]    # the user owns the projects (default: all the built-in user owns)
+
 On a card, write the task's description and press **Draft spec**: the spec-writer reads it and
 the code, asks its questions in the card's Approvals tab, and leaves a spec in Spec review. Or
 write the spec yourself in the Spec tab. Either way, Approve starts the run.

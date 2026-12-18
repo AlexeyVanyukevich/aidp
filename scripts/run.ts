@@ -987,12 +987,17 @@ async function migrate(m: Machine): Promise<number> {
 }
 
 async function priceSet(m: Machine, args: string[]): Promise<number> {
+  return serverScript(m, 'set-price', args)
+}
+
+/** Runs a script of the server workspace on the migrated local database. */
+async function serverScript(m: Machine, script: string, args: string[]): Promise<number> {
   prepare(m)
   needLocalEnv(m)
   let status = await startDb(m)
   if (status === 0) status = runMigrations(m)
   if (status !== 0) return status
-  return m.core.run('npx', ['tsx', 'scripts/set-price.ts', ...args], {
+  return m.core.run('npx', ['tsx', `scripts/${script}.ts`, ...args], {
     cwd: 'server',
     env: withDatabase(m),
   })
@@ -1035,6 +1040,9 @@ function usage(m: Machine): number {
   ${BOLD}migrate${OFF}    apply migrations to the local database
   ${BOLD}smoke${OFF}      one real task against a throwaway repository (spends tokens); --draft: drafted spec
   ${BOLD}price:set${OFF}  record a model's price: <model> <input> <output> <cache_read> <cache_write> [from]
+  ${BOLD}user:add${OFF}   make an account with a one-time password: <email>
+  ${BOLD}user:reset${OFF} give an account a new one-time password and end its sessions: <email>
+  ${BOLD}project:hand-over${OFF} make a user the owner of projects: <email> [key...]
 `)
   return 0
 }
@@ -1059,6 +1067,12 @@ export async function main(argv: string[], m: Machine): Promise<number> {
       return migrate(m)
     case 'price:set':
       return priceSet(m, args)
+    case 'user:add':
+      return serverScript(m, 'user-add', args)
+    case 'user:reset':
+      return serverScript(m, 'user-reset', args)
+    case 'project:hand-over':
+      return serverScript(m, 'project-hand-over', args)
     case 'smoke':
       return smoke(m, args)
     case '':
