@@ -2261,7 +2261,11 @@ runner:
    (a linked worktree's `.git` is a file, so the state is never joined onto the worktree
    directory) names a directory whose `head-name` is `refs/heads/<branch>`; its `onto` file is the
    commit the rebase is onto.
-2. Runs `git fetch origin <base>` in the project's `repo_path`, then counts the new commits
+2. Blocks the run as `step_failed`, command `git checkout`, when the worktree is on another
+   branch than the run's (or on a detached HEAD) and no rebase of the run's branch is in
+   progress; the output gives `git checkout -B <branch>` to run in the worktree, then Resume.
+   Nothing is fetched, counted, run or written.
+3. Runs `git fetch origin <base>` in the project's `repo_path`, then counts the new commits
    (`origin/<base>..HEAD`). With none, the runner undoes nothing and runs no setup, rebase or
    test command, and writes neither `gate-head.txt` nor `tested-base.txt`; it runs the files gate
    on the worktree as it stands (a violation sends Build round with `files_gate`, as always), and
@@ -2269,13 +2273,13 @@ runner:
    Known limit: when setup is owed and an earlier setup failed and left files behind, the gate
    can report those files as violations, since no undo runs on this path. Otherwise a rebase is
    owed when `origin/<base>` is not an ancestor of HEAD.
-3. When setup is owed, undoes every uncommitted path; unless a rebase is owed, it then runs the
+4. When setup is owed, undoes every uncommitted path; unless a rebase is owed, it then runs the
    setup command (a `setup_command` event), rewrites `excluded-paths.json` to the uncommitted list
    and writes `setup-base.txt`. A failed setup blocks the run as `step_failed` at `tests`.
-4. Runs the files gate.
-5. When a rebase is owed: undoes every uncommitted path, runs `git rebase origin/<base>`, and on
+5. Runs the files gate.
+6. When a rebase is owed: undoes every uncommitted path, runs `git rebase origin/<base>`, and on
    success runs setup, rewrites `excluded-paths.json` and writes `setup-base.txt`.
-6. Writes the worktree's HEAD to `gate-head.txt` (its only write), so the push stage compares
+7. Writes the worktree's HEAD to `gate-head.txt` (its only write), so the push stage compares
    against the rebased HEAD, and the fetched `origin/<base>` commit to `tested-base.txt`. Then the
    test command runs, and the runner acts on its result (below).
 
@@ -2446,8 +2450,12 @@ sends no `base_rebase` event. The linked checkouts are not fetched or remade in 
 never merged in.
 
 _The half-finished rebase on resume._ A resume whose worktree is not on the run's branch looks for
-a rebase of that branch in progress (above). Without one the run ends `failed` with "the run's
-worktree is gone". With one, the run goes on at `build` (the builder's session continues with the
+a rebase of that branch in progress (above). Without one, and when the current branch can be read,
+the run blocks as `step_failed` at its checkpoint stage, command `git checkout`: the worktree is
+off the run's branch (a builder that made a branch of its own), and the output names both
+branches, the worktree and `git checkout -B <branch>`, to run there before Resume. Only when the
+current branch cannot be read does the run end `failed` with "the run's worktree is gone". With a
+rebase, the run goes on at `build` (the builder's session continues with the
 rebase in place) and at `tests` (step 1); at `plan`, `verify`, `push` or `pr` it blocks as
 `step_failed` at that stage, command `git rebase`, with output telling the owner to abort it with
 `git rebase --abort` and Resume. An owner who finished the rebase instead moves HEAD, and a run
@@ -2837,7 +2845,9 @@ hook after each `Bash` call (see "Out-of-plan edits"). Both read the changed pat
 with `-z`. Before the push, the runner compares the worktree's `HEAD` with the one recorded at
 the end of the tests stage, after any rebase onto the base; if Verify committed, the run ends
 `failed` with `Verify changed the branch: HEAD is <sha>, Build ended on <sha>` and nothing is
-pushed (a run started before the gate existed has no record and pushes as before). The push stage
+pushed (a run started before the gate existed has no record and pushes as before). Right after
+that comparison, a worktree off the run's branch with no rebase in progress blocks the run as
+`step_failed`, command `git checkout`, as on Resume, before any push or lease. The push stage
 then fetches the base again, only to record what arrived after the tests (see "The tests stage on
 the current base"); a first run's send is plain, and a continuing run's is leased. A `Bash` write outside the worktree is not caught.
 
