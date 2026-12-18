@@ -20,6 +20,8 @@ export interface Config {
   resumeAtReset?: boolean
   /** The `gh` the server starts, as `GH_BIN` gives it (the runner reads the same variable). */
   ghBin: string
+  /** `local`: one owner, no sign-in. `hosted`: each person signs in and sees their projects. */
+  authMode: 'local' | 'hosted'
 }
 
 function required(env: NodeJS.ProcessEnv, key: string): string {
@@ -48,6 +50,13 @@ function optionalBoolean(env: NodeJS.ProcessEnv, key: string): boolean {
   throw new Error(`Invalid configuration: ${key} must be true or false, got "${raw}"`)
 }
 
+function authMode(env: NodeJS.ProcessEnv): 'local' | 'hosted' {
+  const raw = env.AUTH_MODE?.trim()
+  if (raw === undefined || raw === '' || raw === 'local') return 'local'
+  if (raw === 'hosted') return 'hosted'
+  throw new Error('Invalid configuration: AUTH_MODE must be local or hosted')
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
   const runnerKey = required(env, 'RUNNER_KEY')
   if (runnerKey.length < 32) {
@@ -74,5 +83,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     sweepMs: positiveInt(env, 'SWEEP_MS', 60_000),
     resumeAtReset: optionalBoolean(env, 'RESUME_AT_RESET'),
     ghBin: env.GH_BIN?.trim() || 'gh',
+    authMode: authMode(env),
   }
 }

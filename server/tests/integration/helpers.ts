@@ -33,6 +33,8 @@ export async function closeTestDb(): Promise<void> {
 export async function resetDb(): Promise<void> {
   await sql`truncate table events, phases, artifacts, approval_requests, run_tokens, runs,
     specs, tasks, projects, prices restart identity cascade`.execute(getTestDb())
+  await sql`delete from sessions`.execute(getTestDb())
+  await sql`delete from users where not is_builtin`.execute(getTestDb())
 }
 
 export const TEST_RUNNER_KEY = 'r'.repeat(40)
@@ -49,6 +51,7 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     claimWaitMs: 0,
     sweepMs: 60_000,
     ghBin: 'gh',
+    authMode: 'local',
     ...overrides,
   }
 }

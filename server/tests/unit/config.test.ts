@@ -20,6 +20,7 @@ describe('loadConfig', () => {
       sweepMs: 60_000,
       resumeAtReset: false,
       ghBin: 'gh',
+      authMode: 'local',
     })
   })
 
@@ -30,6 +31,21 @@ describe('loadConfig', () => {
   ])('AC7: RESUME_AT_RESET %s', (_name, value, expected) => {
     const env = value === undefined ? BASE : { ...BASE, RESUME_AT_RESET: value }
     expect(loadConfig(env).resumeAtReset).toBe(expected)
+  })
+
+  it.each([
+    ['unset', undefined, 'local'],
+    ['local', 'local', 'local'],
+    ['hosted', 'hosted', 'hosted'],
+  ])('AC1: AUTH_MODE %s', (_name, value, expected) => {
+    const env = value === undefined ? BASE : { ...BASE, AUTH_MODE: value }
+    expect(loadConfig(env).authMode).toBe(expected)
+  })
+
+  it('AC1: AUTH_MODE nope stops the start', () => {
+    expect(() => loadConfig({ ...BASE, AUTH_MODE: 'nope' })).toThrow(
+      'Invalid configuration: AUTH_MODE must be local or hosted',
+    )
   })
 
   it('reads GH_BIN, trimmed, as the gh the server starts', () => {

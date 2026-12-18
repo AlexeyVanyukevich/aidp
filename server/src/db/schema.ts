@@ -68,6 +68,8 @@ export interface TasksTable {
   test_command_id: ColumnType<string | null, string | null | undefined, string | null>
   /** The platforms the task is specific to; empty when it concerns them all. */
   platforms: ColumnType<Platform[], Platform[] | undefined, Platform[]>
+  /** Who made the task; null for one the board made itself. */
+  created_by: ColumnType<string | null, string | null | undefined, string | null>
   created_at: Generated<Date>
   updated_at: Timestamp
 }
@@ -132,6 +134,8 @@ export interface RunsTable {
     SuggestionStatus | null
   >
   suggestion_decided_at: NullableTimestamp
+  /** Who asked for the run; null for one the board started with no user's request. */
+  started_by: ColumnType<string | null, string | null | undefined, string | null>
 }
 
 export interface RunTokensTable {
@@ -286,7 +290,39 @@ export interface ProjectLinksTable {
   created_at: Generated<Date>
 }
 
+export interface UsersTable {
+  id: Generated<string>
+  /** Null for the built-in user. */
+  email: string | null
+  /** Null for the built-in user, which can never sign in. */
+  password_hash: string | null
+  is_builtin: Generated<boolean>
+  must_change_password: Generated<boolean>
+  created_at: Generated<Date>
+}
+
+export interface SessionsTable {
+  id: Generated<string>
+  user_id: string
+  /** SHA-256 of the session token; the token itself is never stored. */
+  token_hash: string
+  created_at: Generated<Date>
+  expires_at: Timestamp
+}
+
+export type MemberRole = 'owner' | 'member'
+
+export interface ProjectMembersTable {
+  project_id: string
+  user_id: string
+  role: MemberRole
+  created_at: Generated<Date>
+}
+
 export interface Database {
+  users: UsersTable
+  sessions: SessionsTable
+  project_members: ProjectMembersTable
   projects: ProjectsTable
   project_links: ProjectLinksTable
   project_test_commands: ProjectTestCommandsTable

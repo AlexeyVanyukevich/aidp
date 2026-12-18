@@ -58,6 +58,7 @@ export function useScenarioBoard(file: string): void {
         port: 0,
         host: '127.0.0.1',
         allowedHosts: ['127.0.0.1', 'localhost'],
+        authMode: 'local',
         runnerKey: RUNNER_KEY,
         logLevel: 'silent',
         prPollMs: 180_000,

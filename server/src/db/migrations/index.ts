@@ -19,6 +19,7 @@ import * as buildReports from './017_build_reports.js'
 import * as runsContinuesRun from './018_runs_continues_run.js'
 import * as proposalsKind from './019_proposals_kind.js'
 import * as platforms from './020_platforms.js'
+import * as users from './021_users.js'
 
 /**
  * Listed rather than discovered from disk: a file provider imports at runtime, which fails
@@ -46,4 +47,5 @@ export const migrations: Record<string, Migration> = {
   '018_runs_continues_run': runsContinuesRun,
   '019_proposals_kind': proposalsKind,
   '020_platforms': platforms,
+  '021_users': users,
 }
