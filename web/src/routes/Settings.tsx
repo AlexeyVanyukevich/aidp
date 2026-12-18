@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Field, Input, Notice, Radio, RadioGroup } from '@zellige/react'
-import { api } from '../api'
+import { api, ApiError } from '../api'
+import { useMe } from '../auth/AuthGate'
+import { MembersList } from '../auth/MembersList'
 import { invalidField } from '../errors'
 import { commandProblem } from '../projectProblems'
 import { Loaded } from '../Loaded'
@@ -43,7 +45,94 @@ export function Settings() {
           )
         }}
       </Loaded>
+      <Hosted projectKey={key} />
     </main>
+  )
+}
+
+/** Members and per-user costs: shown only on a hosted board, where there are users. */
+function Hosted({ projectKey }: { projectKey: string }) {
+  const me = useMe()
+  const client = useQueryClient()
+  const hosted = me?.mode === 'hosted'
+  const members = useQuery({
+    queryKey: ['members', projectKey],
+    queryFn: () => api.members(projectKey),
+    enabled: hosted,
+  })
+  const costs = useQuery({
+    queryKey: ['costs-by-user', projectKey],
+    queryFn: () => api.costsByUser(projectKey),
+    enabled: hosted,
+  })
+  const [error, setError] = useState<string>()
+  const changed = () => client.invalidateQueries({ queryKey: ['members', projectKey] })
+  const add = useMutation({
+    mutationFn: (email: string) => api.addMember(projectKey, email),
+    onSuccess: async () => {
+      setError(undefined)
+      await changed()
+    },
+    onError: (e) =>
+      setError(
+        e instanceof ApiError && e.status === 404
+          ? 'That email has no account on this board.'
+          : e instanceof ApiError && e.status === 409
+            ? 'That person is already a member.'
+            : 'The member could not be added. Try again.',
+      ),
+  })
+  const remove = useMutation({
+    mutationFn: (userId: string) => api.removeMember(projectKey, userId),
+    onSuccess: async () => {
+      setError(undefined)
+      await changed()
+    },
+    onError: () => setError('The member could not be removed. Try again.'),
+  })
+  if (!hosted) return null
+  return (
+    <>
+      <Loaded query={members} failure="The members could not be loaded.">
+        {(list) => (
+          <MembersList
+            members={list}
+            isOwner={list.some((m) => m.user_id === me?.user.id && m.role === 'owner')}
+            error={error}
+            onAdd={(email) => add.mutate(email)}
+            onRemove={(member) => remove.mutate(member.user_id)}
+          />
+        )}
+      </Loaded>
+      <Loaded query={costs} failure="The costs could not be loaded.">
+        {(list) => (
+          <>
+            <h2>Cost by person</h2>
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Started by</th>
+                  <th scope="col">Runs</th>
+                  <th scope="col">Cost (USD)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {list.map((entry) => (
+                  <tr key={entry.user?.id ?? 'none'}>
+                    <th scope="row">{entry.user?.email ?? 'Started by the board'}</th>
+                    <td>{entry.runs}</td>
+                    <td>
+                      {entry.usd.toFixed(2)}
+                      {entry.complete ? '' : ' (some models have no price)'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        )}
+      </Loaded>
+    </>
   )
 }
 

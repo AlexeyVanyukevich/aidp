@@ -448,3 +448,25 @@ export interface ProposalView {
   created_at: string
   settled_at: string | null
 }
+
+export interface AuthUser {
+  id: string
+  email: string | null
+  is_builtin: boolean
+  must_change_password: boolean
+}
+export interface Me {
+  user: AuthUser
+  mode: 'local' | 'hosted'
+}
+export interface Member {
+  user_id: string
+  email: string | null
+  role: 'owner' | 'member'
+}
+export interface UserCost {
+  user: { id: string; email: string | null } | null
+  usd: number
+  complete: boolean
+  runs: number
+}

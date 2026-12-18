@@ -21,6 +21,9 @@ import type {
   TaskCard,
   TaskView,
   CostSummary,
+  Me,
+  Member,
+  UserCost,
 } from './types'
 
 export class ApiError extends Error {
@@ -34,6 +37,9 @@ export class ApiError extends Error {
   }
 }
 
+/** Sent on `window` when a call answers 401, so the app shows the sign-in screen. */
+export const UNAUTHORIZED = 'board:unauthorized'
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const response = await fetch(path, {
     method,
@@ -46,6 +52,10 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     parsed = text === '' ? undefined : JSON.parse(text)
   } catch {
     parsed = undefined
+  }
+  if (response.status === 401 && !path.startsWith('/api/auth/')) {
+    // The session is gone (or never was): the gate asks who the user is again.
+    window.dispatchEvent(new Event(UNAUTHORIZED))
   }
   if (!response.ok) {
     const error = (parsed ?? {}) as {
@@ -64,6 +74,18 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 }
 
 export const api = {
+  me: () => request<Me>('GET', '/api/auth/me'),
+  signIn: (email: string, password: string) =>
+    request<Me>('POST', '/api/auth/sign-in', { email, password }),
+  signOut: () => request<void>('POST', '/api/auth/sign-out'),
+  changePassword: (current: string, next: string) =>
+    request<void>('POST', '/api/auth/password', { current, next }),
+  members: (key: string) => request<Member[]>('GET', `/api/projects/${key}/members`),
+  addMember: (key: string, email: string) =>
+    request<Member>('POST', `/api/projects/${key}/members`, { email }),
+  removeMember: (key: string, userId: string) =>
+    request<void>('DELETE', `/api/projects/${key}/members/${userId}`),
+  costsByUser: (key: string) => request<UserCost[]>('GET', `/api/projects/${key}/costs/by-user`),
   projects: () => request<ProjectWithLinks[]>('GET', '/api/projects'),
   createProject: (input: Omit<ProjectView, 'id'>) =>
     request<ProjectView>('POST', '/api/projects', input),

@@ -65,3 +65,10 @@ body {
   align-items: start;
   gap: var(--zl-space-3);
 }
+
+.session {
+  display: inline-flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin-inline-start: auto;
+}

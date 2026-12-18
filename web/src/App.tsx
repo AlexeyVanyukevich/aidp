@@ -1,5 +1,6 @@
 import { BrowserRouter, Link, Route, Routes } from 'react-router'
 import type { QueryClient } from '@tanstack/react-query'
+import { SessionControl } from './auth/AuthGate'
 import { QuestionsWaiting } from './board/QuestionsWaiting'
 import { CardDrawer } from './card/CardDrawer'
 import { useBoardStream } from './stream'
@@ -16,6 +17,7 @@ export function App({ client }: { client: QueryClient }) {
           AI Delivery Platform
         </Link>
         <QuestionsWaiting />
+        <SessionControl />
       </header>
       <Routes>
         <Route path="/" element={<Projects />} />
