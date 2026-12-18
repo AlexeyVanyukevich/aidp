@@ -1,3 +1,4 @@
+import { requesterOf } from '../auth/requester.js'
 import type { FastifyInstance } from 'fastify'
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
 import { Type } from 'typebox'
@@ -25,6 +26,12 @@ export function registerProposals(instance: FastifyInstance): void {
     '/api/tasks/:id/proposals/:proposalId/settle',
     { schema: { params: SettleParams, body: SettleBody } },
     async (request) =>
-      service.settle(request.params.id, request.params.proposalId, request.body.variant),
+      service.settle(
+        request.params.id,
+        request.params.proposalId,
+        request.body.variant,
+        {},
+        requesterOf(app, request),
+      ),
   )
 }

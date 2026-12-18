@@ -580,6 +580,7 @@ export class HelpService {
     decision: string,
     mode: string,
     proposalId?: string,
+    startedBy: string | null = null,
   ): Promise<HelpView> {
     if (!(decision in DECISION_MODES) || decision === 'question')
       throw new ValidationError('Unknown decision', { field: 'decision' })
@@ -637,6 +638,7 @@ export class HelpService {
           number: (last?.n ?? 0) + 1,
           status: 'queued',
           queued_at: null,
+          started_by: startedBy,
         })
         .returning('id')
         .executeTakeFirstOrThrow()

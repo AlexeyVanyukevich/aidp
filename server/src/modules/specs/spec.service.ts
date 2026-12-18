@@ -48,6 +48,7 @@ export async function queueDeliveryRun(
   taskId: string,
   specVersion: number,
   now: Date,
+  startedBy: string | null = null,
 ): Promise<string> {
   await lockProjectOfTask(trx, taskId)
   const { count } = await trx
@@ -65,6 +66,7 @@ export async function queueDeliveryRun(
       spec_version: specVersion,
       status: 'queued',
       queued_at: now,
+      started_by: startedBy,
     })
     .returning('id')
     .executeTakeFirstOrThrow()
@@ -81,6 +83,7 @@ export async function queueSpecRun(
   taskId: string,
   draft: { baseVersion: number | null; note: string | null },
   now: Date,
+  startedBy: string | null = null,
 ): Promise<string> {
   await lockProjectOfTask(trx, taskId)
   const { count } = await trx
@@ -99,6 +102,7 @@ export async function queueSpecRun(
       note: draft.note,
       status: 'queued',
       queued_at: now,
+      started_by: startedBy,
     })
     .returning('id')
     .executeTakeFirstOrThrow()
@@ -125,7 +129,11 @@ export class SpecService {
     return toSpecView(row)
   }
 
-  async approve(specId: string, note?: string): Promise<{ spec: SpecView; run_id: string }> {
+  async approve(
+    specId: string,
+    note?: string,
+    startedBy: string | null = null,
+  ): Promise<{ spec: SpecView; run_id: string }> {
     return this.db.transaction().execute(async (trx) => {
       const spec = await this.specs.get(trx, specId)
       if (spec === undefined) throw new NotFoundError('No such spec')
@@ -146,7 +154,7 @@ export class SpecService {
       const kept = note?.trim() ?? ''
       const approvalNote = kept === '' ? null : kept
       await this.specs.approve(trx, spec.id, parsed.criteria, at, approvalNote)
-      const runId = await queueDeliveryRun(trx, spec.task_id, spec.version, at)
+      const runId = await queueDeliveryRun(trx, spec.task_id, spec.version, at, startedBy)
       return {
         spec: toSpecView({
           ...spec,

@@ -1,3 +1,5 @@
+import { memberRole } from '../auth/access.js'
+import { NO_REQUESTER, type Requester } from '../auth/requester.js'
 import type { Kysely, Transaction } from 'kysely'
 import type { Database, ProposalKind } from '../../db/schema.js'
 import { publish } from '../../shared/bus.js'
@@ -300,6 +302,7 @@ export class ProposalService {
     proposalId: string,
     variant: ProposalOutcome,
     hooks: { beforeCommit?: (trx: Transaction<Database>) => Promise<void> } = {},
+    requester: Requester = NO_REQUESTER,
   ): Promise<ProposalView> {
     const now = this.clock()
     await this.db.transaction().execute(async (trx) => {
@@ -315,6 +318,18 @@ export class ProposalService {
         throw new ConflictError('This proposal is settled already', { reason: 'settled' })
 
       const files = variant === 'file' || variant === 'workaround'
+      // In hosted mode a task is filed only into a project the requester belongs to; any other
+      // is answered as a project that does not exist.
+      if (files && requester.scopedTo !== undefined) {
+        const target = await trx
+          .selectFrom('projects')
+          .select('key')
+          .where('id', '=', proposal.project_id)
+          .executeTakeFirstOrThrow()
+        if ((await memberRole(trx, proposal.project_id, requester.scopedTo)) === undefined) {
+          throw new NotFoundError(`No project ${target.key}`)
+        }
+      }
       await lockProjectTaskRun(trx, {
         ...(files ? { projectId: proposal.project_id } : {}),
         ...(proposal.related ? { taskId: proposal.task_id, runId: proposal.run_id } : {}),
@@ -384,6 +399,7 @@ export class ProposalService {
             title: proposal.title.trim(),
             description_md: filedDescription(proposal.description_md, line),
             platforms: proposal.platforms,
+            createdBy: requester.userId,
           },
           trx,
         )

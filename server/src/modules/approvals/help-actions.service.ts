@@ -6,6 +6,8 @@ import type { HelpResult, HelpSubject } from '../../shared/vocabulary.js'
 import { sameTitle } from '../proposals/proposal.rules.js'
 import type { Gh } from '../runs/pr-poller.js'
 import { planToKeepFor } from '../tasks/plan-history.queries.js'
+import { memberRole } from '../auth/access.js'
+import { NO_REQUESTER, type Requester } from '../auth/requester.js'
 import { rerunCard, sendBackCard } from '../tasks/task.actions.js'
 import { moveTask } from '../tasks/task.moves.js'
 import { TaskRepository } from '../tasks/task.repository.js'
@@ -108,7 +110,13 @@ export function provenanceLine(
 export async function fileOutside(
   trx: Transaction<Database>,
   tasks: TaskRepository,
-  input: { ownProjectId: string; ownKey: string; line: string; finding: OutsideFinding },
+  input: {
+    ownProjectId: string
+    ownKey: string
+    line: string
+    finding: OutsideFinding
+    requester?: Requester
+  },
 ): Promise<{ key: string; state: 'backlog'; title: string }> {
   const { finding } = input
   const targetKey = finding.project ?? input.ownKey
@@ -118,6 +126,12 @@ export async function fileOutside(
     .where('key', '=', targetKey)
     .forNoKeyUpdate()
     .executeTakeFirstOrThrow()
+  // In hosted mode the target must be one the requester belongs to: a project they may not see
+  // is answered as one that does not exist, whether or not it does.
+  const scopedTo = input.requester?.scopedTo
+  if (scopedTo !== undefined && (await memberRole(trx, target.id, scopedTo)) === undefined) {
+    throw new NotFoundError(`No project ${targetKey}`)
+  }
   const same = await findOnBoard(trx, targetKey, finding.title)
   if (same !== null)
     throw new ConflictError(`${same.key} (${same.state}) already has this title`, {
@@ -130,6 +144,7 @@ export async function fileOutside(
     {
       title: finding.title.trim(),
       description_md: `${finding.text.trimEnd()}\n\n${input.line}`,
+      createdBy: input.requester?.userId ?? null,
     },
     trx,
   )
@@ -274,7 +289,11 @@ export class HelpActionsService {
   }
 
   /** Files every outside finding not on the board, in one transaction, then merges. */
-  async mergeAndFile(taskId: string, helpId: string): Promise<{ filed: string[] }> {
+  async mergeAndFile(
+    taskId: string,
+    helpId: string,
+    requester: Requester = NO_REQUESTER,
+  ): Promise<{ filed: string[] }> {
     const review = await this.pullRequestReview(taskId, helpId)
     if (review.result.next_step !== 'merge_and_file' || review.result.commit === null)
       throw new ConflictError('This review does not offer a merge', { reason: 'not_offered' })
@@ -295,6 +314,7 @@ export class HelpActionsService {
           ownKey: head.ownKey,
           line,
           finding: item.finding,
+          requester,
         })
         keys.push(made.key)
       }
@@ -305,7 +325,12 @@ export class HelpActionsService {
   }
 
   /** Closes the pull request, then moves the card through Failed to Ready with the note. */
-  async closeAndRerun(taskId: string, helpId: string, note: string): Promise<{ state: 'ready' }> {
+  async closeAndRerun(
+    taskId: string,
+    helpId: string,
+    note: string,
+    requester: Requester = NO_REQUESTER,
+  ): Promise<{ state: 'ready' }> {
     const review = await this.pullRequestReview(taskId, helpId)
     const step = review.result.next_step
     if (step !== 'rerun_keep' && step !== 'rerun_again')
@@ -330,7 +355,14 @@ export class HelpActionsService {
           .where('id', '=', review.prRunId)
           .execute()
       }
-      await rerunCard(trx, taskId, step === 'rerun_keep' ? 'keep' : 'again', note, now)
+      await rerunCard(
+        trx,
+        taskId,
+        step === 'rerun_keep' ? 'keep' : 'again',
+        note,
+        now,
+        requester.userId,
+      )
     })
     return { state: 'ready' }
   }
@@ -339,14 +371,21 @@ export class HelpActionsService {
    * Sends the card back to a builder with the owner's words. With a help, the help must be the
    * review that stands and its step `fix_by_hand`; the checks are Close-and-re-run's.
    */
-  async sendBack(taskId: string, helpId: string | null, note: string): Promise<{ state: 'ready' }> {
+  async sendBack(
+    taskId: string,
+    helpId: string | null,
+    note: string,
+    requester: Requester = NO_REQUESTER,
+  ): Promise<{ state: 'ready' }> {
     if (helpId !== null) {
       const review = await this.pullRequestReview(taskId, helpId)
       if (review.result.next_step !== 'fix_by_hand')
         throw new ConflictError('This review does not offer a send-back', { reason: 'not_offered' })
     }
     const now = this.clock()
-    await this.db.transaction().execute((trx) => sendBackCard(trx, taskId, note, now))
+    await this.db
+      .transaction()
+      .execute((trx) => sendBackCard(trx, taskId, note, now, requester.userId))
     return { state: 'ready' }
   }
 
@@ -380,7 +419,7 @@ export class HelpActionsService {
   }
 
   /** Files the outside finding at `index` as a Backlog task in its target project. */
-  async file(taskId: string, helpId: string, index: number) {
+  async file(taskId: string, helpId: string, index: number, requester: Requester = NO_REQUESTER) {
     return this.db.transaction().execute(async (trx) => {
       const help = await this.reviewOf(trx, taskId, helpId)
       const finding = outsideOf(help.result).find((item) => item.index === index)
@@ -392,6 +431,7 @@ export class HelpActionsService {
         ownKey: head.ownKey,
         line: provenanceLine(help as never, head.taskKey),
         finding: finding.finding,
+        requester,
       })
     })
   }

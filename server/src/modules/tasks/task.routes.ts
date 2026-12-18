@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
 import { Type, type Static } from 'typebox'
 import { Compile } from 'typebox/compile'
+import { requesterOf } from '../auth/requester.js'
 import { HelpActionsService } from '../approvals/help-actions.service.js'
 import { ValidationError } from '../../shared/errors.js'
 import { Uuid } from '../../shared/schemas.js'
@@ -65,7 +66,7 @@ export function registerTasks(instance: FastifyInstance): void {
     { schema: { params: ProjectKeyParams, body: CreateTaskBody } },
     async (request, reply) => {
       reply.status(201)
-      return service.create(request.params.key, request.body)
+      return service.create(request.params.key, request.body, request.actor?.id ?? null)
     },
   )
 
@@ -93,7 +94,14 @@ export function registerTasks(instance: FastifyInstance): void {
     '/api/tasks/:id/actions/:action',
     { schema: { params: ActionParams } },
     async (request) => {
-      await performAction(app.db, request.params.id, request.params.action, app.clock())
+      await performAction(
+        app.db,
+        request.params.id,
+        request.params.action,
+        app.clock(),
+        undefined,
+        request.actor?.id ?? null,
+      )
       return service.get(request.params.id)
     },
   )
@@ -111,10 +119,14 @@ export function registerTasks(instance: FastifyInstance): void {
       })
     }
     const body = given as Static<typeof RerunBody>
-    await performAction(app.db, request.params.id, 'rerun', app.clock(), {
-      plan: body?.plan ?? 'again',
-      note: body?.note ?? null,
-    })
+    await performAction(
+      app.db,
+      request.params.id,
+      'rerun',
+      app.clock(),
+      { plan: body?.plan ?? 'again', note: body?.note ?? null },
+      request.actor?.id ?? null,
+    )
     return service.get(request.params.id)
   })
 
@@ -126,7 +138,7 @@ export function registerTasks(instance: FastifyInstance): void {
     async (request) => {
       const { note, help_id: helpId } = request.body
       if (note.trim() === '') throw new ValidationError('Say what to change', { field: 'note' })
-      await helpActions.sendBack(request.params.id, helpId ?? null, note)
+      await helpActions.sendBack(request.params.id, helpId ?? null, note, requesterOf(app, request))
       return service.get(request.params.id)
     },
   )
@@ -145,7 +157,13 @@ export function registerTasks(instance: FastifyInstance): void {
     '/api/tasks/:id/actions/redraft',
     { schema: { params: TaskParams, body: RedraftBody } },
     async (request) => {
-      await redraft(app.db, request.params.id, request.body.note, app.clock())
+      await redraft(
+        app.db,
+        request.params.id,
+        request.body.note,
+        app.clock(),
+        request.actor?.id ?? null,
+      )
       return service.get(request.params.id)
     },
   )
@@ -155,7 +173,7 @@ export function registerTasks(instance: FastifyInstance): void {
     '/api/tasks/:id/actions/rephrase-title',
     { schema: { params: TaskParams } },
     async (request) => {
-      await rephraseTitle(app.db, request.params.id, app.clock())
+      await rephraseTitle(app.db, request.params.id, app.clock(), request.actor?.id ?? null)
       return service.get(request.params.id)
     },
   )
@@ -189,7 +207,7 @@ export function registerTasks(instance: FastifyInstance): void {
     '/api/tasks/:id/actions/rephrase',
     { schema: { params: TaskParams } },
     async (request) => {
-      await rephraseDescription(app.db, request.params.id, app.clock())
+      await rephraseDescription(app.db, request.params.id, app.clock(), request.actor?.id ?? null)
       return service.get(request.params.id)
     },
   )

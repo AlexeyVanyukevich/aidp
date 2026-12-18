@@ -66,9 +66,10 @@ export class TaskService {
   async create(
     key: string,
     input: { title: string; description_md?: string; budget_usd?: number; platforms?: Platform[] },
+    createdBy: string | null = null,
   ): Promise<TaskView> {
     const project = await this.project(key)
-    const id = await this.tasks.insert(project.id, input)
+    const id = await this.tasks.insert(project.id, { ...input, createdBy })
     await publish(this.db, { topic: 'task.updated', taskId: id })
     return this.get(id)
   }

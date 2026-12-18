@@ -301,6 +301,8 @@ export class TaskRepository {
       description_md?: string | undefined
       budget_usd?: number | undefined
       platforms?: readonly Platform[] | undefined
+      /** Who made the task; null for one the board made with no user's request. */
+      createdBy?: string | null | undefined
     },
     within?: Transaction<Database>,
   ): Promise<string> {
@@ -328,6 +330,7 @@ export class TaskRepository {
           position: last + 1,
           budget_usd: input.budget_usd ?? null,
           platforms: normalisePlatforms(input.platforms ?? []),
+          created_by: input.createdBy ?? null,
           updated_at: new Date(),
         })
         .returning('id')

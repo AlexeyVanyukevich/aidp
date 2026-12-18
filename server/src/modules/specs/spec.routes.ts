@@ -39,6 +39,10 @@ export function registerSpecs(instance: FastifyInstance): void {
         field: extra ?? first?.instancePath.replace(/^\//, '') ?? 'body',
       })
     }
-    return service.approve(request.params.id, (given as Static<typeof ApproveBody>).note)
+    return service.approve(
+      request.params.id,
+      (given as Static<typeof ApproveBody>).note,
+      request.actor?.id ?? null,
+    )
   })
 }

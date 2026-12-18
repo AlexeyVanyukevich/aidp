@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
 import { Type } from 'typebox'
 import { isHosted } from '../auth/access.js'
+import { requesterOf } from '../auth/requester.js'
 import { Uuid } from '../../shared/schemas.js'
 import { TaskParams } from '../tasks/task.schemas.js'
 import {
@@ -57,6 +58,7 @@ export function registerApprovals(instance: FastifyInstance): void {
         request.body.decision,
         request.body.mode,
         request.body.proposal_id,
+        request.actor?.id ?? null,
       )
     },
   )
@@ -65,7 +67,12 @@ export function registerApprovals(instance: FastifyInstance): void {
     '/api/tasks/:id/helps/:helpId/findings/:index/file',
     { schema: { params: FindingParams } },
     async (request) =>
-      actions.file(request.params.id, request.params.helpId, Number(request.params.index)),
+      actions.file(
+        request.params.id,
+        request.params.helpId,
+        Number(request.params.index),
+        requesterOf(app, request),
+      ),
   )
 
   app.post(
@@ -77,14 +84,20 @@ export function registerApprovals(instance: FastifyInstance): void {
   app.post(
     '/api/tasks/:id/helps/:helpId/merge-and-file',
     { schema: { params: HelpParams, body: EmptyBody } },
-    async (request) => actions.mergeAndFile(request.params.id, request.params.helpId),
+    async (request) =>
+      actions.mergeAndFile(request.params.id, request.params.helpId, requesterOf(app, request)),
   )
 
   app.post(
     '/api/tasks/:id/helps/:helpId/close-and-rerun',
     { schema: { params: HelpParams, body: CloseAndRerunBody } },
     async (request) =>
-      actions.closeAndRerun(request.params.id, request.params.helpId, request.body.note),
+      actions.closeAndRerun(
+        request.params.id,
+        request.params.helpId,
+        request.body.note,
+        requesterOf(app, request),
+      ),
   )
 
   app.get('/api/approvals', { schema: { querystring: ApprovalsQuery } }, async (request) =>

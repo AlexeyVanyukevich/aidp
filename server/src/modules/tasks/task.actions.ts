@@ -92,6 +92,7 @@ export async function rerunCard(
   plan: 'keep' | 'again',
   givenNote: string | null,
   now: Date,
+  startedBy: string | null = null,
 ): Promise<void> {
   const note = givenNote === null || blank(givenNote) ? null : givenNote.trim()
   await moveTask(trx, taskId, 'rerun')
@@ -107,7 +108,7 @@ export async function rerunCard(
   const kept = plan === 'keep' ? await planToKeepFor(trx, taskId) : undefined
   if (plan === 'keep' && kept === undefined)
     throw new ConflictError('This task has no accepted plan to keep', { reason: 'no_plan' })
-  const runId = await queueDeliveryRun(trx, taskId, spec.version, now)
+  const runId = await queueDeliveryRun(trx, taskId, spec.version, now, startedBy)
   if (note !== null) await trx.updateTable('runs').set({ note }).where('id', '=', runId).execute()
   if (kept === undefined) return
   const source = await trx
@@ -137,6 +138,7 @@ export async function sendBackCard(
   taskId: string,
   givenNote: string,
   now: Date,
+  startedBy: string | null = null,
 ): Promise<void> {
   const note = givenNote.trim()
   await moveTask(trx, taskId, 'send_back')
@@ -169,7 +171,7 @@ export async function sendBackCard(
     .executeTakeFirst()
   if (plan === undefined)
     throw new ConflictError('The latest run has no accepted plan to keep', { reason: 'no_plan' })
-  const runId = await queueDeliveryRun(trx, taskId, spec.version, now)
+  const runId = await queueDeliveryRun(trx, taskId, spec.version, now, startedBy)
   await trx
     .updateTable('runs')
     .set({
@@ -201,6 +203,7 @@ export async function performAction(
   now: Date,
   /** Re-run only: keep the plan of an earlier run or plan again, and the owner's note. */
   rerun: { plan: 'keep' | 'again'; note: string | null } = { plan: 'again', note: null },
+  startedBy: string | null = null,
 ): Promise<void> {
   await db.transaction().execute(async (trx) => {
     if (action === 'cancel') {
@@ -220,7 +223,7 @@ export async function performAction(
         throw new ValidationError('The task has no description to draft from', {
           field: 'description_md',
         })
-      await queueSpecRun(trx, taskId, { baseVersion: null, note: null }, now)
+      await queueSpecRun(trx, taskId, { baseVersion: null, note: null }, now, startedBy)
       return
     }
 
@@ -229,7 +232,7 @@ export async function performAction(
       return
     }
 
-    await rerunCard(trx, taskId, rerun.plan, rerun.note, now)
+    await rerunCard(trx, taskId, rerun.plan, rerun.note, now, startedBy)
   })
 }
 
@@ -303,6 +306,7 @@ export async function redraft(
   taskId: string,
   note: string,
   now: Date,
+  startedBy: string | null = null,
 ): Promise<void> {
   await db.transaction().execute(async (trx) => {
     await moveTask(trx, taskId, 'redraft')
@@ -314,7 +318,13 @@ export async function redraft(
       .orderBy('version', 'desc')
       .executeTakeFirst()
     if (latest === undefined) throw new ConflictError('This task has no spec to redraft')
-    await queueSpecRun(trx, taskId, { baseVersion: latest.version, note: note.trim() }, now)
+    await queueSpecRun(
+      trx,
+      taskId,
+      { baseVersion: latest.version, note: note.trim() },
+      now,
+      startedBy,
+    )
   })
 }
 
@@ -343,6 +353,7 @@ export async function rephraseTitle(
   db: Kysely<Database>,
   taskId: string,
   now: Date,
+  startedBy: string | null = null,
 ): Promise<void> {
   await db.transaction().execute(async (trx) => {
     await lockForTitle(trx, taskId)
@@ -363,6 +374,7 @@ export async function rephraseTitle(
         number: runs.length + 1,
         status: 'queued',
         queued_at: now,
+        started_by: startedBy,
       })
       .returning('id')
       .executeTakeFirstOrThrow()
@@ -447,6 +459,7 @@ export async function rephraseDescription(
   db: Kysely<Database>,
   taskId: string,
   now: Date,
+  startedBy: string | null = null,
 ): Promise<void> {
   await db.transaction().execute(async (trx) => {
     await lockForTitle(trx, taskId, 'description')
@@ -486,6 +499,7 @@ export async function rephraseDescription(
         base_md: task.description_md,
         status: 'queued',
         queued_at: now,
+        started_by: startedBy,
       })
       .returning('id')
       .executeTakeFirstOrThrow()
