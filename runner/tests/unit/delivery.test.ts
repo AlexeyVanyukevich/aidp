@@ -2396,7 +2396,8 @@ describe('the tests stage on the current base', () => {
     stage: Checkpoint['stage']
     phase?: string
     rebasing: boolean
-    expected: 'resumes build' | 'base_conflict' | 'blocks' | 'gone'
+    expected: 'resumes build' | 'base_conflict' | 'blocks' | 'checkout' | 'gone'
+    throws?: boolean
   }
   const RESUMES: ResumeRow[] = [
     { stage: 'build', phase: 'build-phase', rebasing: true, expected: 'resumes build' },
@@ -2405,8 +2406,11 @@ describe('the tests stage on the current base', () => {
     { stage: 'verify', phase: 'verify-phase', rebasing: true, expected: 'blocks' },
     { stage: 'push', rebasing: true, expected: 'blocks' },
     { stage: 'pr', rebasing: true, expected: 'blocks' },
-    { stage: 'build', phase: 'build-phase', rebasing: false, expected: 'gone' },
-    { stage: 'push', rebasing: false, expected: 'gone' },
+    { stage: 'build', phase: 'build-phase', rebasing: false, expected: 'checkout' },
+    { stage: 'verify', phase: 'verify-phase', rebasing: false, expected: 'checkout' },
+    { stage: 'push', rebasing: false, expected: 'checkout' },
+    { stage: 'pr', rebasing: false, expected: 'checkout' },
+    { stage: 'push', rebasing: false, throws: true, expected: 'gone' },
   ]
   it.each(RESUMES)(
     'AC5: a worktree off the branch at $stage, rebase in progress: $rebasing, $expected',
@@ -2415,7 +2419,9 @@ describe('the tests stage on the current base', () => {
         harness({
           ...(row.rebasing
             ? { rebasing: { onto: ORIGIN, paths: ['a.ts'] } }
-            : { branchNow: 'HEAD' }),
+            : row.throws === true
+              ? { currentBranchFails: true }
+              : { branchNow: 'HEAD' }),
           acts: { 'build-1': ['paused'], 'build-2': ['paused'] },
         }),
       )
@@ -2423,6 +2429,17 @@ describe('the tests stage on the current base', () => {
       if (row.expected === 'gone') {
         expect(outcome).toBe('failed')
         expect(h.runEnd()?.payload).toMatchObject({ reason: "the run's worktree is gone" })
+      } else if (row.expected === 'checkout') {
+        expect(outcome).toBe('released')
+        const blocked = h.of('error').at(-1)?.payload as Record<string, string>
+        expect(blocked).toMatchObject({
+          blocks: true,
+          cause: 'step_failed',
+          stage: row.stage,
+          command: 'git checkout',
+        })
+        expect(blocked.output).toContain(`git checkout -B ${BRANCH}`)
+        expect(h.runEnd()).toBeUndefined()
       } else if (row.expected === 'blocks') {
         expect(outcome).toBe('released')
         const blocked = h.of('error').at(-1)?.payload as Record<string, string>
@@ -2445,6 +2462,57 @@ describe('the tests stage on the current base', () => {
       }
     },
   )
+
+  describe("a worktree off the run's branch", () => {
+    interface OffRow {
+      name: string
+      branch: string
+      mentions: string
+    }
+    const OFF: OffRow[] = [
+      { name: 'on another branch', branch: 'fix/other', mentions: 'fix/other' },
+      { name: 'on a detached head', branch: 'HEAD', mentions: 'HEAD is detached' },
+    ]
+    it.each(OFF)('AC1-3: the tests stage blocks, $name', async (row) => {
+      const h = harness({ branchNow: row.branch })
+      expect(await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)).toBe('released')
+      const blocked = h.of('error').at(-1)?.payload as Record<string, string>
+      expect(blocked).toMatchObject({
+        blocks: true,
+        cause: 'step_failed',
+        stage: 'tests',
+        command: 'git checkout',
+      })
+      expect(blocked.output).toContain(BRANCH)
+      expect(blocked.output).toContain(row.mentions)
+      expect(blocked.output).toContain(`git checkout -B ${BRANCH}`)
+      expect(blocked.output).toContain('worktrees')
+      expect(blocked.output).toContain('Resume')
+      expect(h.testRuns).toEqual([])
+      expect(h.calls.some((c) => c.startsWith('start verify'))).toBe(false)
+      expect(h.gitCalls.some((c) => c.startsWith('push'))).toBe(false)
+      expect(h.runEnd()).toBeUndefined()
+    })
+
+    it("AC9: resumed at tests on the run's branch, the run counts, tests and verifies", async () => {
+      const h = withPlan(harness({}))
+      expect(await carryOut(at('tests', 1), h.deps)).toBe('review')
+      expect(h.testRuns.length).toBeGreaterThan(0)
+      expect(h.calls.some((c) => c.startsWith('start verify'))).toBe(true)
+    })
+
+    it('AC4: the push stage blocks for a first run', async () => {
+      const h = harness({ branchAfterVerify: 'fix/other' })
+      expect(await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)).toBe('released')
+      expect(h.of('error').at(-1)?.payload).toMatchObject({
+        blocks: true,
+        cause: 'step_failed',
+        stage: 'push',
+        command: 'git checkout',
+      })
+      expect(h.gitCalls.some((c) => c.startsWith('push'))).toBe(false)
+    })
+  })
 
   it('AC6: a rebase the owner finished before Resume at push ends as Verify changing the branch', async () => {
     const h = withPlan(harness({}))
@@ -3581,7 +3649,7 @@ describe('a continuing run (AIDP-59)', () => {
     script: Script,
     options: { states?: string[]; leaseFails?: boolean; viewFails?: boolean } = {},
   ) {
-    const h = harness(script)
+    const h = harness({ branch: 'board/PAY-1-r1', ...script })
     withPlan(h)
     const seen: string[] = []
     const bodies: string[] = []
@@ -3616,6 +3684,18 @@ describe('a continuing run (AIDP-59)', () => {
     return { h, seen, bodies }
   }
   const NOTE_TAG = '<changes_note>\nfix the &lt;comment&gt;\n</changes_note>'
+
+  it('AC4: the push stage blocks for a continuing run, nothing leased', async () => {
+    const { h, seen } = continuing({ buildHeads: [NEW], branchAfterVerify: 'fix/other' })
+    expect(await carryOut(START_CONT, h.deps)).toBe('released')
+    expect(h.of('error').at(-1)?.payload).toMatchObject({
+      blocks: true,
+      cause: 'step_failed',
+      stage: 'push',
+      command: 'git checkout',
+    })
+    expect(seen.some((c) => c.startsWith('lease'))).toBe(false)
+  })
 
   it('AC3: the first tests round of a continuing run is given no commit', async () => {
     const { h } = continuing({ commits: [0], buildHeads: [NEW] })

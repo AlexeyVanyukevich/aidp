@@ -91,6 +91,8 @@ export interface Script {
   afterSetup?: string[]
   /** The worktree's HEAD once each Verify that ends ok has run, in turn. */
   verifyHeads?: string[]
+  /** What the worktree's current branch reads once the first Verify phase has ended. */
+  branchAfterVerify?: string
   /** What each run of the test command returns, in turn, over a passing run; none is a pass. */
   testResults?: {
     exitCode?: number | null
@@ -143,6 +145,10 @@ export interface Script {
   rebasing?: { onto: string; paths: string[] }
   /** What the worktree's current branch reads; a rebase in progress reads HEAD. */
   branchNow?: string
+  /** The run's branch the fake prepared and reads by default; a continuing run's is its own. */
+  branch?: string
+  /** The worktree's current branch cannot be read: the directory is not a git worktree. */
+  currentBranchFails?: boolean
   /** Per phase and attempt, what each of its processes was refused with, in turn; null is not refused. */
   refusals?: Record<string, (Refusal | null)[]>
   /** Runs as each wait before a retry begins; the call's 1-based number and the run's two signals. */
@@ -177,6 +183,7 @@ export function harness(script: Script) {
   const used: Record<string, number> = {}
   let plans = 0
   let verifies = 0
+  let verifiedBranch: string | undefined
   let builds = 0
   let pushes = 0
   let changedCalls = 0
@@ -271,6 +278,8 @@ export function harness(script: Script) {
     }
     if (what === 'ok' && record.phase === 'verify') {
       headNow = script.verifyHeads?.[verifies] ?? headNow
+      if (verifies === 0 && script.branchAfterVerify !== undefined)
+        verifiedBranch = script.branchAfterVerify
       const verdict = script.verdicts?.[verifies++] ?? 'pass'
       const saves = verdict === 'no-report' ? 0 : verdict === 'fail-twice' ? 2 : 1
       for (let save = 1; save <= saves; save++)
@@ -433,7 +442,13 @@ export function harness(script: Script) {
         uncommitted: [...tree.uncommitted],
       }
     },
-    currentBranch: async () => (rebasing !== null ? 'HEAD' : (script.branchNow ?? BRANCH)),
+    currentBranch: async () => {
+      if (script.currentBranchFails === true)
+        throw new GitError('git rev-parse', 'not a git repository')
+      return rebasing !== null
+        ? 'HEAD'
+        : (verifiedBranch ?? script.branchNow ?? script.branch ?? BRANCH)
+    },
     mergeBase: async () => holds,
     revParse: async () => {
       if (script.revParseFails === true)
