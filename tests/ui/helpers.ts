@@ -12,6 +12,13 @@ interface Runtime {
   /** A target whose remote refuses every push. */
   stuckPath: string
   draftPath: string
+  /** The second server, in `hosted` mode on a database of its own. */
+  hosted: {
+    baseURL: string
+    key: string
+    first: { email: string; password: string }
+    second: { email: string; password: string }
+  }
 }
 
 let cached: Runtime | undefined

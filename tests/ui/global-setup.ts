@@ -7,7 +7,11 @@ import { endTree, nodeHost } from '@board/platform'
 import pg from 'pg'
 import type { Core } from '../../scripts/run.js'
 import { fakeClaude, fakeGh } from '../../runner/tests/fake/programs.js'
-import { startTestDatabase } from '../../server/tests/test-database.js'
+import {
+  startTestDatabase,
+  testDatabaseName,
+  withDatabase,
+} from '../../server/tests/test-database.js'
 
 const REPO = resolve(import.meta.dirname, '../..')
 const WINDOWS = process.platform === 'win32'
@@ -661,6 +665,67 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     'server',
   )
   await waitForHealth(PORT)
+
+  // A second server in `hosted` mode, on a database of its own in the same PostgreSQL, so the
+  // server above and every journey that uses it stay in `local` mode and untouched.
+  const hostedName = testDatabaseName()
+  const hostedUrl = withDatabase(databaseUrl, hostedName)
+  const maintenance = new pg.Client({ connectionString: databaseUrl })
+  await maintenance.connect()
+  await maintenance.query(`create database "${hostedName}" template template0 encoding 'UTF8'`)
+  await maintenance.end()
+  const HOSTED_PORT = await freePort()
+  const hostedEnv = {
+    ...env,
+    DATABASE_URL: hostedUrl,
+    PORT: String(HOSTED_PORT),
+    AUTH_MODE: 'hosted',
+  }
+  const hostedMigrate = await runTool('npx', ['tsx', 'server/src/db/migrate.ts'], hostedEnv)
+  if (hostedMigrate.status !== 0)
+    throw new Error(`Hosted migrations failed:\n${hostedMigrate.stdout}\n${hostedMigrate.stderr}`)
+  const addUser = async (email: string) => {
+    const made = await runTool('npx', ['tsx', 'server/scripts/user-add.ts', email], hostedEnv)
+    const password = /password (\S+)/.exec(made.stdout)?.[1]
+    if (made.status !== 0 || password === undefined)
+      throw new Error(`user:add failed:\n${made.stdout}\n${made.stderr}`)
+    return { email, password }
+  }
+  const first = await addUser('first@example.com')
+  const second = await addUser('second@example.com')
+  const hostedKey = 'HOSTX'
+  const hostedRepo = targetRepository(root, 'hosted')
+  const hostedDb = new pg.Client({ connectionString: hostedUrl })
+  await hostedDb.connect()
+  const inserted = await hostedDb.query<{ id: string }>(
+    `insert into projects (key, name, repo_path, github_repo, base_branch)
+     values ($1, 'Hosted project', $2, 'owner/hosted', 'main') returning id`,
+    [hostedKey, hostedRepo],
+  )
+  await hostedDb.query(
+    `insert into project_test_commands (project_id, name, command, is_default)
+     values ($1, 'tests', 'npm test', true)`,
+    [inserted.rows[0]!.id],
+  )
+  await hostedDb.end()
+  const handOver = await runTool(
+    'npx',
+    ['tsx', 'server/scripts/project-hand-over.ts', first.email, hostedKey],
+    hostedEnv,
+  )
+  if (handOver.status !== 0)
+    throw new Error(`project:hand-over failed:\n${handOver.stdout}\n${handOver.stderr}`)
+  const hosted = labelled(
+    spawn(process.execPath, ['--import', 'tsx', 'server/src/server.ts'], {
+      cwd: REPO,
+      env: hostedEnv,
+      detached: !WINDOWS,
+      windowsHide: true,
+    }),
+    'hosted',
+  )
+  await waitForHealth(HOSTED_PORT)
+
   const runner = labelled(
     spawn(process.execPath, [join(REPO, 'runner/bin/board-cli.mjs'), 'daemon'], {
       cwd: REPO,
@@ -693,6 +758,12 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       flakyPath,
       stuckPath,
       draftPath,
+      hosted: {
+        baseURL: `http://127.0.0.1:${HOSTED_PORT}`,
+        key: hostedKey,
+        first,
+        second,
+      },
     }),
   )
 
@@ -703,7 +774,12 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     await endTree(child.pid, { platform: process.platform, host: nodeHost, graceMs: 5_000 })
   }
   return async () => {
-    await Promise.all([end(runner), end(server)])
+    await Promise.all([end(runner), end(server), end(hosted)])
+    // On a shared server the hosted database outlives its container: drop it once nothing uses it.
+    const cleanup = new pg.Client({ connectionString: databaseUrl })
+    await cleanup.connect()
+    await cleanup.query(`drop database if exists "${hostedName}" with (force)`)
+    await cleanup.end()
     await db.stop()
   }
 }
