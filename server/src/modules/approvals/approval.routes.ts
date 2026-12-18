@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
 import { Type } from 'typebox'
+import { isHosted } from '../auth/access.js'
 import { Uuid } from '../../shared/schemas.js'
 import { TaskParams } from '../tasks/task.schemas.js'
 import {
@@ -86,7 +87,9 @@ export function registerApprovals(instance: FastifyInstance): void {
       actions.closeAndRerun(request.params.id, request.params.helpId, request.body.note),
   )
 
-  app.get('/api/approvals', { schema: { querystring: ApprovalsQuery } }, async () => service.open())
+  app.get('/api/approvals', { schema: { querystring: ApprovalsQuery } }, async (request) =>
+    service.open(isHosted(app) ? request.actor?.id : undefined),
+  )
 
   app.post(
     '/api/approvals/:id/answer',

@@ -356,8 +356,8 @@ export class ApprovalService {
   }
 
   /** Every open request, across projects, oldest first: the header's count reads this. */
-  async open(): Promise<OpenApprovalView[]> {
-    const rows = await this.db
+  async open(memberOf?: string): Promise<OpenApprovalView[]> {
+    let query = this.db
       .selectFrom('approval_requests')
       .innerJoin('runs', 'runs.id', 'approval_requests.run_id')
       .innerJoin('tasks', 'tasks.id', 'runs.task_id')
@@ -365,7 +365,12 @@ export class ApprovalService {
       .select([...COLUMNS, 'tasks.id as task_id', 'tasks.number', 'projects.key as project_key'])
       .where('approval_requests.status', '=', 'open')
       .orderBy('approval_requests.created_at')
-      .execute()
+    if (memberOf !== undefined) {
+      query = query.where('tasks.project_id', 'in', (eb) =>
+        eb.selectFrom('project_members').select('project_id').where('user_id', '=', memberOf),
+      )
+    }
+    const rows = await query.execute()
     return rows.map(({ number, ...row }) => ({
       ...toView(row),
       task_key: `${row.project_key}-${number}`,
