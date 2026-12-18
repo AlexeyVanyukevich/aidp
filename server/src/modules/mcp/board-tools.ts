@@ -73,6 +73,30 @@ export interface ToolContext {
   /** Set for a helper's token: it reaches the helper's tools and no others. */
   helpId?: string | null
   clock: () => Date
+  /** Absent means `local`: in `hosted` mode the reading and proposing tools are scoped. */
+  authMode?: 'local' | 'hosted'
+}
+
+/**
+ * The ids of the projects that bound the run's tools: in `hosted` mode the run's starter's, unless
+ * the starter is the built-in user or nobody, whose runs see the whole board (undefined).
+ */
+async function scopeOf(ctx: ToolContext): Promise<string[] | undefined> {
+  if (ctx.authMode !== 'hosted') return undefined
+  const starter = await ctx.db
+    .selectFrom('runs')
+    .innerJoin('users', 'users.id', 'runs.started_by')
+    .select('users.id')
+    .where('runs.id', '=', ctx.runId)
+    .where('users.is_builtin', '=', false)
+    .executeTakeFirst()
+  if (starter === undefined) return undefined
+  const rows = await ctx.db
+    .selectFrom('project_members')
+    .select('project_id')
+    .where('user_id', '=', starter.id)
+    .execute()
+  return rows.map((row) => row.project_id)
 }
 
 const OPTION = z.object({ id: z.string(), label: z.string(), impact: z.string().optional() })
@@ -1588,7 +1612,10 @@ function registerReadTools(server: McpServer, ctx: ToolContext): void {
 
 /** The error reply for a project key that is not on the board: it lists the valid keys. */
 async function unknownProject(ctx: ToolContext, key: string, subject = key) {
-  const projects = await ctx.db.selectFrom('projects').select('key').orderBy('key').execute()
+  const scope = await scopeOf(ctx)
+  let query = ctx.db.selectFrom('projects').select('key').orderBy('key')
+  if (scope !== undefined) query = query.where('id', 'in', scope.length > 0 ? scope : [''])
+  const projects = await query.execute()
   return reply(
     `No project has the key ${key}${subject === key ? '' : `, so ${subject} does not exist`}. The valid project keys are: ${projects.map((p) => p.key).join(', ')}.`,
     true,
@@ -1605,12 +1632,15 @@ async function proposable(ctx: ToolContext) {
     .select(['projects.id', 'projects.key'])
     .where('tasks.id', '=', ctx.taskId)
     .executeTakeFirstOrThrow()
-  const linked = await ctx.db
-    .selectFrom('project_links')
-    .innerJoin('projects', 'projects.id', 'project_links.linked_project_id')
-    .select(['projects.id', 'projects.key'])
-    .where('project_links.project_id', '=', own.id)
-    .execute()
+  const scope = await scopeOf(ctx)
+  const linked = (
+    await ctx.db
+      .selectFrom('project_links')
+      .innerJoin('projects', 'projects.id', 'project_links.linked_project_id')
+      .select(['projects.id', 'projects.key'])
+      .where('project_links.project_id', '=', own.id)
+      .execute()
+  ).filter((project) => scope === undefined || scope.includes(project.id))
   return [own, ...linked].sort((a, b) => (a.key < b.key ? -1 : 1))
 }
 
@@ -1747,8 +1777,12 @@ function registerBoardReadingTools(server: McpServer, ctx: ToolContext): void {
     {
       description: 'List every project on the board, ordered by key, each with its key and name.',
     },
-    async () =>
-      json(await ctx.db.selectFrom('projects').select(['key', 'name']).orderBy('key').execute()),
+    async () => {
+      const scope = await scopeOf(ctx)
+      let query = ctx.db.selectFrom('projects').select(['key', 'name']).orderBy('key')
+      if (scope !== undefined) query = query.where('id', 'in', scope.length > 0 ? scope : [''])
+      return json(await query.execute())
+    },
   )
 
   server.registerTool(
@@ -1760,12 +1794,14 @@ function registerBoardReadingTools(server: McpServer, ctx: ToolContext): void {
     },
     async (input) => {
       const key = foldKey(input.project)
+      const scope = await scopeOf(ctx)
       const project = await ctx.db
         .selectFrom('projects')
         .select('id')
         .where('key', '=', key)
         .executeTakeFirst()
-      if (project === undefined) return unknownProject(ctx, key)
+      if (project === undefined || (scope !== undefined && !scope.includes(project.id)))
+        return unknownProject(ctx, key)
       const pattern = filterPattern(input.filter)
       let query = ctx.db
         .selectFrom('tasks')
@@ -1797,12 +1833,14 @@ function registerBoardReadingTools(server: McpServer, ctx: ToolContext): void {
           `${foldKey(input.key)} is not a task key: a task key is a project key, a hyphen and a number, such as ZLR-12.`,
           true,
         )
+      const scope = await scopeOf(ctx)
       const project = await ctx.db
         .selectFrom('projects')
         .select('id')
         .where('key', '=', parsed.project)
         .executeTakeFirst()
-      if (project === undefined) return unknownProject(ctx, parsed.project, parsed.folded)
+      if (project === undefined || (scope !== undefined && !scope.includes(project.id)))
+        return unknownProject(ctx, parsed.project, parsed.folded)
       const task = await ctx.db
         .selectFrom('tasks')
         .select(['id', 'title', 'state', 'description_md'])

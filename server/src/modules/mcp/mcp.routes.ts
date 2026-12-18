@@ -13,7 +13,12 @@ export function registerMcp(app: FastifyInstance): void {
   app.post('/mcp', async (request, reply) => {
     const context = await resolveRunToken(app.db, request.headers.authorization, app.clock())
     const server = new McpServer({ name: 'board', version: '1.0.0' })
-    registerBoardTools(server, { db: app.db, clock: app.clock, ...context })
+    registerBoardTools(server, {
+      db: app.db,
+      clock: app.clock,
+      authMode: app.config.authMode,
+      ...context,
+    })
     // No sessionIdGenerator: the SDK reads its absence as stateless.
     const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true })
     reply.hijack()

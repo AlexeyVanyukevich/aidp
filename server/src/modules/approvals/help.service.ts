@@ -112,6 +112,7 @@ export type CheckoutSource =
 export async function projectKeysOf(
   db: Kysely<Database> | Transaction<Database>,
   taskId: string,
+  helpRunId?: string,
 ): Promise<{ ownProject: string; linkedProjects: string[] }> {
   const own = await db
     .selectFrom('tasks')
@@ -122,11 +123,31 @@ export async function projectKeysOf(
   const linked = await db
     .selectFrom('project_links')
     .innerJoin('projects', 'projects.id', 'project_links.linked_project_id')
-    .select('projects.key')
+    .select(['projects.id', 'projects.key'])
     .where('project_links.project_id', '=', own.id)
     .orderBy('projects.key')
     .execute()
-  return { ownProject: own.key, linkedProjects: linked.map((row) => row.key) }
+  // A help started by a signed-in user offers only the linked projects that user belongs to.
+  const starter =
+    helpRunId === undefined
+      ? undefined
+      : await db
+          .selectFrom('runs')
+          .innerJoin('users', 'users.id', 'runs.started_by')
+          .select('users.id')
+          .where('runs.id', '=', helpRunId)
+          .where('users.is_builtin', '=', false)
+          .executeTakeFirst()
+  let allowed = linked
+  if (starter !== undefined) {
+    const mine = await db
+      .selectFrom('project_members')
+      .select('project_id')
+      .where('user_id', '=', starter.id)
+      .execute()
+    allowed = linked.filter((row) => mine.some((m) => m.project_id === row.id))
+  }
+  return { ownProject: own.key, linkedProjects: allowed.map((row) => row.key) }
 }
 
 /** What a decision help carries beyond a question help: the project, the links and the source. */
@@ -1014,7 +1035,7 @@ export class HelpService {
         const planFindings = checkDecisionResult('review_plan', input, {
           recommendable: [],
           checkedAgainst: 'approved_spec',
-          ...(await projectKeysOf(trx, own.task_id)),
+          ...(await projectKeysOf(trx, own.task_id, helpId)),
         })
         if (planFindings.length > 0)
           return {
@@ -1107,7 +1128,7 @@ export class HelpService {
       planToKeep: facts.planToKeep,
       recommendable: recommendableActions(facts),
       checkedAgainst: specRead(facts).checkedAgainst,
-      ...(await projectKeysOf(trx, help.task_id)),
+      ...(await projectKeysOf(trx, help.task_id, help.run_id)),
       ...(proposal === undefined ? {} : { offeredVariants: proposal.offered }),
     })
     if (findings.length > 0)
