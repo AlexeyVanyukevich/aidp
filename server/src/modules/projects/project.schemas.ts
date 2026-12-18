@@ -51,3 +51,5 @@ export const UpdateTestCommandBody = Type.Object(
 )
 
 export const TestCommandParams = Type.Object({ key: Type.String(), id: Uuid })
+
+export const MemberParams = Type.Object({ key: Type.String(), userId: Uuid })

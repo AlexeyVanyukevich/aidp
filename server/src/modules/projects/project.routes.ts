@@ -1,5 +1,8 @@
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyRequest } from 'fastify'
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
+import { UnauthorizedError } from '../../shared/errors.js'
+import { isHosted } from '../auth/access.js'
+import { AddMemberBody } from '../auth/auth.schemas.js'
 import { ProjectRepository } from './project.repository.js'
 import { ProjectService } from './project.service.js'
 import {
@@ -7,6 +10,7 @@ import {
   CreateProjectBody,
   LinkBody,
   LinkParams,
+  MemberParams,
   ProjectKeyParams,
   TestCommandParams,
   UpdateProjectBody,
@@ -17,11 +21,18 @@ export function registerProjects(instance: FastifyInstance): void {
   const app = instance.withTypeProvider<TypeBoxTypeProvider>()
   const service = new ProjectService(new ProjectRepository(app.db), app.repoInspector, app.paths)
 
-  app.get('/api/projects', async () => service.list())
+  const actorOf = (request: FastifyRequest) => {
+    if (request.actor === null) throw new UnauthorizedError()
+    return request.actor
+  }
+  /** The actor's id in `hosted` mode, where links and lists are scoped to their projects. */
+  const scope = (request: FastifyRequest) => (isHosted(app) ? actorOf(request).id : undefined)
+
+  app.get('/api/projects', async (request) => service.list(scope(request)))
 
   app.post('/api/projects', { schema: { body: CreateProjectBody } }, async (request, reply) => {
     reply.status(201)
-    return service.create(request.body)
+    return service.create(request.body, actorOf(request).id)
   })
 
   app.patch(
@@ -34,7 +45,12 @@ export function registerProjects(instance: FastifyInstance): void {
     '/api/projects/:key/links',
     { schema: { params: ProjectKeyParams, body: LinkBody } },
     async (request, reply) => {
-      await service.addLink(request.params.key, request.body.target, request.body.note)
+      await service.addLink(
+        request.params.key,
+        request.body.target,
+        request.body.note,
+        scope(request),
+      )
       reply.status(201)
       return { key: request.params.key, target: request.body.target, note: request.body.note }
     },
@@ -44,7 +60,7 @@ export function registerProjects(instance: FastifyInstance): void {
     '/api/projects/:key/links/:target',
     { schema: { params: LinkParams } },
     async (request, reply) => {
-      await service.removeLink(request.params.key, request.params.target)
+      await service.removeLink(request.params.key, request.params.target, scope(request))
       reply.status(204)
     },
   )
@@ -77,6 +93,33 @@ export function registerProjects(instance: FastifyInstance): void {
     { schema: { params: TestCommandParams } },
     async (request, reply) => {
       await service.removeTestCommand(request.params.key, request.params.id)
+      reply.status(204)
+    },
+  )
+
+  app.get('/api/projects/:key/members', { schema: { params: ProjectKeyParams } }, async (request) =>
+    service.members(request.params.key),
+  )
+
+  app.post(
+    '/api/projects/:key/members',
+    { schema: { params: ProjectKeyParams, body: AddMemberBody } },
+    async (request, reply) => {
+      const added = await service.addMember(
+        request.params.key,
+        actorOf(request).id,
+        request.body.email,
+      )
+      reply.status(201)
+      return added
+    },
+  )
+
+  app.delete(
+    '/api/projects/:key/members/:userId',
+    { schema: { params: MemberParams } },
+    async (request, reply) => {
+      await service.removeMember(request.params.key, actorOf(request).id, request.params.userId)
       reply.status(204)
     },
   )

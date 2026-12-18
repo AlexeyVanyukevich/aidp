@@ -31,6 +31,12 @@ export class ForbiddenOriginError extends AppError {
   readonly code = 'forbidden_origin'
 }
 
+/** A signed-in user may not do this: only a project's owner manages its members. */
+export class ForbiddenError extends AppError {
+  readonly statusCode = 403
+  readonly code = 'forbidden'
+}
+
 export class NotFoundError extends AppError {
   readonly statusCode = 404
   readonly code = 'not_found'

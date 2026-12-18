@@ -6,6 +6,7 @@ import type { Config } from '../../src/config.js'
 import { createDb } from '../../src/db/client.js'
 import type { Database } from '../../src/db/schema.js'
 import type { PathRules } from '../../src/modules/projects/repo-path.js'
+import { hashPassword } from '../../src/shared/password.js'
 
 /**
  * The suites' default path rules: POSIX rules on every OS, every absolute path a folder whose real
@@ -75,4 +76,84 @@ export async function buildTestApp(
   extend?.(app)
   await app.ready()
   return app
+}
+
+/** The built-in user's id: the acting user of every request in `local` mode. */
+export async function builtinUserId(): Promise<string> {
+  const row = await getTestDb()
+    .selectFrom('users')
+    .select('id')
+    .where('is_builtin', '=', true)
+    .executeTakeFirstOrThrow()
+  return row.id
+}
+
+export const TEST_PASSWORD = 'a long enough password'
+
+/** An account made directly, with a password that already satisfies the length rule. */
+export async function createUser(
+  email: string,
+  options: { password?: string; mustChange?: boolean } = {},
+): Promise<{ id: string; email: string; password: string }> {
+  const password = options.password ?? TEST_PASSWORD
+  const row = await getTestDb()
+    .insertInto('users')
+    .values({
+      email,
+      password_hash: await hashPassword(password),
+      must_change_password: options.mustChange ?? false,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow()
+  return { id: row.id, email, password }
+}
+
+/** A project row with its owner membership, with no repository checks. */
+export async function createProject(
+  key: string,
+  ownerId: string,
+  repoPath = `/repos/${key.toLowerCase()}`,
+): Promise<string> {
+  const row = await getTestDb()
+    .insertInto('projects')
+    .values({
+      key,
+      name: key,
+      repo_path: repoPath,
+      github_repo: `acme/${key.toLowerCase()}`,
+      base_branch: 'main',
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow()
+  await getTestDb()
+    .insertInto('project_members')
+    .values({ project_id: row.id, user_id: ownerId, role: 'owner' })
+    .execute()
+  return row.id
+}
+
+export async function addMember(projectId: string, userId: string): Promise<void> {
+  await getTestDb()
+    .insertInto('project_members')
+    .values({ project_id: projectId, user_id: userId, role: 'member' })
+    .execute()
+}
+
+/** Signs in and returns the `Cookie` header value to send afterwards. */
+export async function signIn(
+  app: FastifyInstance,
+  email: string,
+  password = TEST_PASSWORD,
+): Promise<string> {
+  const response = await app.inject({
+    method: 'POST',
+    url: '/api/auth/sign-in',
+    payload: { email, password },
+  })
+  if (response.statusCode !== 200) throw new Error(`sign-in answered ${response.statusCode}`)
+  const header = response.headers['set-cookie']
+  const line = Array.isArray(header) ? header[0] : header
+  const pair = line?.split(';')[0]
+  if (pair === undefined) throw new Error('sign-in set no cookie')
+  return pair
 }

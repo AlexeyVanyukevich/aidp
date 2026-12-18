@@ -1,7 +1,13 @@
-import { ConflictError, NotFoundError, ValidationError } from '../../shared/errors.js'
+import {
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  ValidationError,
+} from '../../shared/errors.js'
 import {
   isTakenName,
   isTakenPath,
+  type MemberView,
   type ProjectRepository,
   type ProjectView,
   type ProjectWithLinks,
@@ -24,11 +30,16 @@ export class ProjectService {
     private readonly paths: PathRules = realPathRules,
   ) {}
 
-  list(): Promise<ProjectWithLinks[]> {
-    return this.repository.listWithLinks()
+  /** With `memberOf`, only the projects that user belongs to. */
+  list(memberOf?: string): Promise<ProjectWithLinks[]> {
+    return this.repository.listWithLinks(memberOf)
   }
 
-  async addLink(key: string, target: string, note: string): Promise<void> {
+  /**
+   * With `scopedTo`, the actor's id in `hosted` mode: both projects must be theirs, and a target
+   * that is not is answered as one that does not exist.
+   */
+  async addLink(key: string, target: string, note: string, scopedTo?: string): Promise<void> {
     const project = await this.repository.byKey(key)
     if (project === undefined) throw new NotFoundError(`No project ${key}`)
     // The note is checked here, not in the schema, so the refusal names its field.
@@ -41,6 +52,14 @@ export class ProjectService {
       throw new ValidationError('A project cannot link to itself', { field: 'target' })
     }
     const linked = await this.repository.byKey(target)
+    if (scopedTo !== undefined) {
+      if (
+        linked === undefined ||
+        (await this.repository.memberRole(linked.id, scopedTo)) === undefined
+      ) {
+        throw new NotFoundError(`No project ${target}`)
+      }
+    }
     if (linked === undefined) {
       throw new ValidationError(`No project ${target}`, { field: 'target' })
     }
@@ -49,13 +68,57 @@ export class ProjectService {
     }
   }
 
-  async removeLink(key: string, target: string): Promise<void> {
+  async removeLink(key: string, target: string, scopedTo?: string): Promise<void> {
     const project = await this.repository.byKey(key)
     const linked = await this.repository.byKey(target)
     if (project === undefined || linked === undefined) throw new NotFoundError('No such link')
+    if (
+      scopedTo !== undefined &&
+      (await this.repository.memberRole(linked.id, scopedTo)) === undefined
+    ) {
+      throw new NotFoundError('No such link')
+    }
     if (!(await this.repository.removeLink(project.id, linked.id))) {
       throw new NotFoundError('No such link')
     }
+  }
+
+  async members(key: string): Promise<MemberView[]> {
+    const project = await this.repository.byKey(key)
+    if (project === undefined) throw new NotFoundError(`No project ${key}`)
+    return this.repository.members(project.id)
+  }
+
+  /** Only the project's owner adds: another member is forbidden. */
+  async addMember(key: string, actorId: string, email: string): Promise<MemberView> {
+    const project = await this.ownedBy(key, actorId)
+    const user = await this.repository.userByEmail(email)
+    if (user === undefined) throw new NotFoundError('No account for that email')
+    if (!(await this.repository.addMember(project.id, user.id))) {
+      throw new ConflictError('That person already belongs to the project')
+    }
+    const added = (await this.repository.members(project.id)).find((m) => m.user_id === user.id)
+    return added ?? { user_id: user.id, email, role: 'member' }
+  }
+
+  async removeMember(key: string, actorId: string, userId: string): Promise<void> {
+    const project = await this.ownedBy(key, actorId)
+    const role = await this.repository.memberRole(project.id, userId)
+    if (role === 'owner') {
+      throw new ValidationError('The owner of a project cannot be removed', { field: 'userId' })
+    }
+    if (!(await this.repository.removeMember(project.id, userId))) {
+      throw new NotFoundError('No such member')
+    }
+  }
+
+  private async ownedBy(key: string, actorId: string): Promise<ProjectView> {
+    const project = await this.repository.byKey(key)
+    if (project === undefined) throw new NotFoundError(`No project ${key}`)
+    if ((await this.repository.memberRole(project.id, actorId)) !== 'owner') {
+      throw new ForbiddenError('Only the owner of a project manages its members')
+    }
+    return project
   }
 
   /**
@@ -66,6 +129,7 @@ export class ProjectService {
     body: Omit<ProjectView, 'id' | 'setup_command' | 'batch_suggest'> & {
       setup_command?: string | null
     },
+    ownerId: string,
   ): Promise<ProjectView> {
     const setupCommand = blankToNull(body.setup_command)
     if (await this.repository.keyTaken(body.key)) {
@@ -92,6 +156,7 @@ export class ProjectService {
       return await this.repository.insert(
         { ...body, repo_path: repoPath, setup_command: setupCommand },
         'npm test',
+        ownerId,
       )
     } catch (error) {
       throw await this.lostPathRace(error, repoPath)

@@ -1,5 +1,5 @@
 import { sql, type Kysely, type Transaction } from 'kysely'
-import type { Database } from '../../db/schema.js'
+import type { Database, MemberRole } from '../../db/schema.js'
 import { publish } from '../../shared/bus.js'
 import type { BatchSuggest } from '../../shared/vocabulary.js'
 
@@ -19,6 +19,12 @@ export interface TestCommandView {
   name: string
   command: string
   is_default: boolean
+}
+
+export interface MemberView {
+  user_id: string
+  email: string | null
+  role: MemberRole
 }
 
 export interface ProjectLinkView {
@@ -97,14 +103,23 @@ export class ProjectRepository {
   }
 
   /** Every project with the projects it links to, each ordered by key. */
-  async listWithLinks(): Promise<ProjectWithLinks[]> {
-    const projects = await this.list()
-    const rows = await this.db
-      .selectFrom('project_links')
-      .innerJoin('projects', 'projects.id', 'project_links.linked_project_id')
-      .select(['project_links.project_id', 'projects.key', 'projects.name', 'project_links.note'])
-      .orderBy('projects.key')
-      .execute()
+  async listWithLinks(memberOf?: string): Promise<ProjectWithLinks[]> {
+    const mine = memberOf === undefined ? undefined : new Set(await this.memberProjectIds(memberOf))
+    const projects = (await this.list()).filter((project) => mine?.has(project.id) ?? true)
+    const rows = (
+      await this.db
+        .selectFrom('project_links')
+        .innerJoin('projects', 'projects.id', 'project_links.linked_project_id')
+        .select([
+          'project_links.project_id',
+          'project_links.linked_project_id',
+          'projects.key',
+          'projects.name',
+          'project_links.note',
+        ])
+        .orderBy('projects.key')
+        .execute()
+    ).filter((row) => mine?.has(row.linked_project_id) ?? true)
     const commands = await this.db
       .selectFrom('project_test_commands')
       .select(['project_id', ...TEST_COMMAND_COLUMNS])
@@ -119,6 +134,65 @@ export class ProjectRepository {
         .filter((row) => row.project_id === project.id)
         .map(({ key, name, note }) => ({ key, name, note })),
     }))
+  }
+
+  async memberProjectIds(userId: string): Promise<string[]> {
+    const rows = await this.db
+      .selectFrom('project_members')
+      .select('project_id')
+      .where('user_id', '=', userId)
+      .execute()
+    return rows.map((row) => row.project_id)
+  }
+
+  /** The members of a project, the owner first. */
+  members(projectId: string): Promise<MemberView[]> {
+    return this.db
+      .selectFrom('project_members')
+      .innerJoin('users', 'users.id', 'project_members.user_id')
+      .select(['users.id as user_id', 'users.email', 'project_members.role'])
+      .where('project_members.project_id', '=', projectId)
+      .orderBy('project_members.role', 'desc')
+      .orderBy('users.email')
+      .execute()
+  }
+
+  async memberRole(projectId: string, userId: string): Promise<MemberRole | undefined> {
+    const row = await this.db
+      .selectFrom('project_members')
+      .select('role')
+      .where('project_id', '=', projectId)
+      .where('user_id', '=', userId)
+      .executeTakeFirst()
+    return row?.role
+  }
+
+  async userByEmail(email: string): Promise<{ id: string } | undefined> {
+    return this.db
+      .selectFrom('users')
+      .select('id')
+      .where((eb) => eb(eb.fn('lower', ['email']), '=', email.trim().toLowerCase()))
+      .where('is_builtin', '=', false)
+      .executeTakeFirst()
+  }
+
+  /** Whether the member was added: false when the user already belongs. */
+  async addMember(projectId: string, userId: string): Promise<boolean> {
+    const result = await this.db
+      .insertInto('project_members')
+      .values({ project_id: projectId, user_id: userId, role: 'member' })
+      .onConflict((oc) => oc.doNothing())
+      .executeTakeFirst()
+    return Number(result.numInsertedOrUpdatedRows ?? 0) > 0
+  }
+
+  async removeMember(projectId: string, userId: string): Promise<boolean> {
+    const result = await this.db
+      .deleteFrom('project_members')
+      .where('project_id', '=', projectId)
+      .where('user_id', '=', userId)
+      .executeTakeFirst()
+    return Number(result.numDeletedRows) > 0
   }
 
   /** Whether a link was made: false when it already existed. */
@@ -235,7 +309,11 @@ export class ProjectRepository {
   }
 
   /** The project and its first default command, in one transaction. */
-  insert(input: Omit<ProjectView, 'id' | 'batch_suggest'>, command: string): Promise<ProjectView> {
+  insert(
+    input: Omit<ProjectView, 'id' | 'batch_suggest'>,
+    command: string,
+    ownerId: string,
+  ): Promise<ProjectView> {
     return this.db.transaction().execute(async (trx) => {
       const project = await trx
         .insertInto('projects')
@@ -245,6 +323,10 @@ export class ProjectRepository {
       await trx
         .insertInto('project_test_commands')
         .values({ project_id: project.id, name: 'tests', command, is_default: true })
+        .execute()
+      await trx
+        .insertInto('project_members')
+        .values({ project_id: project.id, user_id: ownerId, role: 'owner' })
         .execute()
       return project
     })
