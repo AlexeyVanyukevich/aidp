@@ -2703,7 +2703,10 @@ was spooled to `events.ndjson`. When the board refuses `run_end` (a 401, say), t
 checkouts are kept, a `keep` line is logged, and the error reaches the daemon, so the board
 blocks the run as `runner_lost` and Resume continues from its checkpoint. A runner that stops
 after the board accepted `run_end` but before the removal leaves the worktree on disk; such a
-run has no `remove` line in the log.
+run has no `remove` line in the log. A `run_end` spooled while the board was down is dropped from
+`events.ndjson` when a resume claim begins, before the run's sink can send: the claim supersedes
+an end the board never saw, and replaying it under the new claim's token would fail the resumed
+run. The other spooled events still replay in order.
 
 **The removal log.** Every removal attempt, refusal and kept worktree appends one JSON line, in
 one write, to `<BOARD_HOME>/worktree-removals.log`: `time` (ISO 8601, UTC), `pid`, `action`
