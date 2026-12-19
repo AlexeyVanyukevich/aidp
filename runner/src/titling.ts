@@ -31,6 +31,7 @@ export async function suggestTitle(
   return steps.carry({ repo: project.repo_path, branch: null }, async () => {
     if (run.kind !== 'title') throw new End('failed', 'only a title run is carried out here')
     prepareRunDir(runDir)
+    await deps.git.ensureClone(project)
     await steps.stopIfShuttingDown()
     await deps.git.prepareDetachedWorktree(project.repo_path, project.base_branch, worktree)
     const result = await steps.phaseStep('title', handoff)

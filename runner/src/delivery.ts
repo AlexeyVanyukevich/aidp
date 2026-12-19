@@ -706,6 +706,8 @@ export async function carryOut(
       )
     approvedClaim = claimed
     prepareRunDir(runDir)
+    // A kept clone whose folder is gone is made again before the first git step on it.
+    await deps.git.ensureClone(project)
     writeBaseBranch(runDir, project.base_branch)
     if (work.kind === 'resume') {
       if (work.allowed_files.length > 0) writeAllowedFiles(runDir, work.allowed_files)

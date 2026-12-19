@@ -35,6 +35,7 @@ export async function rephraseDescription(
   return steps.carry({ repo: project.repo_path, branch: null }, async () => {
     if (run.kind !== 'rephrase') throw new End('failed', 'only a rephrase run is carried out here')
     prepareRunDir(runDir)
+    await deps.git.ensureClone(project)
     await steps.stopIfShuttingDown()
     state.stage = 'prepare'
     await deps.git.prepareDetachedWorktree(project.repo_path, project.base_branch, worktree)

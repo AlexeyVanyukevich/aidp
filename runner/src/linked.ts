@@ -17,7 +17,10 @@ export interface LinkedCheckout extends LinkedProject {
 
 export const LINKED_FILE = 'linked.json'
 
-type CheckoutGit = Pick<Git, 'prepareDetachedWorktree' | 'removeWorktree' | 'pruneWorktrees'>
+type CheckoutGit = Pick<
+  Git,
+  'prepareDetachedWorktree' | 'removeWorktree' | 'pruneWorktrees' | 'ensureClone'
+>
 
 /** What `linked.json` says; empty when the run has no links or has not got to `prepare`. */
 export function readLinked(runDir: string): LinkedCheckout[] {
@@ -90,6 +93,7 @@ export async function prepareLinked(
     // still cleared at the run's end.
     made.push({ ...link, path })
     writeLinked(runDir, made)
+    await git.ensureClone(link)
     await git.prepareDetachedWorktree(link.repo_path, link.base_branch, path)
   }
 }
@@ -98,6 +102,7 @@ export async function prepareLinked(
 export async function restoreLinked(git: CheckoutGit, runDir: string): Promise<void> {
   for (const checkout of readLinked(runDir)) {
     if (existsSync(checkout.path)) continue
+    await git.ensureClone(checkout)
     await git.pruneWorktrees(checkout.repo_path)
     await git.prepareDetachedWorktree(checkout.repo_path, checkout.base_branch, checkout.path)
   }

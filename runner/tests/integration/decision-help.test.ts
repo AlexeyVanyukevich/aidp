@@ -124,6 +124,50 @@ describe('a decision help’s checkout', () => {
     })
   })
 
+  it('AC10: makes a kept project’s missing clone first, from the clone base', async () => {
+    const { project, home, removals, work } = setup()
+    const origins = mkdtempSync(join(tmpdir(), 'help-origins-'))
+    sh(['clone', '-q', '--bare', project.remote, join(origins, 'owner', 'pay.git')])
+    const folder = join(home, 'repos', 'PAY')
+    const keeping = new Git(realExec, 'gh', undefined, origins)
+    const base = work({ source: 'base' })
+    const kept = {
+      ...base,
+      decision_work: {
+        ...base.decision_work!,
+        repo_path: folder,
+        repo_kept: true,
+        github_repo: 'owner/pay',
+        links: [],
+      },
+    }
+    const made = await prepareHelpCheckout(kept, keeping, home, removals)
+    expect(made).toMatchObject({ ref: 'origin/main', source: 'base' })
+    expect(existsSync(join(folder, '.git'))).toBe(true)
+    expect(existsSync(join(made.worktree, 'src/retry.ts'))).toBe(true)
+  })
+
+  it('AC11: a clone that fails is a git clone error, and nothing is removed', async () => {
+    const { home, removals, work } = setup()
+    const folder = join(home, 'repos', 'PAY')
+    const keeping = new Git(realExec, 'gh', undefined, join(home, 'no-origins'))
+    const base = work({ source: 'base' })
+    const kept = {
+      ...base,
+      decision_work: {
+        ...base.decision_work!,
+        repo_path: folder,
+        repo_kept: true,
+        github_repo: 'owner/none',
+        links: [],
+      },
+    }
+    await expect(prepareHelpCheckout(kept, keeping, home, removals)).rejects.toMatchObject({
+      command: 'git clone',
+    })
+    expect(existsSync(folder)).toBe(false)
+  })
+
   it('reads origin/base when the branch is gone (AC14)', async () => {
     const { home, removals, work } = setup()
     const made = await prepareHelpCheckout(

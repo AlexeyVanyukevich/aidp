@@ -1,5 +1,5 @@
-import { readFileSync, realpathSync, rmSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { mkdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { absolutePath, canonicalPath, foldsCase, type PathDisk } from '@board/platform'
 import type { Exec } from './exec.js'
 
@@ -37,6 +37,10 @@ export class Git {
       platform: process.platform,
       realpath: (path) => realpathSync.native(path),
     },
+    /** Where a clone comes from: `<base>/<github_repo>.git` (`GIT_CLONE_BASE`). */
+    private readonly cloneBase: string = (
+      process.env.GIT_CLONE_BASE?.trim() || 'https://github.com'
+    ).replace(/\/+$/, ''),
   ) {}
 
   /**
@@ -47,6 +51,32 @@ export class Git {
     const absolute = absolutePath(repo, process.cwd(), this.disk.platform)
     const canonical = canonicalPath(absolute, this.disk) ?? absolute
     return foldsCase(this.disk.platform) ? canonical.toLowerCase() : canonical
+  }
+
+  /**
+   * For a project whose clone the board keeps, makes the clone when `repo` is not a git repository:
+   * `git clone --no-checkout <base>/<github_repo>.git <repo>`, one step queued on the repository.
+   * Nothing for a repository that exists or a project that is not kept; never removes a folder.
+   */
+  ensureClone(project: {
+    repo_path: string
+    repo_kept?: boolean | undefined
+    github_repo?: string | undefined
+  }): Promise<void> {
+    if (project.repo_kept !== true || project.github_repo === undefined) return Promise.resolve()
+    const { repo_path: repo, github_repo: name } = project
+    return this.exclusive(repo, async () => {
+      const there = await this.exec('git', ['-C', repo, 'rev-parse', '--git-dir'], {})
+      if (there.code === 0) return
+      mkdirSync(dirname(repo), { recursive: true })
+      const result = await this.exec(
+        'git',
+        ['clone', '--no-checkout', '--', `${this.cloneBase}/${name}.git`, repo],
+        {},
+      )
+      if (result.code !== 0)
+        throw new GitError('git clone', (result.stderr || result.stdout).trim())
+    })
   }
 
   /** Whether this runner has the GitHub CLI, and so opens, reads and edits pull requests. */
