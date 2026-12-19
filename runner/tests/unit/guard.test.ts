@@ -734,6 +734,27 @@ describe('the guard for a helper, on Linux', () => {
       allow: false,
     },
     {
+      name: 'a read of a kept clone’s repo_path, as a linked project’s',
+      tool: 'Read',
+      input: { file_path: '/home/.aidp/repos/ZLC/a.css' },
+      allow: false,
+      linkedPath: '/home/.aidp/repos/ZLC',
+    },
+    {
+      name: 'a search of a kept clone’s repo_path',
+      tool: 'Grep',
+      input: { path: '/home/.aidp/repos/ZLC', pattern: 'x' },
+      allow: false,
+      linkedPath: '/home/.aidp/repos/ZLC',
+    },
+    {
+      name: 'a Bash command naming a kept clone’s repo_path',
+      tool: 'Bash',
+      input: { command: 'cat /home/.aidp/repos/ZLC/a.css' },
+      allow: false,
+      linkedPath: '/home/.aidp/repos/ZLC',
+    },
+    {
       name: 'a read beside the linked checkout',
       tool: 'Read',
       input: { file_path: '/runs/help-linked/OTHER/a' },
@@ -751,8 +772,11 @@ describe('the guard for a helper, on Linux', () => {
       input: { command: 'ls /runs/help-linked/ZLC' },
       allow: false,
     },
-  ])('$name (AC18)', ({ tool, input, allow }) => {
-    expect(decide({ tool_name: tool, tool_input: input }, { ...help(), linked }).allow).toBe(allow)
+  ])('$name (AC18)', ({ tool, input, allow, linkedPath }) => {
+    const checkouts = linkedPath === undefined ? linked : [{ ...linked[0]!, repo_path: linkedPath }]
+    expect(
+      decide({ tool_name: tool, tool_input: input }, { ...help(), linked: checkouts }).allow,
+    ).toBe(allow)
   })
 
   it('refuses a read outside the worktree', () => {
