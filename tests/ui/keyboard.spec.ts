@@ -24,10 +24,19 @@ test('a repository, the board and a card work from the keyboard alone', async ({
 
   // Fill the form field by field; the key is lower case, which the schema refuses.
   await page.keyboard.type('ops')
-  for (const value of ['Ops', runtime().opsPath, 'owner/ops', 'main', 'test -f src/retry.ts']) {
+  const fill = async (value: string) => {
     await page.keyboard.press('Tab')
     await page.keyboard.press('ControlOrMeta+A')
     await page.keyboard.type(value)
+  }
+  await fill('Ops')
+  // The board's own clone is the default; choose the clone kept on this machine to type a path.
+  await page.keyboard.press('Tab')
+  await expect(page.getByRole('radio', { name: 'A clone the board keeps' })).toBeFocused()
+  await page.keyboard.press('ArrowUp')
+  await expect(page.getByRole('radio', { name: 'A clone I keep on this machine' })).toBeChecked()
+  for (const value of [runtime().opsPath, 'owner/ops', 'main', 'test -f src/retry.ts']) {
+    await fill(value)
   }
   await page.keyboard.press('Enter')
 
