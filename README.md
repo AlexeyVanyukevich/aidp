@@ -116,12 +116,6 @@ use, from Anthropic's price list, in USD per million tokens — a help that answ
 
 The Cost tab names any model that still has no price. Cache writes take the one-hour rate.
 
-A board started with `AUTH_MODE=hosted` has accounts. The operator makes them, as `price:set` records prices:
-
-    ./run user:add <email>                      # prints a one-time password, once
-    ./run user:reset <email>                    # a new one-time password; ends the user's sessions
-    ./run project:hand-over <email> [key...]    # the user owns the projects (default: all the built-in user owns)
-
 On a card, write the task's description and press **Draft spec**: the spec-writer reads it and
 the code, asks its questions in the card's Approvals tab, and leaves a spec in Spec review. Or
 write the spec yourself in the Spec tab. Either way, Approve starts the run.
@@ -162,6 +156,37 @@ and the board running (`./run dev --bg`). Name both in `.env`:
 
 It opens a real pull request there. With Claude Code signed in to a Claude subscription, its
 phases count against the subscription's usage rather than per-token billing.
+
+### A hosted board
+
+By default the board runs in `local` mode: one owner, no accounts, no sign-in. With
+`AUTH_MODE=hosted` each person signs in to an account of their own and sees only the projects they
+belong to. Nobody can sign up: the operator makes every account from the server's shell, as
+`price:set` records prices.
+
+1. Set `AUTH_MODE=hosted` in `.env`, then restart the board: `./run stop`, then `./run dev`.
+2. Make an account with `./run user:add <email>`. It prints a one-time password, once; give it to
+   the person.
+3. They sign in with it, and must choose a password of their own, 12 characters or more, before
+   the board shows anything else.
+4. Give the projects an owner. Every project made in `local` mode belongs to the built-in owner,
+   which cannot sign in, so nobody sees it until `./run project:hand-over <email> [key...]` makes
+   a user its owner (with no key, of every project the built-in owner holds). The owner then adds
+   other people on the project's Settings page, under Members; each needs an account first.
+
+The three commands run on the board's local database, like `price:set`:
+
+    ./run user:add <email>                      # prints a one-time password, once
+    ./run user:reset <email>                    # a new one-time password; ends the user's sessions
+    ./run project:hand-over <email> [key...]    # the user owns the projects (default: all the built-in owner holds)
+
+A forgotten password is replaced with `./run user:reset`. To go back to `local` mode, set
+`AUTH_MODE=local` (or remove it) and restart: the accounts and memberships stay in the database,
+unused.
+
+Hosted mode cannot yet be offered to other machines. The server still answers only on
+127.0.0.1, its session cookie has no `Secure` flag, sign-in attempts are not limited, and any
+signed-in user can register a project at any path on the server's machine.
 
 ## Conventions
 
