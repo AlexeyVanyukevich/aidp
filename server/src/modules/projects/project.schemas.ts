@@ -9,7 +9,8 @@ export const CreateProjectBody = Type.Object(
     key: Type.String({ pattern: '^[A-Z][A-Z0-9]{1,9}$' }),
     name: NonBlankString({ maxLength: 100 }),
     // Absolute by the rules of the server's OS, which the service checks, naming the reason.
-    repo_path: Type.String({ minLength: 1, maxLength: 1000 }),
+    // Omitted: the board keeps the clone.
+    repo_path: Type.Optional(Type.String({ minLength: 1, maxLength: 1000 })),
     github_repo: Type.String({ pattern: '^[^/\\s]+/[^/\\s]+$', maxLength: 200 }),
     base_branch: NonBlankString({ maxLength: 200 }),
     setup_command: Type.Optional(SetupCommand),
@@ -21,7 +22,10 @@ export const UpdateProjectBody = Type.Object(
   {
     setup_command: Type.Optional(SetupCommand),
     batch_suggest: Type.Optional(Type.Union(BATCH_SUGGESTS.map((value) => Type.Literal(value)))),
-    repo_path: Type.Optional(Type.String({ minLength: 1, maxLength: 1000 })),
+    // Null: switch to the clone the board keeps.
+    repo_path: Type.Optional(
+      Type.Union([Type.String({ minLength: 1, maxLength: 1000 }), Type.Null()]),
+    ),
   },
   { additionalProperties: false, minProperties: 1 },
 )

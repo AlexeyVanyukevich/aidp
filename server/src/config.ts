@@ -1,3 +1,6 @@
+import { homedir } from 'node:os'
+import { boardHome } from '@board/platform'
+
 export interface Config {
   databaseUrl: string
   port: number
@@ -22,6 +25,10 @@ export interface Config {
   ghBin: string
   /** `local`: one owner, no sign-in. `hosted`: each person signs in and sees their projects. */
   authMode: 'local' | 'hosted'
+  /** The board's home (`BOARD_HOME`, else `~/.aidp`); a kept clone is `<home>/repos/<KEY>`. */
+  home: string
+  /** Where a clone comes from: `<cloneBase>/<github_repo>.git` (`GIT_CLONE_BASE`). */
+  cloneBase: string
 }
 
 function required(env: NodeJS.ProcessEnv, key: string): string {
@@ -57,6 +64,12 @@ function authMode(env: NodeJS.ProcessEnv): 'local' | 'hosted' {
   throw new Error('Invalid configuration: AUTH_MODE must be local or hosted')
 }
 
+/** The base every clone URL starts from; no trailing slash. */
+export function cloneBase(env: NodeJS.ProcessEnv): string {
+  const raw = env.GIT_CLONE_BASE?.trim()
+  return (raw === undefined || raw === '' ? 'https://github.com' : raw).replace(/\/+$/, '')
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
   const runnerKey = required(env, 'RUNNER_KEY')
   if (runnerKey.length < 32) {
@@ -84,5 +97,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     resumeAtReset: optionalBoolean(env, 'RESUME_AT_RESET'),
     ghBin: env.GH_BIN?.trim() || 'gh',
     authMode: authMode(env),
+    home: boardHome(env, homedir()),
+    cloneBase: cloneBase(env),
   }
 }

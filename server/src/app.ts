@@ -14,6 +14,7 @@ import { registerProposals } from './modules/proposals/proposal.routes.js'
 import { registerMcp } from './modules/mcp/mcp.routes.js'
 import { registerProjects } from './modules/projects/project.routes.js'
 import { createRepoInspector, type RepoInspector } from './modules/projects/repo-inspector.js'
+import { createRepoKeeper, type RepoKeeper } from './modules/projects/repo-keeper.js'
 import { realPathRules, type PathRules } from './modules/projects/repo-path.js'
 import { registerRunner } from './modules/runner/runner.routes.js'
 import { registerPrFiles } from './modules/runs/pr-files.js'
@@ -33,6 +34,8 @@ export interface AppDeps {
   /** Injected so sweepers and expiries are testable without waiting. */
   clock?: () => Date
   repoInspector?: RepoInspector
+  /** The board's own clones and the checks made in them: real git unless a test injects one. */
+  repoKeeper?: RepoKeeper
   /** How a repository path is judged: the machine's own rules unless a test injects others. */
   paths?: PathRules
   /** The Node platform of the board's machine: `process.platform` unless a test injects one. */
@@ -47,6 +50,7 @@ declare module 'fastify' {
     config: Config
     clock: () => Date
     repoInspector: RepoInspector
+    repoKeeper: RepoKeeper
     paths: PathRules
     platform: NodeJS.Platform
     bus: Bus
@@ -83,6 +87,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   })
   registerErrorHandler(app)
   app.decorate('repoInspector', deps.repoInspector ?? createRepoInspector())
+  app.decorate(
+    'repoKeeper',
+    deps.repoKeeper ??
+      createRepoKeeper({ home: deps.config.home, cloneBase: deps.config.cloneBase }),
+  )
   app.decorate('paths', deps.paths ?? realPathRules)
   app.decorate('platform', deps.platform ?? process.platform)
   // One gh for every call: the poller, a pull request opened, a merge or close pressed.

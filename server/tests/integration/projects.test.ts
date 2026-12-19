@@ -135,6 +135,21 @@ describe('POST /api/projects', () => {
   })
 })
 
+describe('repo_kept', () => {
+  it('AC1: is false for a project made with its own path, in every response', async () => {
+    const created = await app.inject({ method: 'POST', url: '/api/projects', payload: VALID })
+    expect(created.json().repo_kept).toBe(false)
+    const list = await app.inject({ method: 'GET', url: '/api/projects' })
+    expect(list.json()).toEqual([expect.objectContaining({ key: 'PAY', repo_kept: false })])
+    const patched = await app.inject({
+      method: 'PATCH',
+      url: '/api/projects/PAY',
+      payload: { batch_suggest: 'one' },
+    })
+    expect(patched.json().repo_kept).toBe(false)
+  })
+})
+
 describe('the setup command', () => {
   const post = (payload: object) =>
     app.inject({ method: 'POST', url: '/api/projects', payload: { ...VALID, ...payload } })

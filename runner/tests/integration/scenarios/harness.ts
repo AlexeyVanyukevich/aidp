@@ -65,6 +65,8 @@ export function useScenarioBoard(file: string): void {
         claimWaitMs: 0,
         sweepMs: 60_000,
         ghBin: 'gh',
+        home: join(tmpdir(), 'scenario-board-home'),
+        cloneBase: 'https://github.com',
       },
     })
     await app.listen({ port: 0, host: '127.0.0.1' })

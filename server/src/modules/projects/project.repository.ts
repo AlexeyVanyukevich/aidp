@@ -8,6 +8,7 @@ export interface ProjectView {
   key: string
   name: string
   repo_path: string
+  repo_kept: boolean
   github_repo: string
   base_branch: string
   setup_command: string | null
@@ -43,6 +44,7 @@ const COLUMNS = [
   'key',
   'name',
   'repo_path',
+  'repo_kept',
   'github_repo',
   'base_branch',
   'setup_command',
@@ -235,7 +237,12 @@ export class ProjectRepository {
   /** Sets only the fields given, in one statement, in `trx` when one is given. */
   update(
     key: string,
-    changes: { setup_command?: string | null; batch_suggest?: BatchSuggest; repo_path?: string },
+    changes: {
+      setup_command?: string | null
+      batch_suggest?: BatchSuggest
+      repo_path?: string
+      repo_kept?: boolean
+    },
     trx: Kysely<Database> = this.db,
   ): Promise<ProjectView | undefined> {
     return trx
@@ -310,7 +317,7 @@ export class ProjectRepository {
 
   /** The project and its first default command, in one transaction. */
   insert(
-    input: Omit<ProjectView, 'id' | 'batch_suggest'>,
+    input: Omit<ProjectView, 'id' | 'batch_suggest' | 'repo_kept'> & { repo_kept?: boolean },
     command: string,
     ownerId: string,
   ): Promise<ProjectView> {

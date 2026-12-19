@@ -1,3 +1,5 @@
+import { homedir } from 'node:os'
+import { boardHome } from '@board/platform'
 import { describe, expect, it } from 'vitest'
 import { loadConfig } from '../../src/config.js'
 
@@ -21,7 +23,18 @@ describe('loadConfig', () => {
       resumeAtReset: false,
       ghBin: 'gh',
       authMode: 'local',
+      home: boardHome({}, homedir()),
+      cloneBase: 'https://github.com',
     })
+  })
+
+  it.each([
+    ['unset', undefined, 'https://github.com'],
+    ['a local folder', '/tmp/origins', '/tmp/origins'],
+    ['a trailing slash', 'https://git.example/', 'https://git.example'],
+  ])('GIT_CLONE_BASE %s', (_name, value, expected) => {
+    const env = value === undefined ? BASE : { ...BASE, GIT_CLONE_BASE: value }
+    expect(loadConfig(env).cloneBase).toBe(expected)
   })
 
   it.each([
