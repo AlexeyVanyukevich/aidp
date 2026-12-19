@@ -153,12 +153,15 @@ export async function projectKeysOf(
 /** What a decision help carries beyond a question help: the project, the links and the source. */
 export interface DecisionWork {
   repo_path: string
+  repo_kept: boolean
+  github_repo: string
   base_branch: string
   links: {
     key: string
     name: string
     note: string
     repo_path: string
+    repo_kept: boolean
     github_repo: string
     base_branch: string
   }[]
@@ -744,6 +747,8 @@ export class HelpService {
           'projects.key',
           'projects.id as project_id',
           'projects.repo_path',
+          'projects.repo_kept',
+          'projects.github_repo',
           'projects.base_branch',
         ])
         .where('runs.id', '=', help.run_id)
@@ -758,6 +763,8 @@ export class HelpService {
               taskKey,
               projectId: row.project_id,
               repoPath: row.repo_path,
+              repoKept: row.repo_kept,
+              githubRepo: row.github_repo,
               baseBranch: row.base_branch,
               subject: help.subject,
             })
@@ -794,6 +801,8 @@ export class HelpService {
       taskKey: string
       projectId: string
       repoPath: string
+      repoKept: boolean
+      githubRepo: string
       baseBranch: string
       subject: HelpSubject | null
     },
@@ -806,6 +815,7 @@ export class HelpService {
         'projects.name',
         'project_links.note',
         'projects.repo_path',
+        'projects.repo_kept',
         'projects.github_repo',
         'projects.base_branch',
       ])
@@ -843,7 +853,14 @@ export class HelpService {
           }
       }
     }
-    return { repo_path: from.repoPath, base_branch: from.baseBranch, links, checkout }
+    return {
+      repo_path: from.repoPath,
+      repo_kept: from.repoKept,
+      github_repo: from.githubRepo,
+      base_branch: from.baseBranch,
+      links,
+      checkout,
+    }
   }
 
   /** Which of these run ids are help runs that have ended: their leftovers can be removed. */
