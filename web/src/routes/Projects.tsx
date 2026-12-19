@@ -1,15 +1,21 @@
-import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
+import { Fragment, useEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
 import { Link } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Empty, Field, Input, Notice, Select } from '@zellige/react'
+import { Button, Empty, Field, Input, Notice, Radio, RadioGroup, Select } from '@zellige/react'
 import { api } from '../api'
 import { invalidField } from '../errors'
-import { commandProblem, inFlightProblem, repoPathProblem } from '../projectProblems'
+import { commandProblem, inFlightProblem, keeperProblem, repoPathProblem } from '../projectProblems'
 import { Loaded } from '../Loaded'
 import { usePage } from '../page'
 import type { ProjectView, ProjectWithLinks } from '../types'
 
-type FieldName = Exclude<keyof ProjectView, 'id'>
+type FieldName = Exclude<keyof ProjectView, 'id' | 'repo_kept'>
+
+type Where = 'own' | 'kept'
+
+const WHERE_LABEL = 'Where the repository lives'
+const OWN_CLONE = 'A clone I keep on this machine'
+const KEPT_CLONE = 'A clone the board keeps'
 
 const COMMAND_PROBLEM = 'This command does not run in that repository.'
 const SETUP_PROBLEM = COMMAND_PROBLEM
@@ -80,8 +86,12 @@ export function Projects() {
   const client = useQueryClient()
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects })
   const [form, setForm] = useState(BLANK)
+  const [where, setWhere] = useState<Where>('kept')
   const create = useMutation({
-    mutationFn: () => api.createProject(form),
+    mutationFn: () => {
+      const { repo_path, ...rest } = form
+      return api.createProject(where === 'kept' ? rest : { ...rest, repo_path })
+    },
     onSuccess: () => {
       setForm(BLANK)
       return client.invalidateQueries({ queryKey: ['projects'] })
@@ -113,7 +123,7 @@ export function Projects() {
       ? repoPathProblem(create.error, form.github_repo)
       : f.name === 'setup_command'
         ? commandProblem(create.error, f.problem)
-        : f.problem
+        : (keeperProblem(create.error) ?? f.problem)
 
   return (
     <main className="page">
@@ -152,23 +162,29 @@ export function Projects() {
         <h2 id="register">Register a repository</h2>
         <form className="register" onSubmit={submit}>
           {FIELDS.map((f) => (
-            <Field
-              key={f.name}
-              label={f.label}
-              hint={f.hint}
-              error={field === f.name ? problemOf(f) : undefined}
-            >
-              <Input
-                name={f.name}
-                value={form[f.name]}
-                autoComplete="off"
-                ref={(node) => {
-                  if (node) inputs.current.set(f.name, node)
-                  else inputs.current.delete(f.name)
-                }}
-                onChange={(e) => setForm({ ...form, [f.name]: e.target.value })}
-              />
-            </Field>
+            <Fragment key={f.name}>
+              {f.name === 'repo_path' && (
+                <WhereGroup label={WHERE_LABEL} value={where} onChange={setWhere} />
+              )}
+              {(f.name !== 'repo_path' || where === 'own') && (
+                <Field
+                  label={f.label}
+                  hint={f.hint}
+                  error={field === f.name ? problemOf(f) : undefined}
+                >
+                  <Input
+                    name={f.name}
+                    value={form[f.name]}
+                    autoComplete="off"
+                    ref={(node) => {
+                      if (node) inputs.current.set(f.name, node)
+                      else inputs.current.delete(f.name)
+                    }}
+                    onChange={(e) => setForm({ ...form, [f.name]: e.target.value })}
+                  />
+                </Field>
+              )}
+            </Fragment>
           ))}
           <Notice tone="danger" className="announce" ref={summary} tabIndex={-1}>
             {create.isError && !named ? 'The repository could not be registered. Try again.' : ''}
@@ -184,6 +200,24 @@ export function Projects() {
         </form>
       </section>
     </main>
+  )
+}
+
+/** The choice of where a project's repository lives: the owner's own clone, or the board's. */
+function WhereGroup({
+  label,
+  value,
+  onChange,
+}: {
+  label: string
+  value: Where
+  onChange: (value: Where) => void
+}) {
+  return (
+    <RadioGroup label={label} value={value} onChange={(next) => onChange(next as Where)}>
+      <Radio value="kept">{KEPT_CLONE}</Radio>
+      <Radio value="own">{OWN_CLONE}</Radio>
+    </RadioGroup>
   )
 }
 
@@ -211,21 +245,24 @@ function RepoPath({
   const client = useQueryClient()
   const [editing, setEditing] = useState(false)
   const [value, setValue] = useState('')
+  const [where, setWhere] = useState<Where>('own')
   const input = useRef<HTMLInputElement>(null)
   const edit = useRef<HTMLButtonElement>(null)
   const alert = useRef<HTMLDivElement>(null)
   const save = useMutation({
-    mutationFn: () => api.setRepoPath(project.key, value.trim()),
+    mutationFn: () => api.setRepoPath(project.key, where === 'kept' ? null : value.trim()),
     onSuccess: async (saved) => {
       setEditing(false)
       announce(`${saved.key} now uses ${saved.repo_path}.`)
       await client.invalidateQueries({ queryKey: ['projects'] })
     },
   })
-  const refused = invalidField(save.error) === 'repo_path'
+  const refused = invalidField(save.error) === 'repo_path' && where === 'own'
   const alertText =
     save.isError && !refused
-      ? (inFlightProblem(save.error) ?? 'The repository path could not be saved. Try again.')
+      ? (inFlightProblem(save.error) ??
+        keeperProblem(save.error) ??
+        'The repository path could not be saved. Try again.')
       : ''
 
   useEffect(() => {
@@ -234,19 +271,24 @@ function RepoPath({
     else alert.current?.focus()
   }, [save.error, refused])
   useEffect(() => {
-    if (editing) input.current?.focus()
+    if (editing && where === 'own') input.current?.focus()
+    // Only when the form opens: choosing the other radio keeps focus on the radio.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editing])
   useReturnFocus(editing, edit)
 
   if (!editing) {
     return (
       <>
-        <span className="muted">{`Repository path: ${project.repo_path}`}</span>
+        <span className="muted">
+          {`Repository path: ${project.repo_path}${project.repo_kept ? ' (kept by the board)' : ''}`}
+        </span>
         <Button
           ref={edit}
           type="button"
           onClick={() => {
-            setValue(project.repo_path)
+            setValue(project.repo_kept ? '' : project.repo_path)
+            setWhere(project.repo_kept ? 'kept' : 'own')
             save.reset()
             setEditing(true)
           }}
@@ -263,19 +305,26 @@ function RepoPath({
         save.mutate()
       }}
     >
-      <Field
-        label={`Repository path of ${project.key}`}
-        hint={REPO_PATH_HINT}
-        error={refused ? repoPathProblem(save.error, project.github_repo) : undefined}
-      >
-        <Input
-          ref={input}
-          name="repo_path"
-          value={value}
-          autoComplete="off"
-          onChange={(e) => setValue(e.target.value)}
-        />
-      </Field>
+      <WhereGroup
+        label={`Where the repository of ${project.key} lives`}
+        value={where}
+        onChange={setWhere}
+      />
+      {where === 'own' && (
+        <Field
+          label={`Repository path of ${project.key}`}
+          hint={REPO_PATH_HINT}
+          error={refused ? repoPathProblem(save.error, project.github_repo) : undefined}
+        >
+          <Input
+            ref={input}
+            name="repo_path"
+            value={value}
+            autoComplete="off"
+            onChange={(e) => setValue(e.target.value)}
+          />
+        </Field>
+      )}
       <Notice tone="danger" className="announce" ref={alert} tabIndex={-1}>
         {alertText}
       </Notice>

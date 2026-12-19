@@ -87,11 +87,12 @@ export const api = {
     request<void>('DELETE', `/api/projects/${key}/members/${userId}`),
   costsByUser: (key: string) => request<UserCost[]>('GET', `/api/projects/${key}/costs/by-user`),
   projects: () => request<ProjectWithLinks[]>('GET', '/api/projects'),
-  createProject: (input: Omit<ProjectView, 'id'>) =>
-    request<ProjectView>('POST', '/api/projects', input),
+  createProject: (
+    input: Omit<ProjectView, 'id' | 'repo_path' | 'repo_kept'> & { repo_path?: string },
+  ) => request<ProjectView>('POST', '/api/projects', input),
   setSetupCommand: (key: string, setup_command: string | null) =>
     request<ProjectView>('PATCH', `/api/projects/${key}`, { setup_command }),
-  setRepoPath: (key: string, repo_path: string) =>
+  setRepoPath: (key: string, repo_path: string | null) =>
     request<ProjectView>('PATCH', `/api/projects/${key}`, { repo_path }),
   setBatchSuggest: (key: string, batch_suggest: BatchSuggest) =>
     request<ProjectView>('PATCH', `/api/projects/${key}`, { batch_suggest }),

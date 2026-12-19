@@ -15,6 +15,8 @@ export interface ProjectView {
   key: string
   name: string
   repo_path: string
+  /** Whether the board keeps the clone in its home. */
+  repo_kept: boolean
   github_repo: string
   base_branch: string
   setup_command: string | null

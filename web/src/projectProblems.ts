@@ -5,6 +5,23 @@ export const NO_SHELL = 'No shell was found to check the commands with; install 
 
 const CANNOT_USE = 'That path cannot be used.'
 
+const KEEPER_SENTENCES: Record<string, string> = {
+  clone_failed:
+    'The board could not clone that repository. Check the name, and that this machine can read it.',
+  base_missing: 'origin has no branch of that name.',
+  folder_in_use: 'The folder the board keeps for this key is already used by something else.',
+  fetch_failed: 'The board could not fetch the base branch from origin. Try again.',
+}
+
+/**
+ * The sentence for a failure of the board's own git work (a clone it could not make, a base branch
+ * origin lacks, a folder it cannot use, a fetch that failed); undefined for any other refusal.
+ */
+export function keeperProblem(error: unknown): string | undefined {
+  const reason = invalidReason(error)?.reason
+  return reason === undefined ? undefined : KEEPER_SENTENCES[reason]
+}
+
 /**
  * A refused repository path, in the page's words: one sentence per reason the server gives, and a
  * plain one for a reason this page does not know yet. `githubRepo` is the project's own.
@@ -32,6 +49,11 @@ export function repoPathProblem(error: unknown, githubRepo: string): string {
         : `The test command ${refusal.name} does not resolve in that repository.`
     case 'no_shell':
       return NO_SHELL
+    case 'clone_failed':
+    case 'base_missing':
+    case 'folder_in_use':
+    case 'fetch_failed':
+      return KEEPER_SENTENCES[refusal.reason]!
     // No reason, or one this page does not know yet.
     case undefined:
     default:
@@ -41,7 +63,8 @@ export function repoPathProblem(error: unknown, githubRepo: string): string {
 
 /** A refused command, on any command field: no_shell in R8's words, else the field's own. */
 export function commandProblem(error: unknown, own: string): string {
-  return invalidReason(error)?.reason === 'no_shell' ? NO_SHELL : own
+  if (invalidReason(error)?.reason === 'no_shell') return NO_SHELL
+  return keeperProblem(error) ?? own
 }
 
 /** The form's alert for a change refused because a run of the project is in flight. */
