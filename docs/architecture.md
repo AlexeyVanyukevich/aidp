@@ -225,8 +225,9 @@ linked) or on `note` (blank, over 500 characters); an unknown `:key` is 404.
 `DELETE /api/projects/:key/links/:target` answers 204, or 404 for a link that does not exist. A
 note is changed by removing the link and adding it again.
 
-`POST /api/projects` checks that `repo_path` is a git repository and that one of its remotes
-points at `github_repo`; it does not check that the base branch exists on origin, so a project
+`POST /api/projects` with a `repo_path` checks that it is a git repository and that one of its
+remotes points at `github_repo` (see "A clone the board keeps" for the registration that omits
+it); it does not check that the base branch exists on origin, so a project
 with nothing pushed can be registered. A run's fetch of the base finds out (see "Blocks").
 
 The Projects page lists each project's links — key, name, note, and a "Remove link to <KEY>"
@@ -1050,6 +1051,53 @@ flight; let it finish, or cancel it, then change the path.") and any other failu
 path could not be saved. Try again.") go in the form's alert, which takes focus. A save announces
 "<KEY> now uses <path>." in the page's status region. The registration form's path field shows the
 same sentences.
+
+**A clone the board keeps.** `POST /api/projects` with `repo_path` omitted registers a project
+whose clone the board keeps: the server makes `<home>/repos/<KEY>` (`<home>` is `BOARD_HOME`, else
+`~/.aidp`; `server/src/modules/projects/repo-keeper.ts`, injectable as `AppDeps.keeper`) with
+`git clone --no-checkout <GIT_CLONE_BASE>/<github_repo>.git` (`GIT_CLONE_BASE` defaults to
+`https://github.com`, and both the server and the runner read it; the clone is bounded by 300 s),
+and stores the folder's real path in `repo_path` and `repo_kept: true` (`projects.repo_kept`, false
+for a project with its own path). The path, git and remote checks of a given path do not run. A
+failed or timed-out clone is `400 validation_error` on `github_repo`, reason `clone_failed`, with
+`details.output` (the last 2,000 characters of git's output); nothing is stored and the partly made
+folder is removed. A folder already at `<home>/repos/<KEY>` is reused when it is a git repository
+whose `origin` is `github_repo` or the clone URL, and refused on `key` with reason `folder_in_use`
+otherwise. The clone is made before the transaction that holds a project's row, so a long clone
+never holds the lock.
+
+For a kept project a setup or test command's first word is checked in a throwaway detached
+worktree, made in a temporary folder of the server's own from a private ref
+(`refs/aidp/check/<KEY>`, fetched with `git fetch origin +refs/heads/<base>:…`, so the runner's
+`origin/<base>` ref lock is never taken) and removed afterwards with `git worktree remove --force`
+and `git worktree prune`. This runs at registration with a setup command, when a test command is
+added or changed, when a setup command is changed, and on a switch. A kept project whose folder
+is gone is cloned again first. An origin without the base is `400` on `base_branch`, reason
+`base_missing`; any other failed fetch or worktree is `400` on the request's field (`command`,
+`setup_command`, `repo_path`), reason `fetch_failed`, with `details.output`.
+
+`PATCH` with `repo_path: null` switches a project to its kept clone, as above, under the same
+in-flight refusal as any path change; a path string on a kept project switches it to that path
+(`repo_kept` false). The kept clone's own path, given while kept, changes nothing. The board never
+deletes a clone: switching away leaves the folder, and switching back reuses it.
+
+The Projects page offers the choice as a `RadioGroup` named "Where the repository lives" ("A clone
+the board keeps", the default, hides the Repository path field; "A clone I keep on this machine"
+shows it), and each project's edit form offers the same two, preselected from `repo_kept`. A kept
+project's line ends with " (kept by the board)". The page's words for `clone_failed`,
+`base_missing`, `folder_in_use` and `fetch_failed` are in `web/src/projectProblems.ts`
+(`keeperProblem`); a refusal that is not on a field the form shows goes in the edit form's alert.
+
+The claim's work carries `repo_kept` for the project and each link, and a decision help's work
+carries `github_repo` and `repo_kept`; absent means false. Before the first git step on a kept
+project's `repo_path` in a delivery or spec run (start and resume), a title or rephrase run, a
+linked checkout and a decision help, the runner's `Git.ensureClone` makes the folder with
+`git clone --no-checkout <GIT_CLONE_BASE>/<github_repo>.git` when it is not a git repository,
+queued with the repository's other git steps. A failed clone blocks a delivery or spec run as
+`step_failed`, command `git clone`; a title or rephrase run ends `failed` with git's output. The
+runner never removes a folder. The guard and `readMigrationSiblings` are unchanged: a kept clone's
+`repo_path` is refused like any linked `repo_path`, and the siblings are read from `origin/<base>`
+with `git ls-tree`, which needs no working tree.
 
 **The setup command.** A project may carry a `setup_command` (at most 500 characters), set when
 it is registered or later with `PATCH /api/projects/:key`, whose body is `setup_command` (string
