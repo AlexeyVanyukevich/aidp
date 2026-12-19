@@ -22,9 +22,13 @@ interface Ids {
   runId: string
   specId: string
   approvalId: string
+  proposalId: string
 }
 
-/** A project of one owner with a task, an approved spec, a queued run and an open approval. */
+/**
+ * A project of one owner with a task, an approved spec, a queued run, an open approval and an
+ * unsettled proposal.
+ */
 async function world(key: string, ownerId: string): Promise<Ids> {
   const db = getTestDb()
   const seeded = await seedQueuedRun(db, { projectKey: key })
@@ -50,12 +54,45 @@ async function world(key: string, ownerId: string): Promise<Ids> {
     })
     .returning('id')
     .executeTakeFirstOrThrow()
+  const phaseId = crypto.randomUUID()
+  await db
+    .insertInto('phases')
+    .values({
+      id: phaseId,
+      run_id: seeded.runId,
+      name: 'build',
+      attempt: 1,
+      agent: 'builder',
+      model: 'sonnet',
+      status: 'running',
+      session_id: null,
+      summary_md: null,
+      reported_cost: null,
+      started_at: new Date(),
+      ended_at: null,
+    })
+    .execute()
+  const proposal = await db
+    .insertInto('proposals')
+    .values({
+      run_id: seeded.runId,
+      phase_id: phaseId,
+      task_id: seeded.taskId,
+      project_id: seeded.projectId,
+      number: 1,
+      title: 'A finding',
+      description_md: 'd',
+      related: false,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow()
   return {
     key,
     taskId: seeded.taskId,
     runId: seeded.runId,
     specId: spec.id,
     approvalId: approval.id,
+    proposalId: proposal.id,
   }
 }
 
@@ -123,7 +160,7 @@ const ROWS: Row[] = [
   {
     name: 'a settled proposal',
     method: 'POST',
-    url: (i) => `/api/tasks/${i.taskId}/proposals/${ZERO}/settle`,
+    url: (i) => `/api/tasks/${i.taskId}/proposals/${i.proposalId}/settle`,
     swap: task,
     payload: { variant: 'file' },
   },
@@ -162,7 +199,7 @@ describe('scoping by membership (AC11)', () => {
 
     const own = await send(app, cookieOwner, row, url)
     expect(own.statusCode).not.toBe(401)
-    if (row.name !== 'a settled proposal') expect(own.statusCode).not.toBe(404)
+    expect(own.statusCode).not.toBe(404)
     await app.close()
   })
 })
