@@ -19,7 +19,11 @@ beforeEach(resetDb)
 afterAll(closeTestDb)
 const db = () => getTestDb()
 
-async function callerOf(run: { taskId: string; runId: string }, authMode?: 'local' | 'hosted') {
+async function callerOf(
+  run: { taskId: string; runId: string },
+  authMode?: 'local' | 'hosted',
+  helpId?: string,
+) {
   const server = new McpServer({ name: 'board', version: '1.0.0' })
   registerBoardTools(server, {
     db: db(),
@@ -27,6 +31,7 @@ async function callerOf(run: { taskId: string; runId: string }, authMode?: 'loca
     taskId: run.taskId,
     clock: () => new Date(),
     ...(authMode === undefined ? {} : { authMode }),
+    ...(helpId === undefined ? {} : { helpId }),
   })
   const [a, b] = InMemoryTransport.createLinkedPair()
   await server.connect(a)
@@ -136,5 +141,59 @@ describe('propose_task in hosted mode (AC27)', () => {
     await addMember(w.r, w.a.id)
     const call = await callerOf(w.p, 'hosted')
     expect((await propose(call, 'RRR')).isError).toBe(false)
+  })
+})
+
+describe('a plan review in hosted mode', () => {
+  /** A running plan review on the run A started, which waits on a plan request. */
+  async function planReview(w: Awaited<ReturnType<typeof world>>) {
+    const approval = await db()
+      .insertInto('approval_requests')
+      .values({
+        run_id: w.p.runId,
+        kind: 'plan',
+        question: 'Approve?',
+        options: '[]',
+        context_md: 'The plan',
+        status: 'open',
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow()
+    const help = await db()
+      .insertInto('helps')
+      .values({
+        run_id: w.p.runId,
+        approval_id: approval.id,
+        decision: 'question',
+        mode: 'review_plan',
+        status: 'running',
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow()
+    return callerOf(w.p, 'hosted', help.id)
+  }
+
+  const rows: { project: string; saved: boolean }[] = [
+    { project: 'RRR', saved: false },
+    { project: 'QQQ', saved: true },
+  ]
+
+  it.each(rows)('an outside finding for $project is saved: $saved', async ({ project, saved }) => {
+    const call = await planReview(await world())
+    const result = await call('save_help_result', {
+      findings: [
+        {
+          kind: 'risk',
+          title: 'Elsewhere',
+          text: '**Where:** a\n**Found:** b\n**Problem:** c\n**Impact:** d',
+          destination: 'outside',
+          evidence: 'plan:1',
+          project,
+        },
+      ],
+      unsure: 'u',
+    })
+    expect(result.isError).toBe(!saved)
+    if (!saved) expect(result.text).toContain('findings: not offered')
   })
 })

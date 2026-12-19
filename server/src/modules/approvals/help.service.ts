@@ -1035,7 +1035,7 @@ export class HelpService {
         const planFindings = checkDecisionResult('review_plan', input, {
           recommendable: [],
           checkedAgainst: 'approved_spec',
-          ...(await projectKeysOf(trx, own.task_id, helpId)),
+          ...(await projectKeysOf(trx, own.task_id, help.run_id)),
         })
         if (planFindings.length > 0)
           return {
