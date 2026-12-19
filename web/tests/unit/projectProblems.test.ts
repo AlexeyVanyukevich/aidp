@@ -3,12 +3,42 @@ import { ApiError } from '../../src/api'
 import {
   commandProblem,
   inFlightProblem,
+  keeperProblem,
   NO_SHELL,
   repoPathProblem,
 } from '../../src/projectProblems'
 
 const refused = (details: Record<string, unknown>) =>
   new ApiError(400, 'validation_error', 'm', details)
+
+const KEEPER = {
+  clone_failed:
+    'The board could not clone that repository. Check the name, and that this machine can read it.',
+  base_missing: 'origin has no branch of that name.',
+  folder_in_use: 'The folder the board keeps for this key is already used by something else.',
+  fetch_failed: 'The board could not fetch the base branch from origin. Try again.',
+}
+
+// AC15: each reason of the board's own git work, on the field the server names.
+describe('keeperProblem', () => {
+  it.each([
+    ['clone_failed', 'github_repo'],
+    ['base_missing', 'base_branch'],
+    ['folder_in_use', 'key'],
+    ['fetch_failed', 'command'],
+    ['fetch_failed', 'setup_command'],
+  ] as const)('%s on %s', (reason, field) => {
+    expect(keeperProblem(refused({ field, reason, output: 'x' }))).toBe(KEEPER[reason])
+  })
+
+  it.each([
+    ['another reason', refused({ field: 'key', reason: 'taken' })],
+    ['no reason', refused({ field: 'key' })],
+    ['a network failure', new Error('offline')],
+  ])('says nothing of %s', (_name, error) => {
+    expect(keeperProblem(error)).toBeUndefined()
+  })
+})
 
 // AC13, AC15: each reason a repository path is refused for, in the page's own words.
 describe('repoPathProblem', () => {
@@ -25,6 +55,10 @@ describe('repoPathProblem', () => {
       'The test command unit does not resolve in that repository.',
     ],
     ['no_shell', {}, NO_SHELL],
+    ['clone_failed', {}, KEEPER.clone_failed],
+    ['base_missing', {}, KEEPER.base_missing],
+    ['folder_in_use', {}, KEEPER.folder_in_use],
+    ['fetch_failed', {}, KEEPER.fetch_failed],
     ['something_new', {}, 'That path cannot be used.'],
   ])('%s', (reason, more, sentence) => {
     const error = refused({ field: 'repo_path', reason, ...more })
@@ -51,6 +85,13 @@ describe('commandProblem', () => {
     expect(commandProblem(refused({ field: 'command', reason: 'no_shell' }), own)).toBe(NO_SHELL)
     expect(commandProblem(refused({ field: 'command' }), own)).toBe(own)
   })
+
+  it.each(['clone_failed', 'base_missing', 'fetch_failed', 'folder_in_use'] as const)(
+    'says %s in the board’s words on a command field',
+    (reason) => {
+      expect(commandProblem(refused({ field: 'command', reason }), 'own')).toBe(KEEPER[reason])
+    },
+  )
 
   it('words no_shell as R8 does', () => {
     expect(NO_SHELL).toBe('No shell was found to check the commands with; install Git for Windows.')

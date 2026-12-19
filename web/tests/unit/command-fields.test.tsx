@@ -55,6 +55,13 @@ vi.mock('@zellige/react', () => ({
 const { Projects } = await import('../../src/routes/Projects')
 const { Settings } = await import('../../src/routes/Settings')
 
+const KEEPER: Record<string, string> = {
+  clone_failed:
+    'The board could not clone that repository. Check the name, and that this machine can read it.',
+  base_missing: 'origin has no branch of that name.',
+  folder_in_use: 'The folder the board keeps for this key is already used by something else.',
+}
+
 const refusal = (field: string, reason?: string) =>
   new ApiError(400, 'validation_error', 'm', {
     field,
@@ -94,10 +101,17 @@ describe('the command fields a page shows without a press', () => {
     expect(sentenceOn(renderToStaticMarkup(<row.page />), row.label)).toBe(row.own)
   })
 
-  it('AC15: the registration form’s path field words a refusal by its reason', () => {
+  it.each([
+    ['clone_failed', 'github_repo', 'GitHub repository'],
+    ['base_missing', 'base_branch', 'Base branch'],
+    ['folder_in_use', 'key', 'Key'],
+  ])('AC15: the registration form words %s on the %s field', (reason, field, label) => {
+    state.error = refusal(field, reason)
+    expect(sentenceOn(renderToStaticMarkup(<Projects />), label)).toBe(KEEPER[reason])
+  })
+
+  it('AC13: the board-kept choice is the default and hides the Repository path field', () => {
     state.error = refusal('repo_path', 'not_git')
-    expect(sentenceOn(renderToStaticMarkup(<Projects />), 'Repository path')).toBe(
-      'That folder is not a git repository.',
-    )
+    expect(sentenceOn(renderToStaticMarkup(<Projects />), 'Repository path')).toBeUndefined()
   })
 })
