@@ -38,6 +38,7 @@ export interface ProjectsTable {
   key: string
   name: string
   repo_path: string
+  repo_kept: Generated<boolean>
   github_repo: string
   base_branch: string
   setup_command: string | null

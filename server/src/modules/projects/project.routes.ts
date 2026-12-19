@@ -19,7 +19,12 @@ import {
 
 export function registerProjects(instance: FastifyInstance): void {
   const app = instance.withTypeProvider<TypeBoxTypeProvider>()
-  const service = new ProjectService(new ProjectRepository(app.db), app.repoInspector, app.paths)
+  const service = new ProjectService(
+    new ProjectRepository(app.db),
+    app.repoInspector,
+    app.repoKeeper,
+    app.paths,
+  )
 
   const actorOf = (request: FastifyRequest) => {
     if (request.actor === null) throw new UnauthorizedError()

@@ -1,3 +1,5 @@
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { inject } from 'vitest'
 import type { FastifyInstance } from 'fastify'
 import { sql, type Kysely } from 'kysely'
@@ -53,6 +55,8 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     sweepMs: 60_000,
     ghBin: 'gh',
     authMode: 'local',
+    home: join(tmpdir(), 'aidp-test-home'),
+    cloneBase: 'https://github.com',
     ...overrides,
   }
 }

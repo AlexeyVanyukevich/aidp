@@ -15,6 +15,7 @@ import {
 } from './project.repository.js'
 import type { BatchSuggest } from '../../shared/vocabulary.js'
 import { matchesGithubRepo, type RepoInspector } from './repo-inspector.js'
+import { KeeperError, type KeeperFailure, type RepoKeeper } from './repo-keeper.js'
 import {
   normalizeRepoPath,
   realPathRules,
@@ -27,6 +28,7 @@ export class ProjectService {
   constructor(
     private readonly repository: ProjectRepository,
     private readonly inspector: RepoInspector,
+    private readonly keeper: RepoKeeper,
     private readonly paths: PathRules = realPathRules,
   ) {}
 
@@ -126,7 +128,11 @@ export class ProjectService {
    * exist would otherwise surface as a failed run, after tokens were spent finding out.
    */
   async create(
-    body: Omit<ProjectView, 'id' | 'setup_command' | 'batch_suggest'> & {
+    body: Omit<
+      ProjectView,
+      'id' | 'setup_command' | 'batch_suggest' | 'repo_path' | 'repo_kept'
+    > & {
+      repo_path?: string | undefined
       setup_command?: string | null
     },
     ownerId: string,
@@ -135,6 +141,7 @@ export class ProjectService {
     if (await this.repository.keyTaken(body.key)) {
       throw new ValidationError('A project already uses this key', { field: 'key' })
     }
+    if (body.repo_path === undefined) return this.createKept({ ...body }, setupCommand, ownerId)
     const repoPath = await this.usablePath(body.repo_path)
     const repo = await this.inspector.inspect(repoPath)
     if (!repo.isGitRepo) {
@@ -150,16 +157,65 @@ export class ProjectService {
         remotes: repo.remotes,
       })
     }
-    if (setupCommand !== null) await this.checkSetupCommand(setupCommand, repoPath)
+    if (setupCommand !== null)
+      await this.resolves(setupCommand, repoPath, 'setup_command', 'The setup command')
     // `npm test` is not checked: the repository may not have been set up yet.
     try {
       return await this.repository.insert(
-        { ...body, repo_path: repoPath, setup_command: setupCommand },
+        { ...omitPath(body), repo_path: repoPath, setup_command: setupCommand },
         'npm test',
         ownerId,
       )
     } catch (error) {
       throw await this.lostPathRace(error, repoPath)
+    }
+  }
+
+  /** A project whose clone the board keeps: made (or reused) first, the setup command checked in it. */
+  private async createKept(
+    body: Omit<ProjectView, 'id' | 'setup_command' | 'batch_suggest' | 'repo_path' | 'repo_kept'>,
+    setupCommand: string | null,
+    ownerId: string,
+  ): Promise<ProjectView> {
+    const path = await this.ensureKept(body.key, body.github_repo)
+    if (setupCommand !== null) {
+      await this.inKeptBase(path, body.base_branch, 'setup_command', (dir) =>
+        this.resolves(setupCommand, dir, 'setup_command', 'The setup command'),
+      )
+    }
+    try {
+      return await this.repository.insert(
+        { ...body, repo_path: path, repo_kept: true, setup_command: setupCommand },
+        'npm test',
+        ownerId,
+      )
+    } catch (error) {
+      throw await this.lostPathRace(error, path)
+    }
+  }
+
+  /** The kept clone of `key`, made or reused; a refusal is named on its field. */
+  private async ensureKept(key: string, githubRepo: string): Promise<string> {
+    try {
+      return await this.keeper.ensure(key, githubRepo)
+    } catch (error) {
+      if (error instanceof KeeperError) throw refusal(error.failure, 'github_repo')
+      throw error
+    }
+  }
+
+  /** `check` in a throwaway worktree of the clone's fresh base; a git refusal is named on `field`. */
+  private async inKeptBase<T>(
+    path: string,
+    base: string,
+    field: string,
+    check: (directory: string) => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await this.keeper.inBase(path, base, check)
+    } catch (error) {
+      if (error instanceof KeeperError) throw refusal(error.failure, field)
+      throw error
     }
   }
 
@@ -207,28 +263,30 @@ export class ProjectService {
     body: {
       setup_command?: string | null | undefined
       batch_suggest?: BatchSuggest | undefined
-      repo_path?: string | undefined
+      repo_path?: string | null | undefined
     },
   ): Promise<ProjectView> {
     const raw = body.repo_path
-    if (raw === undefined) {
-      const project = await this.repository.byKey(key)
-      if (project === undefined) throw new NotFoundError(`No project ${key}`)
-      const updated = await this.repository.update(
-        key,
-        await this.otherChanges(body, project.repo_path),
-      )
+    const first = await this.repository.byKey(key)
+    if (first === undefined) throw new NotFoundError(`No project ${key}`)
+    if (raw === undefined || (raw === null && first.repo_kept)) {
+      if (first.repo_kept) await this.ensureKept(key, first.github_repo)
+      const updated = await this.repository.update(key, await this.otherChanges(body, first))
       if (updated === undefined) throw new NotFoundError(`No project ${key}`)
       return updated
     }
+    // The clone is made before the project's row is locked: it can take minutes, and a run or
+    // help being made for the project waits on that lock. Reusing a folder is idempotent.
+    const keptPath = raw === null ? await this.ensureKept(key, first.github_repo) : undefined
     const result = await this.repository.locked(key, async (trx, project) => {
-      const repoPath = await this.usablePath(raw, key)
+      const repoPath = keptPath ?? (await this.usablePath(raw as string, key))
       const same = samePath(
         storedForm(project.repo_path, this.paths),
         repoPath,
         this.paths.platform,
       )
       const changes: Parameters<ProjectRepository['update']>[1] = {}
+      let target: ProjectView = project
       if (!same) {
         const task = await this.repository.inFlight(trx, project)
         if (task !== undefined)
@@ -236,10 +294,16 @@ export class ProjectService {
             reason: 'run_in_flight',
             task,
           })
-        await this.checkNewPath(project, repoPath, body.setup_command === undefined)
+        if (keptPath === undefined) {
+          await this.checkNewPath(project, repoPath, body.setup_command === undefined)
+        } else {
+          await this.checkKeptSwitch(project, keptPath, body.setup_command === undefined)
+        }
         changes.repo_path = repoPath
+        changes.repo_kept = keptPath !== undefined
+        target = { ...project, repo_path: repoPath, repo_kept: keptPath !== undefined }
       }
-      Object.assign(changes, await this.otherChanges(body, repoPath))
+      Object.assign(changes, await this.otherChanges(body, target))
       if (Object.keys(changes).length === 0) return project
       try {
         return await this.repository.update(key, changes, trx)
@@ -251,19 +315,60 @@ export class ProjectService {
     return result
   }
 
-  /** The setup command and batch-suggest changes of a PATCH, the command checked at `repoPath`. */
+  /** The setup command and batch-suggest changes of a PATCH, the command checked where `project` is. */
   private async otherChanges(
     body: { setup_command?: string | null | undefined; batch_suggest?: BatchSuggest | undefined },
-    repoPath: string,
+    project: ProjectView,
   ): Promise<{ setup_command?: string | null; batch_suggest?: BatchSuggest }> {
     const changes: { setup_command?: string | null; batch_suggest?: BatchSuggest } = {}
     if (body.setup_command !== undefined) {
       const setupCommand = blankToNull(body.setup_command)
-      if (setupCommand !== null) await this.checkSetupCommand(setupCommand, repoPath)
+      if (setupCommand !== null) await this.checkSetupCommand(setupCommand, project)
       changes.setup_command = setupCommand
     }
     if (body.batch_suggest !== undefined) changes.batch_suggest = body.batch_suggest
     return changes
+  }
+
+  /**
+   * A switch to the board's kept clone, refused on `repo_path` as `checkNewPath` is, the commands
+   * checked in a throwaway worktree of the clone's fresh base.
+   */
+  private async checkKeptSwitch(
+    project: ProjectView,
+    keptPath: string,
+    checkSetup: boolean,
+  ): Promise<void> {
+    const commands = await this.commandsOf(project, checkSetup)
+    await this.inKeptBase(keptPath, project.base_branch, 'repo_path', async (dir) => {
+      for (const { command, reason, ...named } of commands) {
+        const answer = await this.inspector.commandExists(command, dir)
+        if (answer === 'no_shell')
+          throw new ValidationError('The commands could not be checked: no shell was found', {
+            field: 'repo_path',
+            reason: 'no_shell',
+          })
+        if (answer === 'no')
+          throw new ValidationError(`${command} does not resolve in that repository`, {
+            field: 'repo_path',
+            reason,
+            ...named,
+          })
+      }
+    })
+  }
+
+  private async commandsOf(project: ProjectView, checkSetup: boolean) {
+    return [
+      ...(checkSetup && project.setup_command !== null
+        ? [{ command: project.setup_command, reason: 'setup_command' }]
+        : []),
+      ...(await this.repository.testCommands(project.id)).map((c) => ({
+        command: c.command,
+        reason: 'test_command',
+        name: c.name,
+      })),
+    ]
   }
 
   /**
@@ -288,16 +393,7 @@ export class ProjectService {
         reason: 'remote_mismatch',
         remotes: repo.remotes,
       })
-    const commands = [
-      ...(checkSetup && project.setup_command !== null
-        ? [{ command: project.setup_command, reason: 'setup_command' }]
-        : []),
-      ...(await this.repository.testCommands(project.id)).map((c) => ({
-        command: c.command,
-        reason: 'test_command',
-        name: c.name,
-      })),
-    ]
+    const commands = await this.commandsOf(project, checkSetup)
     for (const { command, reason, ...named } of commands) {
       const answer = await this.inspector.commandExists(command, repoPath)
       if (answer === 'no_shell')
@@ -402,7 +498,15 @@ export class ProjectService {
         field: 'command',
       })
     }
-    await this.resolves(command, project.repo_path, 'command', 'The test command')
+    if (!project.repo_kept) {
+      await this.resolves(command, project.repo_path, 'command', 'The test command')
+      return
+    }
+    // A kept clone whose folder is gone is made again first.
+    const path = await this.ensureKept(project.key, project.github_repo)
+    await this.inKeptBase(path, project.base_branch, 'command', (dir) =>
+      this.resolves(command, dir, 'command', 'The test command'),
+    )
   }
 
   /**
@@ -434,11 +538,52 @@ export class ProjectService {
       : error
   }
 
-  private async checkSetupCommand(command: string, repoPath: string): Promise<void> {
-    await this.resolves(command, repoPath, 'setup_command', 'The setup command')
+  private async checkSetupCommand(command: string, project: ProjectView): Promise<void> {
+    if (!project.repo_kept) {
+      await this.resolves(command, project.repo_path, 'setup_command', 'The setup command')
+      return
+    }
+    const path = await this.ensureKept(project.key, project.github_repo)
+    await this.inKeptBase(path, project.base_branch, 'setup_command', (dir) =>
+      this.resolves(command, dir, 'setup_command', 'The setup command'),
+    )
   }
 }
 
 function blankToNull(value: string | null | undefined): string | null {
   return value === undefined || value === null || value.trim() === '' ? null : value
+}
+
+function omitPath<T extends { repo_path?: string | undefined }>(body: T): Omit<T, 'repo_path'> {
+  const { repo_path: _, ...rest } = body
+  return rest
+}
+
+/** The refusal for a failure of the board's own git work, on `field` (`base_missing`: the base). */
+function refusal(failure: KeeperFailure, field: string): ValidationError {
+  switch (failure.reason) {
+    case 'folder_in_use':
+      return new ValidationError('The board’s folder for this project is used by something else', {
+        field: 'key',
+        reason: 'folder_in_use',
+      })
+    case 'clone_failed':
+      return new ValidationError('The board could not clone that repository', {
+        field: 'github_repo',
+        reason: 'clone_failed',
+        output: failure.output,
+      })
+    case 'base_missing':
+      return new ValidationError('origin has no branch of that name', {
+        field: 'base_branch',
+        reason: 'base_missing',
+        output: failure.output,
+      })
+    case 'fetch_failed':
+      return new ValidationError('The board could not fetch the base branch', {
+        field,
+        reason: 'fetch_failed',
+        output: failure.output,
+      })
+  }
 }
