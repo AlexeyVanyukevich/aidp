@@ -3,14 +3,14 @@ import { mkdtempSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
-import { appUrl, expectAccessible, tabTo } from './helpers'
+import { appUrl, chooseOwnClone, expectAccessible, runtime, tabTo } from './helpers'
 
 /** A repository of its own, so this journey registers a project no other journey uses. */
-function repository(): string {
+function repository(name = 'setup'): string {
   const path = mkdtempSync(join(tmpdir(), 'setup-repo-'))
   execFileSync('git', ['init', '-q', path])
   execFileSync('git', ['-C', path, 'config', 'core.autocrlf', 'false'])
-  execFileSync('git', ['-C', path, 'remote', 'add', 'origin', 'git@github.com:owner/setup.git'])
+  execFileSync('git', ['-C', path, 'remote', 'add', 'origin', `git@github.com:owner/${name}.git`])
   return path
 }
 
@@ -18,6 +18,7 @@ test('a project’s setup command is registered, edited and cleared on the Proje
   page,
 }) => {
   await page.goto(appUrl('/'))
+  await chooseOwnClone(page)
   const fields: [string, string][] = [
     ['Key', 'SET'],
     ['Name', 'Setup'],
@@ -60,6 +61,7 @@ test('registering offers no test command, and shows the default one', async ({ p
   const key = `T${Math.random().toString(36).slice(2, 8).toUpperCase()}`
   await page.goto(appUrl('/'))
   await expect(page.getByRole('textbox', { name: 'Test command' })).toHaveCount(0)
+  await chooseOwnClone(page)
   const fields: [string, string][] = [
     ['Key', key],
     ['Name', 'Tested'],
@@ -89,6 +91,13 @@ function plainFolder(): string {
 
 /** Registers a project at `path` through the page, by the keyboard, and waits for it. */
 async function registerByKeyboard(page: Page, key: string, path: string): Promise<void> {
+  // The form keeps its choice after a registration: only the first one starts on the board's clone.
+  const chosen = page
+    .getByRole('radiogroup', { name: 'Where the repository lives' })
+    .getByRole('radio', { checked: true })
+  await tabTo(page, chosen)
+  if ((await chosen.inputValue()) === 'kept') await page.keyboard.press('ArrowDown')
+  await expect(page.getByRole('radio', { name: 'A clone I keep on this machine' })).toBeChecked()
   const fields: [string, string][] = [
     ['Key', key],
     ['Name', `Moved ${key}`],
@@ -234,6 +243,7 @@ test('registering a folder that is not a git repository says so on the path fiel
   page,
 }) => {
   await page.goto(appUrl('/'))
+  await chooseOwnClone(page)
   const fields: [string, string][] = [
     ['Key', `P${Math.random().toString(36).slice(2, 7).toUpperCase()}`],
     ['Name', 'Plain'],
@@ -247,5 +257,129 @@ test('registering a folder that is not a git repository says so on the path fiel
   const path = page.getByRole('textbox', { name: 'Repository path', exact: true })
   await expect(path).toBeFocused()
   await expect(path).toHaveAccessibleDescription(/That folder is not a git repository\./)
+  await expectAccessible(page)
+})
+
+const randomKey = (prefix: string) =>
+  `${prefix}${Math.random().toString(36).slice(2, 7).toUpperCase()}`
+
+// AC13: the board's own clone is the default, the choice is by the arrow keys, and a kept
+// registration sends no path.
+test('a repository the board keeps is registered by the keyboard, without a path', async ({
+  page,
+}) => {
+  const key = randomKey('K')
+  await page.goto(appUrl('/'))
+  const kept = page.getByRole('radio', { name: 'A clone the board keeps' })
+  const own = page.getByRole('radio', { name: 'A clone I keep on this machine' })
+  const path = page.getByRole('textbox', { name: 'Repository path', exact: true })
+  await expect(page.getByRole('radiogroup', { name: 'Where the repository lives' })).toBeVisible()
+  await tabTo(page, kept)
+  await expect(kept).toBeChecked()
+  await expect(path).toHaveCount(0)
+  await expectAccessible(page)
+
+  await page.keyboard.press('ArrowDown')
+  await expect(own).toBeChecked()
+  await expect(own).toBeFocused()
+  await expect(path).toBeVisible()
+  await expectAccessible(page)
+
+  await page.keyboard.press('ArrowUp')
+  await expect(kept).toBeChecked()
+  await expect(kept).toBeFocused()
+  await expect(path).toHaveCount(0)
+
+  const fields: [string, string][] = [
+    ['Key', key],
+    ['Name', `Kept ${key}`],
+    ['GitHub repository', 'owner/kept'],
+    ['Base branch', 'main'],
+  ]
+  for (const [name, value] of fields) {
+    await tabTo(page, page.getByRole('textbox', { name, exact: true }))
+    await page.keyboard.press('ControlOrMeta+A')
+    await page.keyboard.insertText(value)
+  }
+  await tabTo(page, page.getByRole('button', { name: 'Register' }))
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('status').filter({ hasText: `${key} registered.` })).toBeVisible()
+  const item = page.getByRole('listitem').filter({ hasText: `${key} Kept ${key}` })
+  await expect(item).toContainText(
+    `Repository path: ${join(runtime().keptHome, 'repos', key)} (kept by the board)`,
+  )
+  await expectAccessible(page)
+})
+
+// AC14: a project with its own path is switched to the board's clone, and a repository that
+// cannot be cloned is refused in the form's alert, which takes focus.
+test('a project switches to a clone the board keeps, and a refused clone says why', async ({
+  page,
+}) => {
+  const key = randomKey('W')
+  const broken = randomKey('B')
+  await page.goto(appUrl('/'))
+  await chooseOwnClone(page)
+  const register = async (k: string, repo: string, github: string) => {
+    const fields: [string, string][] = [
+      ['Key', k],
+      ['Name', `Switch ${k}`],
+      ['Repository path', repo],
+      ['GitHub repository', github],
+      ['Base branch', 'main'],
+    ]
+    for (const [name, value] of fields)
+      await page.getByRole('textbox', { name, exact: true }).fill(value)
+    await page.getByRole('button', { name: 'Register' }).click()
+    await expect(page.getByRole('status').filter({ hasText: `${k} registered.` })).toBeVisible()
+  }
+  await register(key, repository('kept'), 'owner/kept')
+  await register(broken, repository('missing'), 'owner/missing')
+
+  const item = page.getByRole('listitem').filter({ hasText: `${key} Switch ${key}` })
+  await expect(item).not.toContainText('kept by the board')
+  await item.getByRole('button', { name: `Edit repository path of ${key}` }).click()
+  const group = item.getByRole('radiogroup', { name: `Where the repository of ${key} lives` })
+  await expect(group.getByRole('radio', { name: 'A clone I keep on this machine' })).toBeChecked()
+  await group.getByRole('radio', { name: 'A clone the board keeps' }).check()
+  await expect(item.getByRole('textbox', { name: `Repository path of ${key}` })).toHaveCount(0)
+  await expectAccessible(page)
+  await item.getByRole('button', { name: 'Save' }).click()
+  const stored = join(runtime().keptHome, 'repos', key)
+  await expect(item).toContainText(`Repository path: ${stored} (kept by the board)`)
+  await expect(
+    page.getByRole('status').filter({ hasText: `${key} now uses ${stored}.` }),
+  ).toBeVisible()
+  await expectAccessible(page)
+
+  const other = page.getByRole('listitem').filter({ hasText: `${broken} Switch ${broken}` })
+  await other.getByRole('button', { name: `Edit repository path of ${broken}` }).click()
+  await other.getByRole('radio', { name: 'A clone the board keeps' }).check()
+  await other.getByRole('button', { name: 'Save' }).click()
+  const alert = other.getByRole('alert').filter({
+    hasText:
+      'The board could not clone that repository. Check the name, and that this machine can read it.',
+  })
+  await expect(alert).toBeVisible()
+  await expect(alert).toBeFocused()
+  await expectAccessible(page)
+})
+
+test('registering a repository the board cannot clone says so on the GitHub field', async ({
+  page,
+}) => {
+  await page.goto(appUrl('/'))
+  const fields: [string, string][] = [
+    ['Key', randomKey('C')],
+    ['Name', 'Missing'],
+    ['GitHub repository', 'owner/missing'],
+    ['Base branch', 'main'],
+  ]
+  for (const [name, value] of fields)
+    await page.getByRole('textbox', { name, exact: true }).fill(value)
+  await page.getByRole('button', { name: 'Register' }).click()
+  const github = page.getByRole('textbox', { name: 'GitHub repository', exact: true })
+  await expect(github).toBeFocused()
+  await expect(github).toHaveAccessibleDescription(/The board could not clone that repository\./)
   await expectAccessible(page)
 })

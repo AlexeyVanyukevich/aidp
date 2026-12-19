@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { appUrl, expectAccessible, focusedText, runtime, SPEC } from './helpers'
+import { appUrl, chooseOwnClone, expectAccessible, focusedText, runtime, SPEC } from './helpers'
 
 test('a task goes from the board to a pull request, with its steps and costs on the card', async ({
   page,
@@ -9,6 +9,7 @@ test('a task goes from the board to a pull request, with its steps and costs on 
   await expect(page).toHaveTitle('Projects · AI Delivery Platform')
   await expectAccessible(page)
 
+  await chooseOwnClone(page)
   const fields: [string, string][] = [
     ['Key', 'PAY'],
     ['Name', 'Payments'],

@@ -12,6 +12,8 @@ interface Runtime {
   /** A target whose remote refuses every push. */
   stuckPath: string
   draftPath: string
+  /** The server's board home, where a kept clone is made under `repos/<KEY>`. */
+  keptHome: string
   /** The second server, in `hosted` mode on a database of its own. */
   hosted: {
     baseURL: string
@@ -31,6 +33,11 @@ export function runtime(): Runtime {
 }
 
 export const appUrl = (path: string) => `${runtime().baseURL}${path}`
+
+/** Chooses the registration form's "A clone I keep on this machine", which shows the path field. */
+export async function chooseOwnClone(page: Page): Promise<void> {
+  await page.getByRole('radio', { name: 'A clone I keep on this machine' }).check()
+}
 
 /** WCAG 2.2 AA, as the kit's journey rule names it: one list for every scan. */
 export const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']
