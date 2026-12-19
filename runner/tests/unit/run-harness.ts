@@ -531,6 +531,8 @@ export function harness(script: Script) {
         throw new GitError(`git worktree add ${dir} ${branch}`, 'fatal: cannot add')
       gitCalls.push(`add on ${branch}`)
     },
+    // The repositories these runs name are not kept by the board: nothing to clone.
+    ensureClone: async () => {},
     prepareDetachedWorktree: async (repo: string, base: string, dir: string) => {
       if (script.fails === 'link') throw new GitError(`git -C ${repo} fetch origin ${base}`, 'gone')
       if (script.baseMissing === true && !dir.includes('-linked'))

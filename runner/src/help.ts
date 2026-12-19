@@ -177,6 +177,7 @@ export async function prepareHelpCheckout(
       linked: readLinked(runDir),
     }
   }
+  await git.ensureClone(decision)
   let ref = `origin/${decision.base_branch}`
   let fallback = source.source === 'paused_run'
   if (source.source === 'pull_request') {

@@ -28,6 +28,9 @@ export interface HelpWork {
   /** What a decision help works in; null for a question help. */
   decision_work?: {
     repo_path: string
+    /** The board keeps this clone; absent from an older board, meaning false. */
+    repo_kept?: boolean
+    github_repo?: string
     base_branch: string
     links: LinkedProject[]
     checkout:
@@ -128,6 +131,8 @@ export interface LinkedProject {
   name: string
   note: string
   repo_path: string
+  /** The board keeps this clone; absent from an older board, meaning false. */
+  repo_kept?: boolean
   github_repo: string
   base_branch: string
 }
@@ -162,6 +167,8 @@ export interface RunWork {
   project: {
     key: string
     repo_path: string
+    /** The board keeps this clone; absent from an older board, meaning false. */
+    repo_kept?: boolean
     github_repo: string
     base_branch: string
     /**

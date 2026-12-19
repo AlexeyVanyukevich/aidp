@@ -59,6 +59,40 @@ describe('linked checkouts', () => {
     expect(git(['rev-parse', 'HEAD'], zlc.repo)).toBe(head)
   })
 
+  it('AC10: makes a kept link’s missing clone before its checkout, made or restored', async () => {
+    const { zlc, root, ctx, dir, runDir, link, checkout } = setup()
+    const origins = mkdtempSync(join(tmpdir(), 'linked-origins-'))
+    git(['clone', '-q', '--bare', zlc.remote, join(origins, 'owner', 'zellige.git')])
+    const keeping = new Git(realExec, 'gh', undefined, origins)
+    const folder = join(root, 'repos', 'ZLC')
+    const kept = { ...link, repo_path: folder, repo_kept: true }
+
+    await prepareLinked(keeping, [kept], dir, runDir, ctx)
+    expect(existsSync(join(folder, '.git'))).toBe(true)
+    expect(readFileSync(join(checkout, 'src/retry.ts'), 'utf8')).toContain('delays')
+
+    // The clone and the checkout both gone: restoring makes the clone again, then the checkout.
+    rmSync(folder, { recursive: true, force: true })
+    rmSync(checkout, { recursive: true, force: true })
+    await restoreLinked(keeping, runDir)
+    expect(existsSync(join(folder, '.git'))).toBe(true)
+    expect(existsSync(join(checkout, 'src/retry.ts'))).toBe(true)
+  })
+
+  it('AC10: never clones a link that is not kept', async () => {
+    const { root, ctx, dir, runDir, link } = setup()
+    const folder = join(root, 'repos', 'ZLC')
+    const error = await prepareLinked(
+      subject,
+      [{ ...link, repo_path: folder }],
+      dir,
+      runDir,
+      ctx,
+    ).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(GitError)
+    expect(existsSync(folder)).toBe(false)
+  })
+
   it('blocks as a git error, with the command and output, when the fetch fails', async () => {
     const { ctx, dir, runDir, link } = setup()
     const error = await prepareLinked(
