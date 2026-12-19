@@ -1068,7 +1068,7 @@ never holds the lock.
 
 For a kept project a setup or test command's first word is checked in a throwaway detached
 worktree, made in a temporary folder of the server's own from a private ref
-(`refs/aidp/check/<KEY>`, fetched with `git fetch origin +refs/heads/<base>:…`, so the runner's
+(`refs/aidp/check/<random>`, fetched with `git fetch origin +refs/heads/<base>:…`, so the runner's
 `origin/<base>` ref lock is never taken) and removed afterwards with `git worktree remove --force`
 and `git worktree prune`. This runs at registration with a setup command, when a test command is
 added or changed, when a setup command is changed, and on a switch. A kept project whose folder
