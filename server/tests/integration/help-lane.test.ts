@@ -98,6 +98,8 @@ describe('claiming a decision help', () => {
       run: { number: 1, task: { key: 'PAY-1' } },
       decision_work: {
         repo_path: '/repos/PAY',
+        repo_kept: false,
+        github_repo: 'owner/pay',
         base_branch: 'main',
         links: [],
         checkout: row.checkout,

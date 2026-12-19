@@ -239,6 +239,7 @@ describe('POST /api/runner/claim', () => {
         project: {
           key: 'PAY',
           repo_path: '/repos/PAY',
+          repo_kept: false,
           github_repo: 'owner/pay',
           base_branch: 'main',
           test_command: 'npm test',
@@ -1664,6 +1665,7 @@ describe('the links a claim carries', () => {
     name: 'Zellige',
     note: 'the component kit',
     repo_path: '/repos/ZLC',
+    repo_kept: false,
     github_repo: 'owner/zellige',
     base_branch: 'main',
   }
@@ -1713,6 +1715,15 @@ describe('the links a claim carries', () => {
       kind: 'resume',
       run: { kind: 'spec', links: [ZLC] },
     })
+  })
+
+  it('R8: says which clones the board keeps, for the project and for a link', async () => {
+    const { projectId } = await seedQueuedRun(db())
+    await linkTo(projectId)
+    await db().updateTable('projects').set({ repo_kept: true }).execute()
+    const { run } = (await claim()).json().work
+    expect(run.project.repo_kept).toBe(true)
+    expect(run.links).toEqual([{ ...ZLC, repo_kept: true }])
   })
 
   it('hands an empty list when the project links to nothing', async () => {

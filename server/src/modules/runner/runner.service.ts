@@ -53,6 +53,8 @@ export interface RunWork {
   project: {
     key: string
     repo_path: string
+    /** The board keeps this clone: the runner makes it again when its folder is gone. */
+    repo_kept: boolean
     github_repo: string
     base_branch: string
     /**
@@ -68,6 +70,7 @@ export interface RunWork {
     name: string
     note: string
     repo_path: string
+    repo_kept: boolean
     github_repo: string
     base_branch: string
   }[]
@@ -471,6 +474,7 @@ export class RunnerService {
         'tasks.budget_usd',
         'projects.key',
         'projects.repo_path',
+        'projects.repo_kept',
         'projects.github_repo',
         'projects.base_branch',
         'projects.setup_command',
@@ -534,6 +538,7 @@ export class RunnerService {
         'projects.name',
         'project_links.note',
         'projects.repo_path',
+        'projects.repo_kept',
         'projects.github_repo',
         'projects.base_branch',
       ])
@@ -567,6 +572,7 @@ export class RunnerService {
       project: {
         key: row.key,
         repo_path: row.repo_path,
+        repo_kept: row.repo_kept,
         github_repo: row.github_repo,
         base_branch: row.base_branch,
         test_command: row.run_test_command ?? (await chosenCommand(trx, row.task_id)),
