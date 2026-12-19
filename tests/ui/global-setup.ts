@@ -1,5 +1,12 @@
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -539,6 +546,21 @@ function targetRepository(root: string, name: string): string {
   return repo
 }
 
+/** The folder `GIT_CLONE_BASE` names, holding a bare `owner/kept.git` with a commit on `main`. */
+function cloneBase(root: string): string {
+  const base = join(root, 'clones')
+  const remote = join(base, 'owner', 'kept.git')
+  mkdirSync(join(base, 'owner'), { recursive: true })
+  git(['init', '-q', '--bare', '-b', 'main', remote])
+  const work = join(root, 'kept-work')
+  git(['clone', '-q', remote, work])
+  writeFileSync(join(work, 'README.md'), 'kept\n')
+  git(['add', '-A'], work)
+  git(['commit', '-q', '-m', 'initial'], work)
+  git(['push', '-q', 'origin', 'HEAD:main'], work)
+  return base
+}
+
 /** The model the recorded stream names, priced with fixture numbers so the Cost tab has dollars. */
 function fixtureModels(): string[] {
   // The planner's, builder's and verifier's streams, and the spec-writer's.
@@ -610,6 +632,9 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   const root = mkdtempSync(join(tmpdir(), 'board-ui-'))
   const repoPath = targetRepository(root, 'pay')
   const opsPath = targetRepository(root, 'ops')
+  const gitCloneBase = cloneBase(root)
+  const serverHome = join(root, 'server-home')
+  mkdirSync(serverHome)
   const askPath = targetRepository(root, 'ask')
   const flakyPath = targetRepository(root, 'flaky')
   const draftPath = targetRepository(root, 'draft')
@@ -635,6 +660,8 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     PORT: String(PORT),
     LOG_LEVEL: 'warn',
     PR_POLL_MS: '3600000',
+    GIT_CLONE_BASE: gitCloneBase,
+    BOARD_HOME: serverHome,
   }
   const migrate = await runTool('npx', ['tsx', 'server/src/db/migrate.ts'], env)
   if (migrate.status !== 0)
@@ -738,6 +765,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
         CLAUDE_BIN: fakeClaude(),
         GH_BIN: fakeGh(),
         BOARD_HOME: join(root, 'home'),
+        GIT_CLONE_BASE: gitCloneBase,
         CLAIM_WAIT_MS: '1000',
         HEARTBEAT_MS: '1000',
         FAKE_CLAUDE_SCRIPT: scriptPath,
@@ -758,6 +786,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       flakyPath,
       stuckPath,
       draftPath,
+      keptHome: realpathSync.native(serverHome),
       hosted: {
         baseURL: `http://127.0.0.1:${HOSTED_PORT}`,
         key: hostedKey,
