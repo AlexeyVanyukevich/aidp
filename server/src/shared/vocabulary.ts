@@ -24,15 +24,24 @@ export const RUN_STATUSES = [
 export type RunStatus = (typeof RUN_STATUSES)[number]
 
 /** A run's kind: a spec run drafts, a delivery run delivers, a title run suggests a title, a rephrase
- * run suggests a clearer description. */
-export const RUN_KINDS = ['spec', 'delivery', 'title', 'rephrase', 'help'] as const
+ * run suggests a clearer description, an ideas run proposes tasks for a project. */
+export const RUN_KINDS = ['spec', 'delivery', 'title', 'rephrase', 'help', 'ideas'] as const
 export type RunKind = (typeof RUN_KINDS)[number]
 
 export const SUGGESTION_STATUSES = ['pending', 'accepted', 'discarded', 'replaced'] as const
 export type SuggestionStatus = (typeof SUGGESTION_STATUSES)[number]
 
 /** `help` is a read-only helper's session beside a paused run; it is never a run's current phase. */
-export const PHASE_NAMES = ['spec', 'plan', 'build', 'verify', 'title', 'help', 'rephrase'] as const
+export const PHASE_NAMES = [
+  'spec',
+  'plan',
+  'build',
+  'verify',
+  'title',
+  'help',
+  'rephrase',
+  'ideas',
+] as const
 export type PhaseName = (typeof PHASE_NAMES)[number]
 
 /** A paused phase waits for an answer or a Resume; the same session carries on after it. */

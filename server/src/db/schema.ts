@@ -92,7 +92,11 @@ export interface SpecsTable {
 
 export interface RunsTable {
   id: Generated<string>
-  task_id: string
+  /** Null for an ideas run and a project-level help, which have a project instead. */
+  task_id: string | null
+  project_id: ColumnType<string | null, string | null | undefined, string | null>
+  /** An ideas run's focus note from the owner. */
+  ideas_note: ColumnType<string | null, string | null | undefined, string | null>
   kind: RunKind
   /** Its number among the task's runs of the same kind: "Draft 2", "Run 1". */
   number: number
@@ -155,8 +159,9 @@ export type ProposalKind = 'finding' | 'improvement'
 export interface ProposalsTable {
   id: Generated<string>
   run_id: string
-  phase_id: string
-  task_id: string
+  /** Null for an idea, which hangs off a project's ideas run. */
+  phase_id: string | null
+  task_id: string | null
   project_id: string
   number: number
   title: string

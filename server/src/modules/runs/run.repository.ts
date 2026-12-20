@@ -1,4 +1,4 @@
-import { sql, type Kysely } from 'kysely'
+import { sql, type Kysely, type SelectQueryBuilder } from 'kysely'
 import type { Database } from '../../db/schema.js'
 
 export interface PhaseView {
@@ -65,8 +65,20 @@ export class RunRepository {
   constructor(private readonly db: Kysely<Database>) {}
 
   async forTask(taskId: string): Promise<RunView[]> {
-    const runs = await this.db
-      .selectFrom('runs')
+    return this.read((qb) => qb.where('task_id', '=', taskId))
+  }
+
+  /** One run by its id, whether or not it has a task: an ideas run has none. */
+  async byId(runId: string): Promise<RunView | undefined> {
+    return (await this.read((qb) => qb.where('id', '=', runId)))[0]
+  }
+
+  private async read(
+    filter: (
+      qb: SelectQueryBuilder<Database, 'runs', object>,
+    ) => SelectQueryBuilder<Database, 'runs', object>,
+  ): Promise<RunView[]> {
+    const runs = await filter(this.db.selectFrom('runs'))
       .select([
         'id',
         'kind',
@@ -84,7 +96,6 @@ export class RunRepository {
         'ended_at',
         'number',
       ])
-      .where('task_id', '=', taskId)
       .orderBy('created_at', 'desc')
       .execute()
     if (runs.length === 0) return []
@@ -135,7 +146,7 @@ export class RunRepository {
       .select('task_id')
       .where('id', '=', runId)
       .executeTakeFirst()
-    return row?.task_id
+    return row?.task_id ?? undefined
   }
 
   async events(
@@ -201,10 +212,11 @@ export class RunRepository {
             .groupBy(['run_id', 'name'])
             .execute()
     return new Map(
-      runs.map((run) => {
+      runs.flatMap((run) => {
+        if (run.task_id === null) return []
         const attempt =
           attempts.find((a) => a.run_id === run.id && a.name === run.current_phase)?.attempt ?? null
-        return [run.task_id, { phase: run.current_phase, attempt, pr_url: run.pr_url }]
+        return [[run.task_id, { phase: run.current_phase, attempt, pr_url: run.pr_url }] as const]
       }),
     )
   }

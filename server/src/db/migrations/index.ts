@@ -21,6 +21,7 @@ import * as proposalsKind from './019_proposals_kind.js'
 import * as platforms from './020_platforms.js'
 import * as users from './021_users.js'
 import * as repoKept from './022_repo_kept.js'
+import * as ideas from './023_ideas.js'
 
 /**
  * Listed rather than discovered from disk: a file provider imports at runtime, which fails
@@ -50,4 +51,5 @@ export const migrations: Record<string, Migration> = {
   '020_platforms': platforms,
   '021_users': users,
   '022_repo_kept': repoKept,
+  '023_ideas': ideas,
 }

@@ -3,7 +3,7 @@ import { PLATFORMS } from '../../shared/platforms.js'
 import { z } from 'zod'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { Database } from '../../db/schema.js'
-import { publish } from '../../shared/bus.js'
+import { publish, publishIdeasUpdatedForRun } from '../../shared/bus.js'
 import { AppError, ConflictError } from '../../shared/errors.js'
 import type { HelpSubject } from '../../shared/vocabulary.js'
 import {
@@ -36,7 +36,7 @@ import { SpecRepository } from '../specs/spec.repository.js'
 import { acceptedPlanOf, answersOn, planAnswers, planNote } from '../tasks/plan-history.js'
 import { loadPlanHistory, planToKeepFor } from '../tasks/plan-history.queries.js'
 import { foldKey, filterPattern, parseTaskKey } from './board-read.js'
-import { proposalsOf } from '../proposals/proposal.repository.js'
+import { ideasOf, proposalsOf } from '../proposals/proposal.repository.js'
 import { ProposalRefused, ProposalService } from '../proposals/proposal.service.js'
 import {
   BEARING_LIMIT,
@@ -69,13 +69,19 @@ import { checkProofs, foldSavedTests, type SavedTests } from './proof-check.js'
 export interface ToolContext {
   db: Kysely<Database>
   runId: string
-  taskId: string
+  /** Null on an ideas run and a project-level help: they hang off a project. */
+  taskId: string | null
+  /** The run's own project, set when it has no task. */
+  projectId?: string | null
   /** Set for a helper's token: it reaches the helper's tools and no others. */
   helpId?: string | null
   clock: () => Date
   /** Absent means `local`: in `hosted` mode the reading and proposing tools are scoped. */
   authMode?: 'local' | 'hosted'
 }
+
+/** A context whose run has a task: every tool that reads or writes a task's records takes one. */
+type TaskContext = ToolContext & { taskId: string }
 
 /**
  * The ids of the projects that bound the run's tools: in `hosted` mode the run's starter's, unless
@@ -133,7 +139,7 @@ async function runKind(ctx: ToolContext) {
   return run.kind
 }
 
-async function frozenSpec(ctx: ToolContext) {
+async function frozenSpec(ctx: TaskContext) {
   const row = await ctx.db
     .selectFrom('runs')
     .innerJoin('specs', (join) =>
@@ -154,7 +160,7 @@ async function frozenSpec(ctx: ToolContext) {
 }
 
 async function attach(
-  ctx: ToolContext,
+  ctx: TaskContext,
   kind: 'plan' | 'verify_report' | 'build_report',
   body: string,
   data: unknown,
@@ -193,7 +199,7 @@ const PROOF = z
   })
 
 /** The saved build reports of this task's delivery runs up to this run, in save order. */
-async function savedTestsOf(ctx: ToolContext, runNumber: number): Promise<SavedTests[]> {
+async function savedTestsOf(ctx: TaskContext, runNumber: number): Promise<SavedTests[]> {
   const rows = await ctx.db
     .selectFrom('artifacts')
     .innerJoin('phases', 'phases.id', 'artifacts.phase_id')
@@ -261,7 +267,7 @@ const BASE_RUN = z
   .strict()
 
 /** The Bash calls the running phase made, with the output tail the hook kept for each. */
-async function bashCalls(ctx: ToolContext, phaseId: string): Promise<BashCall[]> {
+async function bashCalls(ctx: TaskContext, phaseId: string): Promise<BashCall[]> {
   const rows = await ctx.db
     .selectFrom('events')
     .select('payload')
@@ -281,7 +287,7 @@ async function bashCalls(ctx: ToolContext, phaseId: string): Promise<BashCall[]>
 }
 
 /** The base commits the runner recorded in the phase's phase_start events, in stored order, without duplicates. */
-async function recordedBaseCommits(ctx: ToolContext, phaseId: string): Promise<string[]> {
+async function recordedBaseCommits(ctx: TaskContext, phaseId: string): Promise<string[]> {
   const rows = await ctx.db
     .selectFrom('events')
     .select('payload')
@@ -339,7 +345,7 @@ function refusal(error: unknown) {
 }
 
 /** The run's worktree, or null when it has none. Read before any transaction. */
-async function worktreeOf(ctx: ToolContext): Promise<string | null> {
+async function worktreeOf(ctx: TaskContext): Promise<string | null> {
   const row = await ctx.db
     .selectFrom('runs')
     .select('worktree_path')
@@ -371,7 +377,7 @@ async function lineCountsOf(worktreePath: string, paths: string[]): Promise<Map<
  * What `save_spec` adds to its answer: the cited places that do not hold in the run's worktree.
  * Empty when the run has no worktree yet or every place holds. Advisory: the spec is saved.
  */
-async function citationBlock(ctx: ToolContext, body: string): Promise<string> {
+async function citationBlock(ctx: TaskContext, body: string): Promise<string> {
   const places = findCitations(body)
   if (places.length === 0) return ''
   const worktree = await worktreeOf(ctx)
@@ -389,7 +395,7 @@ async function citationBlock(ctx: ToolContext, body: string): Promise<string> {
 
 /** The siblings of the migration a request names; undefined for any other request. */
 async function siblingsOf(
-  ctx: ToolContext,
+  ctx: TaskContext,
   kind: string | undefined,
   files: string[] | undefined,
 ): Promise<MigrationSiblings | undefined> {
@@ -504,7 +510,7 @@ async function stoppedPhaseRecord(ctx: ToolContext, runId: string, phaseId?: str
   }
 }
 
-async function latestReport(ctx: ToolContext, runId: string) {
+async function latestReport(ctx: TaskContext, runId: string) {
   const report = await ctx.db
     .selectFrom('artifacts')
     .select(['body_md', 'data'])
@@ -525,7 +531,7 @@ interface PreviousAnswer {
 }
 
 /** The owner's answers in a spec run, in the order asked, kept whole up to `ANSWERS_LIMIT` characters. */
-async function writingRunAnswers(ctx: ToolContext, runId: string | null) {
+async function writingRunAnswers(ctx: TaskContext, runId: string | null) {
   if (runId === null) return { answers: [] as PreviousAnswer[], answers_left_out: 0 }
   const rows = await ctx.db
     .selectFrom('approval_requests')
@@ -581,7 +587,7 @@ async function writingRunAnswers(ctx: ToolContext, runId: string | null) {
 }
 
 /** What a review of a redrafted spec reads from before it; null for the first version. */
-async function previousFor(ctx: ToolContext, version: number, body: string, runId: string | null) {
+async function previousFor(ctx: TaskContext, version: number, body: string, runId: string | null) {
   if (version <= 1) return null
   const earlier = await ctx.db
     .selectFrom('specs')
@@ -642,7 +648,7 @@ async function previousFor(ctx: ToolContext, version: number, body: string, runI
  * The next-gate findings of the newest succeeded plan review, retired or not, on the run's newest
  * `plan` request the owner answered with Approve plan. Empty when there is none.
  */
-async function planReviewPoints(ctx: ToolContext, runId: string) {
+async function planReviewPoints(ctx: TaskContext, runId: string) {
   const requests = await ctx.db
     .selectFrom('approval_requests')
     .select(['id', 'answer'])
@@ -677,7 +683,7 @@ async function planReviewPoints(ctx: ToolContext, runId: string) {
 }
 
 /** The run's newest test command, for a pull request help: its flags, or why there is none. */
-async function testOutputOf(ctx: ToolContext, runId: string) {
+async function testOutputOf(ctx: TaskContext, runId: string) {
   const found = await newestTestCommand(ctx.db, runId)
   if (found === null)
     return {
@@ -688,8 +694,44 @@ async function testOutputOf(ctx: ToolContext, runId: string) {
   return { test_output: flags }
 }
 
+/**
+ * What `get_decision` returns for the help of an idea: the idea, its ideas run, the owner's note
+ * and what may be chosen now. There is no task, so no task is named.
+ */
+async function ideaDecisionRecord(ctx: ToolContext, head: HelpHead) {
+  const project = await ctx.db
+    .selectFrom('runs')
+    .innerJoin('projects', 'projects.id', 'runs.project_id')
+    .select(['projects.id', 'projects.key', 'projects.name'])
+    .where('runs.id', '=', ctx.runId)
+    .executeTakeFirstOrThrow()
+  const subject = head.subject
+  const idea =
+    subject !== null && 'proposal_id' in subject
+      ? (await ideasOf(ctx.db, project.id)).find((view) => view.id === subject.proposal_id)
+      : undefined
+  const request =
+    idea === undefined
+      ? undefined
+      : await ctx.db
+          .selectFrom('proposals')
+          .innerJoin('runs', 'runs.id', 'proposals.run_id')
+          .select(['runs.number', 'runs.ideas_note'])
+          .where('proposals.id', '=', idea.id)
+          .executeTakeFirst()
+  return {
+    decision: head.decision,
+    mode: head.mode,
+    subject: head.subject,
+    project: { key: project.key, name: project.name },
+    proposal: idea ?? null,
+    ideas_run: request === undefined ? null : { number: request.number, note: request.ideas_note },
+    offered: idea?.offered ?? [],
+  }
+}
+
 /** What `get_decision` returns (R11). */
-async function decisionRecord(ctx: ToolContext, helpId: string, head: HelpHead) {
+async function decisionRecord(ctx: TaskContext, helpId: string, head: HelpHead) {
   const task = await ctx.db
     .selectFrom('tasks')
     .innerJoin('projects', 'projects.id', 'tasks.project_id')
@@ -910,7 +952,7 @@ async function decisionRecord(ctx: ToolContext, helpId: string, head: HelpHead) 
 }
 
 /** The note the owner gave at the spec gate, on the version the asking run works to; or null. */
-async function approvalNoteFor(ctx: ToolContext, helpId: string): Promise<string | null> {
+async function approvalNoteFor(ctx: TaskContext, helpId: string): Promise<string | null> {
   const row = await ctx.db
     .selectFrom('helps')
     .innerJoin('runs', 'runs.id', 'helps.run_id')
@@ -929,7 +971,7 @@ async function approvalNoteFor(ctx: ToolContext, helpId: string): Promise<string
  * What a review of a re-presented plan reads from before it: the newest earlier `plan` request of
  * the asking run that the owner answered with words, and what changed since. Null on the first.
  */
-async function previousPlanFor(ctx: ToolContext, helpId: string) {
+async function previousPlanFor(ctx: TaskContext, helpId: string) {
   const current = await ctx.db
     .selectFrom('helps')
     .innerJoin('approval_requests', 'approval_requests.id', 'helps.approval_id')
@@ -974,6 +1016,7 @@ async function previousPlanFor(ctx: ToolContext, helpId: string) {
 
 /** The tools of a helper: it reads the task, its question and the asking phase, and saves. */
 function registerHelpTools(server: McpServer, ctx: ToolContext, helpId: string): void {
+  const task: TaskContext | null = ctx.taskId === null ? null : { ...ctx, taskId: ctx.taskId }
   const service = new HelpService(ctx.db, undefined as unknown as Bus, ctx.clock)
   server.registerTool(
     'get_question',
@@ -985,6 +1028,7 @@ function registerHelpTools(server: McpServer, ctx: ToolContext, helpId: string):
       const head = await helpHead(ctx, helpId)
       if (head.decision !== 'question')
         return reply('This help is for a decision, not a question: use get_decision.', true)
+      if (task === null) return reply('This help has no task: use get_decision.', true)
       const { row, asked } = await helpQuestion(ctx, helpId)
       if (head.mode === 'suggest_all')
         return json({
@@ -1012,8 +1056,8 @@ function registerHelpTools(server: McpServer, ctx: ToolContext, helpId: string):
         ...(row.kind === 'plan' ? { plan: row.context_md } : {}),
         ...(head.mode === 'review_plan'
           ? {
-              previous: await previousPlanFor(ctx, helpId),
-              approval_note: await approvalNoteFor(ctx, helpId),
+              previous: await previousPlanFor(task, helpId),
+              approval_note: await approvalNoteFor(task, helpId),
             }
           : {}),
         ...(row.kind === 'questions'
@@ -1040,10 +1084,11 @@ function registerHelpTools(server: McpServer, ctx: ToolContext, helpId: string):
           .where('id', '=', head.subject.proposal_id)
           .executeTakeFirst()
         if (proposal === undefined) return json({ entries: [], earlier_left_out: 0 })
-        return json(await stoppedPhaseRecord(ctx, proposal.run_id, proposal.phase_id))
+        return json(await stoppedPhaseRecord(ctx, proposal.run_id, proposal.phase_id ?? undefined))
       }
       if (head.decision !== 'question')
         return reply('This help has no phase record: use get_decision.', true)
+      if (task === null) return reply('This help has no phase record: use get_decision.', true)
       const { row } = await helpQuestion(ctx, helpId)
       if (row.phase_id === null) return json([])
       const events = await ctx.db
@@ -1078,7 +1123,8 @@ function registerHelpTools(server: McpServer, ctx: ToolContext, helpId: string):
       const head = await helpHead(ctx, helpId)
       if (head.decision === 'question')
         return reply('This help is for a question, not a decision: use get_question.', true)
-      return json(await decisionRecord(ctx, helpId, head))
+      if (task === null) return json(await ideaDecisionRecord(ctx, head))
+      return json(await decisionRecord(task, helpId, head))
     },
   )
 
@@ -1149,17 +1195,28 @@ function registerHelpTools(server: McpServer, ctx: ToolContext, helpId: string):
 }
 
 export function registerBoardTools(server: McpServer, ctx: ToolContext): void {
+  // A run with no task (an ideas run, or the help of an idea) gets no tool that reads a task's
+  // records: get_task, get_spec and every save_* tool need one.
+  const task: TaskContext | null = ctx.taskId === null ? null : { ...ctx, taskId: ctx.taskId }
   if (ctx.helpId != null) {
     registerHelpTools(server, ctx, ctx.helpId)
-    registerReadTools(server, ctx)
+    if (task === null) registerBoardReadingTools(server, ctx)
+    else registerReadTools(server, task)
     return
   }
-  registerReadTools(server, ctx)
-  registerRunTools(server, ctx)
-  registerProposalTools(server, ctx)
+  if (task === null) {
+    registerBoardReadingTools(server, ctx)
+    registerLogStep(server, ctx)
+    registerProposalTools(server, ctx)
+    return
+  }
+  registerReadTools(server, task)
+  registerRunTools(server, task)
+  registerLogStep(server, task)
+  registerProposalTools(server, task)
 }
 
-function registerRunTools(server: McpServer, ctx: ToolContext): void {
+function registerRunTools(server: McpServer, ctx: TaskContext): void {
   server.registerTool(
     'request_approval',
     {
@@ -1521,7 +1578,9 @@ function registerRunTools(server: McpServer, ctx: ToolContext): void {
       return reply('Saved the suggestion.')
     },
   )
+}
 
+function registerLogStep(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     'log_step',
     {
@@ -1558,13 +1617,15 @@ function registerRunTools(server: McpServer, ctx: ToolContext): void {
           }),
         })
         .execute()
-      await publish(ctx.db, { topic: 'run.event', runId: ctx.runId, taskId: ctx.taskId })
+      // A run with no task belongs to a project's page, which reads that project's notice.
+      if (ctx.taskId === null) await publishIdeasUpdatedForRun(ctx.db, ctx.runId)
+      else await publish(ctx.db, { topic: 'run.event', runId: ctx.runId, taskId: ctx.taskId })
       return reply('Logged.')
     },
   )
 }
 
-function registerReadTools(server: McpServer, ctx: ToolContext): void {
+function registerReadTools(server: McpServer, ctx: TaskContext): void {
   registerBoardReadingTools(server, ctx)
   server.registerTool(
     'get_task',
@@ -1623,15 +1684,28 @@ async function unknownProject(ctx: ToolContext, key: string, subject = key) {
 }
 
 const PROPOSING_PHASES = ['spec', 'plan', 'build', 'verify']
+/** An ideas run proposes in its one phase. */
+const IDEAS_PHASES = ['ideas']
 
-/** The projects a run may propose to: its task's own, and the ones that project links to. */
+/**
+ * The projects a run may propose to: its task's own (an ideas run's own project), and the ones
+ * that project links to.
+ */
 async function proposable(ctx: ToolContext) {
-  const own = await ctx.db
-    .selectFrom('tasks')
-    .innerJoin('projects', 'projects.id', 'tasks.project_id')
-    .select(['projects.id', 'projects.key'])
-    .where('tasks.id', '=', ctx.taskId)
-    .executeTakeFirstOrThrow()
+  const own =
+    ctx.taskId === null
+      ? await ctx.db
+          .selectFrom('runs')
+          .innerJoin('projects', 'projects.id', 'runs.project_id')
+          .select(['projects.id', 'projects.key'])
+          .where('runs.id', '=', ctx.runId)
+          .executeTakeFirstOrThrow()
+      : await ctx.db
+          .selectFrom('tasks')
+          .innerJoin('projects', 'projects.id', 'tasks.project_id')
+          .select(['projects.id', 'projects.key'])
+          .where('tasks.id', '=', ctx.taskId)
+          .executeTakeFirstOrThrow()
   const scope = await scopeOf(ctx)
   const linked = (
     await ctx.db
@@ -1652,7 +1726,7 @@ function registerProposalTools(server: McpServer, ctx: ToolContext): void {
     'propose_task',
     {
       description:
-        'Propose a task for a finding or an improvement outside your task. `kind` is required: `finding` for something wrong, a bug noticed on the way or a document that has drifted, or `improvement` for something that is not wrong but could be better, such as a simpler design, a missing capability or a cheaper way to run. Propose only a finding that passes the filing test: it does harm now, and you can show it (a run that failed or was sent back, a decision that went wrong, a command and its output line, or a measured time or amount, named in its Impact), and leaving it costs more over a month than one run to fix it. Propose only an improvement that passes the improvement test: its gain can be shown (a measured time or amount, or a run or decision the change would have altered, named in its Benefit), and the gain over a month is more than one run to make the change. It never creates a task; the owner settles each proposal on the card, by filing it, filing it with your workaround, or dismissing it. `project` is the task’s own project or one in your linked projects. `description_md` of a finding has the labels **Where:**, **Found:**, **Problem:** and **Impact:**; that of an improvement has **Where:**, **Found:**, **Idea:** and **Benefit:**; each at the start of a line. `related` says whether a finding bears on this task. A related finding needs `bearing_md` (how it bears on this task), may carry `workaround_md`, and pauses the run until the owner settles it; build and verify propose unrelated findings only. An improvement is always unrelated: `related` is false in every phase. An unrelated proposal may carry `bearing_md` (why it came up here) and never `workaround_md`. Search with list_tasks and list_proposals first. A run makes at most 10 proposals, findings and improvements together. `platforms` is optional: the platforms the task is specific to, a list of `windows`, `macos` and `ubuntu`; leave it out when the task concerns them all.',
+        'Propose a task for a finding or an improvement outside your task. `kind` is required: `finding` for something wrong, a bug noticed on the way or a document that has drifted, or `improvement` for something that is not wrong but could be better, such as a simpler design, a missing capability or a cheaper way to run. Propose only a finding that passes the filing test: it does harm now, and you can show it (a run that failed or was sent back, a decision that went wrong, a command and its output line, or a measured time or amount, named in its Impact), and leaving it costs more over a month than one run to fix it. Propose only an improvement that passes the improvement test: its gain can be shown (a measured time or amount, or a run or decision the change would have altered, named in its Benefit), and the gain over a month is more than one run to make the change. It never creates a task; the owner settles each proposal on the card (on an ideas run, on the project’s Ideas page), by filing it, filing it with your workaround, or dismissing it. `project` is the task’s own project or one in your linked projects. `description_md` of a finding has the labels **Where:**, **Found:**, **Problem:** and **Impact:**; that of an improvement has **Where:**, **Found:**, **Idea:** and **Benefit:**; each at the start of a line. `related` says whether a finding bears on this task. A related finding needs `bearing_md` (how it bears on this task), may carry `workaround_md`, and pauses the run until the owner settles it; build and verify propose unrelated findings only. An improvement is always unrelated: `related` is false in every phase. An unrelated proposal may carry `bearing_md` (why it came up here) and never `workaround_md`. Search with list_tasks and list_proposals first. A run makes at most 10 proposals, findings and improvements together. `platforms` is optional: the platforms the task is specific to, a list of `windows`, `macos` and `ubuntu`; leave it out when the task concerns them all.',
       inputSchema: {
         project: z.string(),
         title: z.string(),
@@ -1678,9 +1752,10 @@ function registerProposalTools(server: McpServer, ctx: ToolContext): void {
           : reply('This run is already waiting for an answer. End your turn now.', true)
       }
       const kind = await runKind(ctx)
-      if (kind !== 'spec' && kind !== 'delivery')
+      const ideas = ctx.taskId === null
+      if (ideas ? kind !== 'ideas' : kind !== 'spec' && kind !== 'delivery')
         return reply(`A ${kind} run proposes no tasks; nothing was saved.`, true)
-      if (!PROPOSING_PHASES.includes(phase.name))
+      if (!(ideas ? IDEAS_PHASES : PROPOSING_PHASES).includes(phase.name))
         return reply(`The ${phase.name} phase proposes no tasks; nothing was saved.`, true)
       const proposalKind = PROPOSAL_KINDS.find((candidate) => candidate === input.kind)
       if (proposalKind === undefined)
@@ -1688,6 +1763,11 @@ function registerProposalTools(server: McpServer, ctx: ToolContext): void {
       if (proposalKind === 'improvement' && input.related)
         return reply(
           'An improvement is always unrelated: set related to false. A blocker of the task goes through request_approval.',
+          true,
+        )
+      if (input.related && ideas)
+        return reply(
+          'related must be false on an ideas run: an idea pauses nothing, and the owner settles it on the Ideas page.',
           true,
         )
       if (input.related && (phase.name === 'build' || phase.name === 'verify'))
@@ -1732,7 +1812,7 @@ function registerProposalTools(server: McpServer, ctx: ToolContext): void {
       const target = allowed.find((project) => project.key === key)
       if (target === undefined)
         return reply(
-          `${key} is not a project this task may propose to. Allowed: ${allowed.map((p) => p.key).join(', ')}.`,
+          `${key} is not a project this ${ideas ? 'ideas request' : 'task'} may propose to. Allowed: ${allowed.map((p) => p.key).join(', ')}.`,
           true,
         )
       try {
@@ -1765,9 +1845,17 @@ function registerProposalTools(server: McpServer, ctx: ToolContext): void {
     'list_proposals',
     {
       description:
-        'List every proposal of this task’s spec and delivery runs, newest run first, then by number: title, target project, its kind (finding or improvement), the platforms it is specific to, whether it is related, its outcome (null while open) and the task it filed.',
+        'List every proposal of this task’s spec and delivery runs, newest run first, then by number (on an ideas run: every idea of the project, dismissed ones included, newest request first): title, target project, its kind (finding or improvement), the platforms it is specific to, whether it is related, its outcome (null while open) and the task it filed.',
     },
-    async () => json(await proposalsOf(ctx.db, ctx.taskId)),
+    async () => {
+      if (ctx.taskId !== null) return json(await proposalsOf(ctx.db, ctx.taskId))
+      const project = await ctx.db
+        .selectFrom('runs')
+        .select('project_id')
+        .where('id', '=', ctx.runId)
+        .executeTakeFirstOrThrow()
+      return json(project.project_id === null ? [] : await ideasOf(ctx.db, project.project_id))
+    },
   )
 }
 

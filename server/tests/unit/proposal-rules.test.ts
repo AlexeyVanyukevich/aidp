@@ -8,6 +8,7 @@ import {
   labelsError,
   proposedByLine,
   resumeText,
+  runLabel,
   sameTitle,
   settledSummary,
 } from '../../src/modules/proposals/proposal.rules.js'
@@ -189,6 +190,24 @@ describe('texts', () => {
     expect(descriptionLength('x', input)).toBe(
       `x\n\n${proposedByLine({ ...input, outcome: 'workaround' })}`.length,
     )
+  })
+
+  it.each([
+    {
+      name: 'an improvement',
+      proposalKind: 'improvement' as const,
+      text: 'Improvement proposed by an ideas request on ASK, Ideas run 1; filed by the owner.',
+    },
+    {
+      name: 'a finding',
+      proposalKind: 'finding' as const,
+      text: 'Proposed by an ideas request on ASK, Ideas run 1; filed by the owner.',
+    },
+  ])('builds the proposed-by line of $name of an ideas run', ({ proposalKind, text }) => {
+    const input = { taskKey: 'ASK', kind: 'ideas', proposalKind, runNumber: 1, phase: '' }
+    expect(proposedByLine({ ...input, outcome: 'file' })).toBe(text)
+    expect(runLabel('ideas', 3)).toBe('Ideas run 3')
+    expect(descriptionLength('x', input)).toBe(`x\n\n${text}`.length)
   })
 
   it('names the form of each kind in a refusal', () => {

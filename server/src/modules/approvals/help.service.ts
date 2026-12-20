@@ -2,9 +2,14 @@ import { sql, type Kysely, type Transaction } from 'kysely'
 import type { Database } from '../../db/schema.js'
 import { lockProjectOfTask } from '../projects/project.repository.js'
 import { planToKeepFor } from '../tasks/plan-history.queries.js'
-import { openProposalIds, proposalsOf } from '../proposals/proposal.repository.js'
+import {
+  ideasOf,
+  openIdeaIds,
+  openProposalIds,
+  proposalsOf,
+} from '../proposals/proposal.repository.js'
 import type { Bus } from '../../shared/bus.js'
-import { publish } from '../../shared/bus.js'
+import { publish, publishIdeasUpdated, publishIdeasUpdatedForRun } from '../../shared/bus.js'
 import { ConflictError, NotFoundError, ValidationError } from '../../shared/errors.js'
 import { newToken } from '../../shared/tokens.js'
 import type {
@@ -24,6 +29,7 @@ import {
   offered,
   recommendableActions,
   specRead,
+  ideaFacts,
   stands,
   subjectOf,
   type CardDecision,
@@ -120,6 +126,28 @@ export async function projectKeysOf(
     .select(['projects.id', 'projects.key'])
     .where('tasks.id', '=', taskId)
     .executeTakeFirstOrThrow()
+  return projectKeysOfProject(db, own, helpRunId)
+}
+
+/** The same for a run that belongs to a project: an ideas request or an idea's help. */
+export async function projectKeysOfRun(
+  db: Kysely<Database> | Transaction<Database>,
+  runId: string,
+): Promise<{ ownProject: string; linkedProjects: string[] }> {
+  const own = await db
+    .selectFrom('runs')
+    .innerJoin('projects', 'projects.id', 'runs.project_id')
+    .select(['projects.id', 'projects.key'])
+    .where('runs.id', '=', runId)
+    .executeTakeFirstOrThrow()
+  return projectKeysOfProject(db, own, runId)
+}
+
+async function projectKeysOfProject(
+  db: Kysely<Database> | Transaction<Database>,
+  own: { id: string; key: string },
+  helpRunId?: string,
+): Promise<{ ownProject: string; linkedProjects: string[] }> {
   const linked = await db
     .selectFrom('project_links')
     .innerJoin('projects', 'projects.id', 'project_links.linked_project_id')
@@ -186,7 +214,11 @@ export interface HelpWork {
     id: string
     number: number
     worktree_path: string | null
-    task: { id: string; key: string; title: string; budget_usd: number | null }
+    /** Null for the help of an idea, which belongs to a project and its ideas run. */
+    task: { id: string; key: string; title: string; budget_usd: number | null } | null
+    project: { key: string; name: string }
+    /** The ideas run an idea's help is about; null for a task's help. */
+    ideas_run: { number: number } | null
   }
 }
 
@@ -289,6 +321,44 @@ export async function settleHelps(
     .execute()
   if (helps.length === 0) return
   const facts = await readSubjectFacts(db, taskId)
+  if (await retireHelps(db, helps, facts, now)) await publish(db, { topic: 'help.updated', taskId })
+}
+
+/**
+ * The same for a project's idea helps, called in the transaction of every settle of an idea: a
+ * help whose idea is no longer open is stopped, or retired when it had succeeded.
+ */
+export async function settleProjectHelps(
+  db: Transaction<Database>,
+  projectId: string,
+  now: Date,
+): Promise<void> {
+  const helps = await db
+    .selectFrom('helps')
+    .innerJoin('runs', 'runs.id', 'helps.run_id')
+    .select(['helps.id', 'helps.run_id', 'helps.decision', 'helps.subject', 'helps.status'])
+    .where('runs.project_id', '=', projectId)
+    .where('helps.decision', '=', 'proposal')
+    .where('helps.status', 'in', ['queued', 'running', 'succeeded'])
+    .where('helps.retired_at', 'is', null)
+    .execute()
+  if (helps.length === 0) return
+  const facts = ideaFacts(await openIdeaIds(db, projectId))
+  if (await retireHelps(db, helps, facts, now)) await publishIdeasUpdated(db, projectId)
+}
+
+async function retireHelps(
+  db: Transaction<Database>,
+  helps: {
+    id: string
+    run_id: string
+    decision: string
+    subject: HelpSubject | null
+    status: HelpStatus
+  }[],
+  facts: SubjectFacts,
+  now: Date,
+): Promise<boolean> {
   let changed = false
   for (const help of helps) {
     if (stands(help.decision as CardDecision, help.subject as HelpSubject, facts)) continue
@@ -316,7 +386,7 @@ export async function settleHelps(
       .where('status', 'in', ['queued', 'running'])
       .execute()
   }
-  if (changed) await publish(db, { topic: 'help.updated', taskId })
+  return changed
 }
 
 const COLUMNS = [
@@ -435,7 +505,7 @@ export class HelpService {
           'approval_requests.recommendation',
           'approval_requests.questions',
           'approval_requests.status',
-          'runs.task_id',
+          'tasks.id as task_id',
           'runs.block',
           'tasks.state as task_state',
           'projects.batch_suggest',
@@ -596,6 +666,46 @@ export class HelpService {
   }
 
   /**
+   * A project's idea helps worth showing: for each idea, the latest help, and the latest
+   * succeeded one when the latest is not that. A help that is retired, or whose idea is no
+   * longer open, is left out.
+   */
+  async forProject(projectId: string, ownProject: string): Promise<HelpView[]> {
+    const all = (await this.db
+      .selectFrom('helps')
+      .innerJoin('runs', 'runs.id', 'helps.run_id')
+      .select([...COLUMNS, 'helps.retired_at'])
+      .where('runs.project_id', '=', projectId)
+      .where('helps.decision', '=', 'proposal')
+      .where('helps.status', '!=', 'stopped')
+      .orderBy('helps.created_at', 'desc')
+      .execute()) as (HelpView & { retired_at: Date | null })[]
+    if (all.length === 0) return []
+    const facts = ideaFacts(await openIdeaIds(this.db, projectId))
+    const rows = all.filter(
+      (help) => help.retired_at === null && stands('proposal', help.subject as HelpSubject, facts),
+    )
+    const keep = new Set<string>()
+    const seenLatest = new Set<string>()
+    const seenDone = new Set<string>()
+    for (const help of rows) {
+      const key = `${(help.subject as { proposal_id?: string } | null)?.proposal_id ?? ''}/${help.mode}`
+      if (!seenLatest.has(key)) {
+        seenLatest.add(key)
+        keep.add(help.id)
+      }
+      if (help.status === 'succeeded' && !seenDone.has(key)) {
+        seenDone.add(key)
+        keep.add(help.id)
+      }
+    }
+    const shown = rows
+      .filter((help) => keep.has(help.id))
+      .map(({ retired_at: _retired, ...help }) => help)
+    return withOnBoard(this.db, ownProject, shown)
+  }
+
+  /**
    * Asks for a decision help (R4): with the task row locked, checks the decision is offered,
    * then queues a help run and its help. A second press while one is in flight answers with it.
    */
@@ -693,6 +803,103 @@ export class HelpService {
     })
   }
 
+  /**
+   * Asks for help with an idea: the idea's row is locked, then its project, then a help run of
+   * the project and its help are queued. A second press while one is in flight answers with it.
+   * An unknown, settled or foreign idea is not offered.
+   */
+  async createForIdea(
+    projectId: string,
+    proposalId: string,
+    mode: string,
+    startedBy: string | null = null,
+  ): Promise<HelpView> {
+    const modes: readonly string[] = DECISION_MODES.proposal
+    if (!modes.includes(mode)) throw new ValidationError('Unknown mode', { field: 'mode' })
+    return this.db.transaction().execute(async (trx) => {
+      const idea = await trx
+        .selectFrom('proposals')
+        .innerJoin('runs', 'runs.id', 'proposals.run_id')
+        .select(['proposals.id', 'proposals.outcome'])
+        .where('proposals.id', '=', proposalId)
+        .where('runs.project_id', '=', projectId)
+        .where('runs.kind', '=', 'ideas')
+        .executeTakeFirst()
+      const notOffered = () =>
+        new ConflictError('Help with this idea is not offered now', { reason: 'not_offered' })
+      if (idea === undefined || idea.outcome !== null) throw notOffered()
+      await trx
+        .selectFrom('proposals')
+        .select('id')
+        .where('id', '=', proposalId)
+        .forUpdate()
+        .execute()
+      await trx
+        .selectFrom('projects')
+        .select('id')
+        .where('id', '=', projectId)
+        .forNoKeyUpdate()
+        .execute()
+      const facts = ideaFacts(await openIdeaIds(trx, projectId))
+      if (!offered('proposal', facts) || !facts.openProposals.includes(proposalId))
+        throw notOffered()
+      const busy = await trx
+        .selectFrom('helps')
+        .innerJoin('runs', 'runs.id', 'helps.run_id')
+        .select(COLUMNS)
+        .where('runs.project_id', '=', projectId)
+        .where('helps.decision', '=', 'proposal')
+        .where('helps.mode', '=', mode as HelpMode)
+        .where('helps.status', 'in', ['queued', 'running'])
+        .where(sql<boolean>`helps.subject->>'proposal_id' = ${proposalId}`)
+        .executeTakeFirst()
+      if (busy !== undefined) return busy as HelpView
+      const last = await trx
+        .selectFrom('runs')
+        .select((eb) => eb.fn.max('number').as('n'))
+        .where('project_id', '=', projectId)
+        .where('kind', '=', 'help')
+        .executeTakeFirst()
+      const run = await trx
+        .insertInto('runs')
+        .values({
+          task_id: null,
+          project_id: projectId,
+          kind: 'help',
+          number: (last?.n ?? 0) + 1,
+          status: 'queued',
+          queued_at: null,
+          started_by: startedBy,
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow()
+      const created = await trx
+        .insertInto('helps')
+        .values({
+          run_id: run.id,
+          approval_id: null,
+          decision: 'proposal',
+          subject: JSON.stringify(subjectOf('proposal', facts, proposalId)),
+          question_index: null,
+          mode: mode as HelpMode,
+          status: 'queued',
+          result: null,
+          reason: null,
+          phase_id: null,
+          runner_id: null,
+          started_at: null,
+          ended_at: null,
+          last_heartbeat_at: null,
+          created_at: this.clock(),
+        })
+        .returning(COLUMNS)
+        .executeTakeFirstOrThrow()
+      await publish(trx, { topic: 'help.queued', taskId: null })
+      await publishIdeasUpdated(trx, projectId)
+      return created as HelpView
+    })
+  }
+
   /** Takes the oldest queued help, waiting up to `waitMs` for one. */
   async claim(runnerId: string, waitMs: number): Promise<HelpWork | null> {
     const first = await this.tryClaim(runnerId)
@@ -734,8 +941,10 @@ export class HelpService {
         .executeTakeFirstOrThrow()
       const row = await trx
         .selectFrom('runs')
-        .innerJoin('tasks', 'tasks.id', 'runs.task_id')
-        .innerJoin('projects', 'projects.id', 'tasks.project_id')
+        .leftJoin('tasks', 'tasks.id', 'runs.task_id')
+        .innerJoin('projects', (join) =>
+          join.on(sql<boolean>`projects.id = coalesce(tasks.project_id, runs.project_id)`),
+        )
         .select([
           'runs.id',
           'runs.number',
@@ -745,6 +954,7 @@ export class HelpService {
           'tasks.title',
           'tasks.budget_usd',
           'projects.key',
+          'projects.name as project_name',
           'projects.id as project_id',
           'projects.repo_path',
           'projects.repo_kept',
@@ -753,8 +963,19 @@ export class HelpService {
         ])
         .where('runs.id', '=', help.run_id)
         .executeTakeFirstOrThrow()
-      await publish(trx, { topic: 'help.updated', taskId: row.task_id })
-      const taskKey = `${row.key}-${row.task_number}`
+      if (row.task_id === null) await publishIdeasUpdated(trx, row.project_id)
+      else await publish(trx, { topic: 'help.updated', taskId: row.task_id })
+      // An idea's help has no task: its checkouts are named for its project.
+      const taskKey = row.task_id === null ? row.key : `${row.key}-${row.task_number}`
+      const ideasRun =
+        row.task_id === null && help.subject !== null && 'proposal_id' in help.subject
+          ? await trx
+              .selectFrom('proposals')
+              .innerJoin('runs', 'runs.id', 'proposals.run_id')
+              .select('runs.number')
+              .where('proposals.id', '=', help.subject.proposal_id)
+              .executeTakeFirst()
+          : undefined
       const decisionWork =
         help.decision === 'question'
           ? null
@@ -782,12 +1003,17 @@ export class HelpService {
           id: row.id,
           number: row.number,
           worktree_path: row.worktree_path,
-          task: {
-            id: row.task_id,
-            key: `${row.key}-${row.task_number}`,
-            title: row.title,
-            budget_usd: row.budget_usd === null ? null : Number(row.budget_usd),
-          },
+          task:
+            row.task_id === null
+              ? null
+              : {
+                  id: row.task_id,
+                  key: `${row.key}-${row.task_number}`,
+                  title: row.title ?? '',
+                  budget_usd: row.budget_usd === null ? null : Number(row.budget_usd),
+                },
+          project: { key: row.key, name: row.project_name },
+          ideas_run: ideasRun === undefined ? null : { number: ideasRun.number },
         },
       }
     })
@@ -797,7 +1023,7 @@ export class HelpService {
   private async decisionWork(
     trx: Transaction<Database>,
     from: {
-      taskId: string
+      taskId: string | null
       taskKey: string
       projectId: string
       repoPath: string
@@ -1052,7 +1278,7 @@ export class HelpService {
         const planFindings = checkDecisionResult('review_plan', input, {
           recommendable: [],
           checkedAgainst: 'approved_spec',
-          ...(await projectKeysOf(trx, own.task_id, help.run_id)),
+          ...(await projectKeysOf(trx, own.task_id as string, help.run_id)),
         })
         if (planFindings.length > 0)
           return {
@@ -1115,11 +1341,24 @@ export class HelpService {
       mode: HelpMode
       decision: HelpDecision
       subject: HelpSubject | null
-      task_id: string
+      task_id: string | null
     },
     input: DecisionResultInput,
   ): Promise<{ ok: true } | { error: string }> {
-    const facts = await readSubjectFacts(trx, help.task_id)
+    const projectId =
+      help.task_id === null
+        ? (
+            await trx
+              .selectFrom('runs')
+              .select('project_id')
+              .where('id', '=', help.run_id)
+              .executeTakeFirstOrThrow()
+          ).project_id
+        : null
+    const facts =
+      help.task_id === null
+        ? ideaFacts(projectId === null ? [] : await openIdeaIds(trx, projectId))
+        : await readSubjectFacts(trx, help.task_id)
     const now = this.clock()
     if (help.subject === null || !stands(help.decision as CardDecision, help.subject, facts)) {
       if (help.status === 'running') {
@@ -1129,7 +1368,7 @@ export class HelpService {
           .where('id', '=', help.id)
           .execute()
         await endHelpRun(trx, help.run_id, 'cancelled', null, now)
-        await publish(trx, { topic: 'help.updated', taskId: help.task_id })
+        await this.announce(trx, help.run_id)
       }
       return { error: 'This decision is no longer offered; nothing was saved. End your turn now.' }
     }
@@ -1137,15 +1376,25 @@ export class HelpService {
       return { error: `This help is ${help.status}; nothing was saved. End your turn now.` }
     const mode = help.mode as DecisionResultMode
     const subject = help.subject
+    const views =
+      mode === 'advise' && 'proposal_id' in subject
+        ? help.task_id === null
+          ? projectId === null
+            ? []
+            : await ideasOf(trx, projectId)
+          : await proposalsOf(trx, help.task_id)
+        : []
     const proposal =
       mode === 'advise' && 'proposal_id' in subject
-        ? (await proposalsOf(trx, help.task_id)).find((view) => view.id === subject.proposal_id)
+        ? views.find((view) => view.id === subject.proposal_id)
         : undefined
     const findings = checkDecisionResult(mode, input, {
       planToKeep: facts.planToKeep,
       recommendable: recommendableActions(facts),
       checkedAgainst: specRead(facts).checkedAgainst,
-      ...(await projectKeysOf(trx, help.task_id, help.run_id)),
+      ...(help.task_id === null
+        ? await projectKeysOfRun(trx, help.run_id)
+        : await projectKeysOf(trx, help.task_id, help.run_id)),
       ...(proposal === undefined ? {} : { offeredVariants: proposal.offered }),
     })
     if (findings.length > 0)
@@ -1171,7 +1420,7 @@ export class HelpService {
       .where('id', '=', help.id)
       .execute()
     await endHelpRun(trx, help.run_id, 'succeeded', null, now)
-    await publish(trx, { topic: 'help.updated', taskId: help.task_id })
+    await this.announce(trx, help.run_id)
     return { ok: true as const }
   }
 
@@ -1181,6 +1430,7 @@ export class HelpService {
       .select('task_id')
       .where('id', '=', runId)
       .executeTakeFirstOrThrow()
-    await publish(trx, { topic: 'help.updated', taskId: run.task_id })
+    if (run.task_id === null) await publishIdeasUpdatedForRun(trx, runId)
+    else await publish(trx, { topic: 'help.updated', taskId: run.task_id })
   }
 }

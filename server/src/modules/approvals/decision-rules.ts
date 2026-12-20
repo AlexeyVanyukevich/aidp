@@ -129,6 +129,28 @@ export interface SubjectFacts extends DecisionFacts {
   runBlock: BlockCause | null
 }
 
+/**
+ * The facts of an idea, which has no task: only the open ideas of its project are read, as a
+ * task's open proposals are, so the `proposal` decision stands while its idea is open.
+ */
+export function ideaFacts(openIdeas: readonly string[]): SubjectFacts {
+  return {
+    taskState: 'backlog',
+    blockCause: null,
+    blockStage: null,
+    planToKeep: false,
+    checkpoint: false,
+    approvalCurrent: false,
+    openProposals: openIdeas,
+    hasPullRequest: false,
+    latestSpecVersion: null,
+    approvedSpecVersion: null,
+    latestRunId: null,
+    latestDeliveryRunId: null,
+    runBlock: null,
+  }
+}
+
 /** The subject the facts give a decision now. */
 export function subjectOf(
   decision: CardDecision,

@@ -9,8 +9,10 @@ export type BoardMessage =
   | { topic: 'approval.requested'; taskId: string }
   | { topic: 'approval.answered'; taskId: string }
   /** A help was asked for, or its state changed: the runner claims, the card refreshes. */
-  | { topic: 'help.queued'; taskId: string }
+  | { topic: 'help.queued'; taskId: string | null }
   | { topic: 'help.updated'; taskId: string }
+  /** A project's ideas request, an idea or an idea's help changed. */
+  | { topic: 'ideas.updated'; key: string }
   /** A project's test commands changed. */
   | { topic: 'project.updated'; key: string }
   /** Sent in-process after the listening connection comes back: notices meanwhile are lost. */
@@ -51,7 +53,34 @@ export async function publishSlotChange(
     .where('runs.queued_at', 'is not', null)
     .where('runs.kind', 'in', ['spec', 'delivery'])
     .execute()
-  for (const row of waiting) await publish(trx, { topic: 'task.updated', taskId: row.task_id })
+  for (const row of waiting)
+    if (row.task_id !== null) await publish(trx, { topic: 'task.updated', taskId: row.task_id })
+}
+
+/** Tells a project's Ideas page that something on it changed; delivered at commit like any notice. */
+export async function publishIdeasUpdated(
+  db: Kysely<Database> | Transaction<Database>,
+  projectId: string,
+): Promise<void> {
+  const project = await db
+    .selectFrom('projects')
+    .select('key')
+    .where('id', '=', projectId)
+    .executeTakeFirst()
+  if (project !== undefined) await publish(db, { topic: 'ideas.updated', key: project.key })
+}
+
+/** The same, for the project a run with no task belongs to. */
+export async function publishIdeasUpdatedForRun(
+  db: Kysely<Database> | Transaction<Database>,
+  runId: string,
+): Promise<void> {
+  const run = await db
+    .selectFrom('runs')
+    .select('project_id')
+    .where('id', '=', runId)
+    .executeTakeFirst()
+  if (run?.project_id != null) await publishIdeasUpdated(db, run.project_id)
 }
 
 export interface BusOptions {

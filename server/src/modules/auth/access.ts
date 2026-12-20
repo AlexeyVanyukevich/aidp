@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
-import type { Kysely } from 'kysely'
+import { sql, type Kysely } from 'kysely'
 import type { Database, MemberRole } from '../../db/schema.js'
 import { NotFoundError } from '../../shared/errors.js'
 
@@ -61,13 +61,16 @@ export async function projectOf(
       )?.project_id
     case 'run':
       return (
-        await db
-          .selectFrom('runs')
-          .innerJoin('tasks', 'tasks.id', 'runs.task_id')
-          .select('tasks.project_id')
-          .where('runs.id', '=', value)
-          .executeTakeFirst()
-      )?.project_id
+        (
+          await db
+            .selectFrom('runs')
+            .leftJoin('tasks', 'tasks.id', 'runs.task_id')
+            // A run with no task (an ideas run) belongs to its own project.
+            .select(sql<string>`coalesce(tasks.project_id, runs.project_id)`.as('project_id'))
+            .where('runs.id', '=', value)
+            .executeTakeFirst()
+        )?.project_id
+      )
     case 'spec':
       return (
         await db

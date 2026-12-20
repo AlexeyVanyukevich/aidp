@@ -2,7 +2,7 @@ import { chosenCommand } from './chosen-command.js'
 import { sql, type Kysely, type Transaction } from 'kysely'
 import type { Database } from '../../db/schema.js'
 import type { Bus } from '../../shared/bus.js'
-import { publish, publishSlotChange } from '../../shared/bus.js'
+import { publish, publishIdeasUpdatedForRun, publishSlotChange } from '../../shared/bus.js'
 import { ConflictError, UnauthorizedError } from '../../shared/errors.js'
 import { hashToken, newToken } from '../../shared/tokens.js'
 import {
@@ -122,6 +122,8 @@ const START_STATES: Record<RunKind, readonly TaskState[]> = {
   rephrase: ['backlog', 'spec_review'],
   // A help run is never claimed as a run; its help is claimed on the help lane.
   help: [],
+  // An ideas run belongs to a project and is claimed on its own routes, never by the main claim.
+  ideas: [],
 }
 
 /**
@@ -204,7 +206,13 @@ export class RunnerService {
           .selectFrom('runs')
           .select(['id', 'task_id', 'kind', 'pending', 'resume_message'])
           .where('queued_at', 'is not', null)
-          .where('kind', 'in', [...kinds])
+          // A run with no task (an ideas run) is claimed on its own routes, never here.
+          .where('task_id', 'is not', null)
+          .where(
+            'kind',
+            'in',
+            kinds.filter((kind) => kind !== 'ideas' && kind !== 'help'),
+          )
           .where(
             sql<boolean>`(
             runs.pending = 'cleanup' or runs.kind not in ('spec', 'delivery') or not exists (
@@ -221,7 +229,8 @@ export class RunnerService {
           .forUpdate()
           .skipLocked()
           .executeTakeFirst()
-        if (run === undefined) return 'none' as const
+        if (run === undefined || run.task_id === null) return 'none' as const
+        const taskId = run.task_id
         const now = this.clock()
 
         if (run.pending === 'cleanup') {
@@ -245,7 +254,7 @@ export class RunnerService {
           const owner = await trx
             .selectFrom('tasks')
             .select('project_id')
-            .where('id', '=', run.task_id)
+            .where('id', '=', taskId)
             .executeTakeFirstOrThrow()
           await sql`select pg_advisory_xact_lock(hashtextextended(${owner.project_id}::text, 0))`.execute(
             trx,
@@ -271,7 +280,7 @@ export class RunnerService {
         if (run.pending === 'resume') {
           // The answer or the Resume already moved the card to Running.
           await trx.updateTable('runs').set(claimedRun).where('id', '=', run.id).execute()
-          await publishSlotChange(trx, run.task_id, { wake: null })
+          await publishSlotChange(trx, taskId, { wake: null })
           return {
             kind: 'resume' as const,
             run: await this.work(trx, run.id),
@@ -284,7 +293,7 @@ export class RunnerService {
         const task = await trx
           .selectFrom('tasks')
           .select('state')
-          .where('id', '=', run.task_id)
+          .where('id', '=', taskId)
           .forUpdate()
           .executeTakeFirstOrThrow()
         // A draft's card is already in Spec draft: claiming it moves nothing (slice 3 spec, §4).
@@ -296,16 +305,16 @@ export class RunnerService {
             .execute()
           return 'skipped' as const
         }
-        if (run.kind === 'delivery') await moveTask(trx, run.task_id, 'claim')
+        if (run.kind === 'delivery') await moveTask(trx, taskId, 'claim')
         // Fixed at the first claim: a later choice, edit or default change does not reach it.
         const fixed =
-          run.kind === 'delivery' ? { test_command: await chosenCommand(trx, run.task_id) } : {}
+          run.kind === 'delivery' ? { test_command: await chosenCommand(trx, taskId) } : {}
         await trx
           .updateTable('runs')
           .set({ ...claimedRun, ...fixed, started_at: now })
           .where('id', '=', run.id)
           .execute()
-        await publishSlotChange(trx, run.task_id, { wake: null })
+        await publishSlotChange(trx, taskId, { wake: null })
         const work = await this.work(trx, run.id)
         if (work.continues === null) return { kind: 'start' as const, run: work }
         return { kind: 'start' as const, run: work, ...(await this.inheritedFor(trx, run.id)) }
@@ -671,7 +680,7 @@ export class RunnerService {
 
   /** One transaction: a malformed event refuses the whole batch, so a replay is all or nothing. */
   async ingest(
-    context: { runId: string; taskId: string; helpId?: string | null },
+    context: { runId: string; taskId: string | null; helpId?: string | null },
     events: RunnerEvent[],
   ): Promise<{ accepted: number }> {
     if (events.some((event) => event.run_id !== context.runId)) throw new UnauthorizedError()
@@ -707,8 +716,12 @@ export class RunnerService {
         const effect = effects[index]
         if (effect !== undefined) await this.apply(trx, context, effect)
       }
-      if (accepted > 0)
-        await publish(trx, { topic: 'run.event', runId: context.runId, taskId: context.taskId })
+      if (accepted > 0) {
+        // A run with no task belongs to no card: its page reads the project's notice instead.
+        if (context.taskId === null) await publishIdeasUpdatedForRun(trx, context.runId)
+        else
+          await publish(trx, { topic: 'run.event', runId: context.runId, taskId: context.taskId })
+      }
       return { accepted }
     })
   }
@@ -749,7 +762,7 @@ export class RunnerService {
       .select('task_id')
       .where('id', '=', runId)
       .executeTakeFirstOrThrow()
-    await publish(trx, { topic: 'task.updated', taskId: run.task_id })
+    if (run.task_id !== null) await publish(trx, { topic: 'task.updated', taskId: run.task_id })
   }
 
   /**
@@ -789,7 +802,38 @@ export class RunnerService {
       .where('id', '=', runId)
       .where('status', '=', 'running')
       .execute()
-    await publish(trx, { topic: 'task.updated', taskId: run.task_id })
+    if (run.task_id !== null) await publish(trx, { topic: 'task.updated', taskId: run.task_id })
+  }
+
+  /**
+   * An ideas run ends alone: it has no card. A `suggested` end succeeds the run; a failure keeps
+   * its reason, and a run already ended (the sweeper lost it) changes nothing. A failed run never
+   * keeps `queued_at`, so it is never claimed again.
+   */
+  private async endIdeasRun(
+    trx: Transaction<Database>,
+    runId: string,
+    effect: Extract<Effect, { kind: 'run_end' }>,
+  ): Promise<void> {
+    const status =
+      effect.outcome === 'cancelled'
+        ? 'cancelled'
+        : effect.outcome === 'suggested'
+          ? 'succeeded'
+          : 'failed'
+    await trx
+      .updateTable('runs')
+      .set({
+        status,
+        ended_at: effect.at,
+        failure_reason: effect.reason,
+        queued_at: null,
+        worktree_path: effect.worktreePath,
+      })
+      .where('id', '=', runId)
+      .where('status', '=', 'running')
+      .execute()
+    await publishIdeasUpdatedForRun(trx, runId)
   }
 
   /** A spec or delivery run stopped being `running`: its project's waiting claims may take. */
@@ -814,9 +858,10 @@ export class RunnerService {
 
   private async apply(
     trx: Transaction<Database>,
-    context: { runId: string; taskId: string; helpId?: string | null },
+    context: { runId: string; taskId: string | null; helpId?: string | null },
     effect: Effect,
   ): Promise<void> {
+    const taskId = context.taskId
     switch (effect.kind) {
       case 'phase_start':
         await trx
@@ -888,7 +933,7 @@ export class RunnerService {
           .execute()
         return
       case 'block': {
-        if (context.helpId != null) return
+        if (context.helpId != null || taskId === null) return
         await trx
           .updateTable('runs')
           .set({ status: 'blocked', block: JSON.stringify(this.withResumeTime(effect.block)) })
@@ -904,22 +949,22 @@ export class RunnerService {
         const task = await trx
           .selectFrom('tasks')
           .select('state')
-          .where('id', '=', context.taskId)
+          .where('id', '=', taskId)
           .executeTakeFirstOrThrow()
         // A card the owner already moved — a Cancel — stays where it is.
         if (task.state === 'running' || task.state === 'spec_draft')
-          await moveTask(trx, context.taskId, 'block')
-        await this.freeSlot(trx, context.runId, context.taskId)
+          await moveTask(trx, taskId, 'block')
+        await this.freeSlot(trx, context.runId, taskId)
         return
       }
       case 'plan_approval':
-        if (context.helpId != null) return
+        if (context.helpId != null || taskId === null) return
         await openApproval(
           trx,
           {
             id: effect.approvalId,
             runId: context.runId,
-            taskId: context.taskId,
+            taskId: taskId,
             phaseId: effect.phaseId,
             kind: 'plan',
             question: effect.question,
@@ -937,6 +982,12 @@ export class RunnerService {
           .select('kind')
           .where('id', '=', context.runId)
           .executeTakeFirstOrThrow()
+        if (kind.kind === 'ideas') {
+          await this.endIdeasRun(trx, context.runId, effect)
+          return
+        }
+        // Every other kind of run has a card.
+        if (taskId === null) return
         if (kind.kind === 'title') {
           await this.endTitleRun(trx, context.runId, effect)
           return
@@ -983,27 +1034,27 @@ export class RunnerService {
             })
             .execute()
         }
-        await this.freeSlot(trx, context.runId, context.taskId)
+        await this.freeSlot(trx, context.runId, taskId)
         const task = await trx
           .selectFrom('tasks')
           .select('state')
-          .where('id', '=', context.taskId)
+          .where('id', '=', taskId)
           .executeTakeFirstOrThrow()
         // A run the owner cancelled has already moved its card; its own report moves nothing.
         if (task.state === 'spec_draft') {
           await moveTask(
             trx,
-            context.taskId,
+            taskId,
             outcome === 'drafted' ? 'finish_draft' : 'drop_draft',
-            await moveFacts(trx, context.taskId),
+            await moveFacts(trx, taskId),
           )
           return
         }
         if (task.state !== 'running') return
-        const facts = await moveFacts(trx, context.taskId)
+        const facts = await moveFacts(trx, taskId)
         await moveTask(
           trx,
-          context.taskId,
+          taskId,
           outcome === 'review' ? 'finish_review' : 'fail',
           effect.prState === undefined ? facts : { ...facts, prClosed: true },
         )
