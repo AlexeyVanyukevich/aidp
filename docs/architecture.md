@@ -2204,7 +2204,12 @@ from the current `origin/<base>`, and Build and Verify meet any drift as in any 
 
 **Out-of-plan edits.** In Build the guard refuses a file outside the run's allowed list and tells
 the builder to ask with `request_approval` kind `out_of_plan`. Allowing the change adds the files
-to the allowed list for the rest of the run. The guard checks a path against the run's worktree,
+to the allowed list for the rest of the run. An answer in words with no option is accepted but allows
+nothing, for `out_of_plan` and `migration` alike: its resume message says that no file was allowed
+(or the migration was not approved) and that the words are not permission, repeats the words, and
+tells the builder to change only what it may already change or to ask again (for a migration with an
+earlier approved version, to put that version back); the Approvals form's words hint says the same
+until an option is chosen. The guard checks a path against the run's worktree,
 taken from `BOARD_WORKTREE` (set by the runner in every phase process) and resolved with
 `realpathSync.native`, whatever directory the last `Bash` call ended in; the hook input's `cwd`
 only resolves a relative tool path. It compares the path in its canonical form, so a path

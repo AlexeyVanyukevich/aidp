@@ -347,7 +347,9 @@ export function resumeMessage(
         return withText(`The owner allowed changes to: ${allowedCode(files)}.`, answer.text)
       if (chosen?.id === 'refuse')
         return withText(`The owner kept to the plan. Do not change: ${code(files)}.`, answer.text)
-      return withText(`The owner answered your request to change ${code(files)}:`, answer.text)
+      return blank(answer.text)
+        ? `The owner chose no option for your request to change ${code(files)}, so no file was allowed.`
+        : `The owner answered your request to change ${code(files)} in words and chose no option, so no file was allowed and the words are not permission.\n\n${answer.text?.trim()}\n\nChange only the files you may already change, or call request_approval with kind out_of_plan again and end your turn.`
     case 'migration':
       if (chosen?.id === 'allow')
         return withText(
@@ -364,10 +366,9 @@ export function resumeMessage(
           `The owner kept to the plan. Do not create or change ${code(files)}. Finish without it, and say in your report that the migration is needed.`,
           answer.text,
         )
-      return withText(
-        `The owner answered your request for the migration ${code(files)}:`,
-        answer.text,
-      )
+      if (earlierApproved !== undefined && earlierApproved !== null)
+        return `The owner answered your request for the migration ${code(files)} in words and chose no option, so this version was not approved and the words are not permission. The earlier approved version stays in force.${blank(answer.text) ? '' : `\n\n${answer.text?.trim()}`}\n\nPut that content back with a single Write, or the files gate will flag the file:\n\n${fenceMigration(earlierApproved)}`
+      return `The owner answered your request for the migration ${code(files)} in words and chose no option, so it was not approved and the words are not permission.${blank(answer.text) ? '' : `\n\n${answer.text?.trim()}`}\n\nFinish without the file, or call request_approval with kind migration again.`
     case 'proposal':
       // Settled through the proposal route, which writes its own resume message.
       return null

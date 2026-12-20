@@ -142,8 +142,21 @@ describe('checkRequest', () => {
         /Do not create or change `[^`]+`\. Finish without it, and say in your report that the migration is needed\.$/,
       )
       expect(resumeMessage(approval, { text: 'Wait.' })).toBe(
-        `The owner answered your request for the migration \`${M}\`:\n\nWait.`,
+        `The owner answered your request for the migration \`${M}\` in words and chose no option, so it was not approved and the words are not permission.\n\nWait.\n\nFinish without the file, or call request_approval with kind migration again.`,
       )
+    })
+    it('says the earlier approved version stays when a later request is answered in words', () => {
+      const options = optionsFor('migration', [])
+      const approval = { kind: 'migration' as const, options, files: [M] }
+      const message = resumeMessage(approval, { text: ' Wait. ' }, 'a => <b>\n') ?? ''
+      expect(message).toContain(`\`${M}\``)
+      expect(message).toContain('not approved')
+      expect(message).toContain('not permission')
+      expect(message).toContain('\n\nWait.\n\n')
+      expect(message).toContain('The earlier approved version stays in force')
+      expect(message).toContain('or the files gate will flag the file')
+      expect(message).toContain('```\na => <b>\n```')
+      expect(message).not.toContain('Finish without the file')
     })
     it('says the earlier approved version stays when a later request is refused', () => {
       const options = optionsFor('migration', [])
@@ -294,9 +307,9 @@ describe('resumeMessage', () => {
     ],
     [
       'an out-of-plan change answered only in words, which allows nothing',
-      { kind: 'out_of_plan', options: optionsFor('out_of_plan', []), files: ['src/a.ts'] },
-      { text: 'Ask me again after the tests pass.' },
-      'The owner answered your request to change `src/a.ts`:\n\nAsk me again after the tests pass.',
+      { kind: 'out_of_plan', options: optionsFor('out_of_plan', []), files },
+      { text: '  Allow it. Add get_decision.  ' },
+      'The owner answered your request to change `src/a.ts`, `src/b.ts` in words and chose no option, so no file was allowed and the words are not permission.\n\nAllow it. Add get_decision.\n\nChange only the files you may already change, or call request_approval with kind out_of_plan again and end your turn.',
     ],
     [
       'a plan sent back with changes',

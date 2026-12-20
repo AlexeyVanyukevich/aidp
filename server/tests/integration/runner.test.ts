@@ -772,6 +772,40 @@ describe('claiming resumes and cleanups', () => {
     expect((await claim()).json()).toEqual({ work: null })
   })
 
+  it('hands over only the plan’s files when an out-of-plan request was answered in words alone', async () => {
+    const { runId, phaseId } = await queuedResume()
+    await db()
+      .insertInto('artifacts')
+      .values({
+        run_id: runId,
+        phase_id: null,
+        kind: 'plan',
+        body_md: 'plan',
+        uri: null,
+        data: JSON.stringify({ steps: [{ files: ['src/a.ts'] }] }),
+      })
+      .execute()
+    await db()
+      .insertInto('approval_requests')
+      .values({
+        run_id: runId,
+        phase_id: phaseId,
+        kind: 'out_of_plan',
+        question: 'May I?',
+        options: '[]',
+        recommendation: null,
+        context_md: null,
+        status: 'answered',
+        answer: JSON.stringify({ text: 'Allow it.' }),
+        checkpoint: null,
+        files: JSON.stringify(['src/b.ts']),
+        answered_at: now,
+      })
+      .execute()
+    const work = (await claim()).json().work
+    expect(work.allowed_files).toEqual(['src/a.ts'])
+  })
+
   it('hands over files the owner allowed while the run was blocked at tests, and a continuing run inherits them', async () => {
     const run = await seedRunningRun(db(), { projectKey: 'PAY' })
     await db()
