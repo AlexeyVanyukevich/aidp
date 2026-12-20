@@ -19,9 +19,7 @@ export class RunService {
   }
 
   async get(runId: string): Promise<RunView> {
-    const taskId = await this.runs.taskOf(runId)
-    if (taskId === undefined) throw new NotFoundError('No such run')
-    const run = (await this.runs.forTask(taskId)).find((r) => r.id === runId)
+    const run = await this.runs.byId(runId)
     if (run === undefined) throw new NotFoundError('No such run')
     return run
   }

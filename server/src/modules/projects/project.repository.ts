@@ -302,7 +302,33 @@ export class ProjectRepository {
       .orderBy('tasks.number')
       .executeTakeFirst()
     const number = run?.number ?? help?.number
-    return number === undefined ? undefined : `${project.key}-${number}`
+    if (number !== undefined) return `${project.key}-${number}`
+    // An ideas run, or the help of an idea, has no task: it belongs to the project itself.
+    const ideas = await trx
+      .selectFrom('runs')
+      .select(['runs.number', 'runs.kind'])
+      .where('runs.project_id', '=', project.id)
+      .where((eb) =>
+        eb.or([
+          eb.and([eb('runs.kind', '=', 'ideas'), eb('runs.status', 'in', ['queued', 'running'])]),
+          eb.and([
+            eb('runs.kind', '=', 'help'),
+            eb.exists(
+              eb
+                .selectFrom('helps')
+                .select('helps.id')
+                .whereRef('helps.run_id', '=', 'runs.id')
+                .where('helps.status', 'in', ['queued', 'running']),
+            ),
+          ]),
+        ]),
+      )
+      .orderBy('runs.number')
+      .executeTakeFirst()
+    if (ideas === undefined) return undefined
+    return ideas.kind === 'ideas'
+      ? `Ideas run ${ideas.number} of ${project.key}`
+      : `A help of ${project.key}`
   }
 
   /** The key of the project that holds a stored path, for a refusal after a lost race. */

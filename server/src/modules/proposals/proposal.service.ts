@@ -2,15 +2,15 @@ import { memberRole } from '../auth/access.js'
 import { NO_REQUESTER, type Requester } from '../auth/requester.js'
 import type { Kysely, Transaction } from 'kysely'
 import type { Database, ProposalKind } from '../../db/schema.js'
-import { publish } from '../../shared/bus.js'
+import { publish, publishIdeasUpdated } from '../../shared/bus.js'
 import { normalisePlatforms, type Platform } from '../../shared/platforms.js'
 import { ConflictError, NotFoundError } from '../../shared/errors.js'
 import type { ProposalOutcome } from '../../shared/vocabulary.js'
-import { settleHelps } from '../approvals/help.service.js'
+import { settleHelps, settleProjectHelps } from '../approvals/help.service.js'
 import { openApproval } from '../approvals/approval.service.js'
 import { TaskRepository } from '../tasks/task.repository.js'
 import { moveFacts, moveTask } from '../tasks/task.moves.js'
-import { proposalsOf, type ProposalView } from './proposal.repository.js'
+import { ideasOf, proposalsOf, type ProposalView } from './proposal.repository.js'
 import {
   DESCRIPTION_LIMIT,
   PROPOSAL_CAP,
@@ -42,7 +42,8 @@ export class ProposalRefused extends Error {}
 
 export interface ProposeInput {
   runId: string
-  taskId: string
+  /** Null on an ideas run, whose proposals hang off a project and pause nothing. */
+  taskId: string | null
   phaseId: string
   agent: string | null
   targetProjectId: string
@@ -55,16 +56,57 @@ export interface ProposeInput {
   platforms?: readonly Platform[]
 }
 
+export interface SettleHooks {
+  beforeCommit?: (trx: Transaction<Database>) => Promise<void>
+}
+
 export interface Proposed {
   id: string
   paused: boolean
+}
+
+/** Where a proposal came from: the task's key, or the project's key for an ideas run. */
+async function originOf(
+  trx: Transaction<Database>,
+  taskId: string | null,
+  runId: string,
+): Promise<{ key: string; kind: string; runNumber: number; projectId: string }> {
+  if (taskId === null) {
+    const run = await trx
+      .selectFrom('runs')
+      .innerJoin('projects', 'projects.id', 'runs.project_id')
+      .select(['projects.key', 'projects.id', 'runs.kind', 'runs.number as run_number'])
+      .where('runs.id', '=', runId)
+      .executeTakeFirstOrThrow()
+    return { key: run.key, kind: run.kind, runNumber: run.run_number, projectId: run.id }
+  }
+  const row = await trx
+    .selectFrom('tasks')
+    .innerJoin('projects', 'projects.id', 'tasks.project_id')
+    .innerJoin('runs', 'runs.task_id', 'tasks.id')
+    .select([
+      'tasks.number',
+      'projects.key',
+      'projects.id',
+      'runs.kind',
+      'runs.number as run_number',
+    ])
+    .where('tasks.id', '=', taskId)
+    .where('runs.id', '=', runId)
+    .executeTakeFirstOrThrow()
+  return {
+    key: `${row.key}-${row.number}`,
+    kind: row.kind,
+    runNumber: row.run_number,
+    projectId: row.id,
+  }
 }
 
 async function recordMessage(
   trx: Transaction<Database>,
   input: {
     runId: string
-    phaseId: string
+    phaseId: string | null
     agent: string | null
     ts: Date
     summary: string
@@ -105,7 +147,7 @@ async function recordMessage(
  */
 async function lockProjectTaskRun(
   trx: Transaction<Database>,
-  locks: { projectId?: string; taskId?: string; runId?: string },
+  locks: { projectId?: string; taskId?: string | null; runId?: string },
 ): Promise<void> {
   if (locks.projectId !== undefined)
     await trx
@@ -114,7 +156,7 @@ async function lockProjectTaskRun(
       .where('id', '=', locks.projectId)
       .forNoKeyUpdate()
       .execute()
-  if (locks.taskId !== undefined)
+  if (locks.taskId != null)
     await trx.selectFrom('tasks').select('id').where('id', '=', locks.taskId).forUpdate().execute()
   if (locks.runId !== undefined)
     await trx.selectFrom('runs').select('id').where('id', '=', locks.runId).forUpdate().execute()
@@ -153,6 +195,8 @@ export class ProposalService {
         taskId: input.taskId,
         runId: input.runId,
       })
+      if (input.taskId === null && input.related)
+        throw new ProposalRefused('An idea is always unrelated; nothing was saved.')
       const phase = await trx
         .selectFrom('phases')
         .select(['name', 'status'])
@@ -173,20 +217,12 @@ export class ProposalService {
           `A run can make at most ${PROPOSAL_CAP} proposals and this one has reached the cap of ${PROPOSAL_CAP}. List your remaining findings and improvements in your report or summary instead.`,
         )
 
-      const where = await trx
-        .selectFrom('tasks')
-        .innerJoin('projects', 'projects.id', 'tasks.project_id')
-        .innerJoin('runs', 'runs.task_id', 'tasks.id')
-        .select(['tasks.number', 'projects.key', 'runs.kind', 'runs.number as run_number'])
-        .where('tasks.id', '=', input.taskId)
-        .where('runs.id', '=', input.runId)
-        .executeTakeFirstOrThrow()
-      const taskKey = `${where.key}-${where.number}`
+      const where = await originOf(trx, input.taskId, input.runId)
       const length = descriptionLength(input.description_md, {
-        taskKey,
+        taskKey: where.key,
         kind: where.kind,
         proposalKind: input.proposalKind,
-        runNumber: where.run_number,
+        runNumber: where.runNumber,
         phase: phase.name,
       })
       if (length > DESCRIPTION_LIMIT)
@@ -208,7 +244,7 @@ export class ProposalService {
           trx,
           {
             runId: input.runId,
-            taskId: input.taskId,
+            taskId: input.taskId as string,
             phaseId: input.phaseId,
             kind: 'proposal',
             question: input.title,
@@ -249,7 +285,8 @@ export class ProposalService {
         proposalId,
         outcome: null,
       })
-      await publish(trx, { topic: 'run.event', runId: input.runId, taskId: input.taskId })
+      if (input.taskId === null) await publishIdeasUpdated(trx, where.projectId)
+      else await publish(trx, { topic: 'run.event', runId: input.runId, taskId: input.taskId })
       return { id: proposalId, paused: input.related }
     })
   }
@@ -270,8 +307,8 @@ export class ProposalService {
     const proposals = await trx
       .selectFrom('proposals')
       .innerJoin('runs', 'runs.id', 'proposals.run_id')
-      .innerJoin('tasks', 'tasks.id', 'runs.task_id')
-      .innerJoin('projects', 'projects.id', 'tasks.project_id')
+      .leftJoin('tasks', 'tasks.id', 'runs.task_id')
+      .leftJoin('projects', 'projects.id', 'tasks.project_id')
       .select([
         'proposals.title',
         'proposals.outcome',
@@ -290,29 +327,67 @@ export class ProposalService {
     const hit = proposals.find((row) => sameTitle(row.title, input.title))
     if (hit === undefined) return
     const label = runLabel(hit.kind, hit.run_number)
-    const who = hit.run_id === input.runId ? label : `${hit.key}-${hit.number}, ${label}`
+    const who =
+      hit.run_id === input.runId || hit.number === null
+        ? label
+        : `${hit.key}-${hit.number}, ${label}`
     throw new ProposalRefused(
       `The proposal "${hit.title}" (${outcomeWord(hit.outcome)}) of ${who} already has this title. Do not propose it again.`,
     )
   }
 
-  /** Settles one proposal in one transaction (R12–R16). */
-  async settle(
+  /** Settles one proposal of a task in one transaction (R12–R16). */
+  settle(
     taskId: string,
     proposalId: string,
     variant: ProposalOutcome,
-    hooks: { beforeCommit?: (trx: Transaction<Database>) => Promise<void> } = {},
+    hooks: SettleHooks = {},
     requester: Requester = NO_REQUESTER,
+  ): Promise<ProposalView> {
+    return this.settleIn({ taskId }, proposalId, variant, hooks, requester)
+  }
+
+  /** Settles one idea of a project's ideas run in one transaction; an idea makes no task move. */
+  settleIdea(
+    projectId: string,
+    proposalId: string,
+    variant: ProposalOutcome,
+    hooks: SettleHooks = {},
+    requester: Requester = NO_REQUESTER,
+  ): Promise<ProposalView> {
+    return this.settleIn({ projectId }, proposalId, variant, hooks, requester)
+  }
+
+  private async settleIn(
+    scope: { taskId: string } | { projectId: string },
+    proposalId: string,
+    variant: ProposalOutcome,
+    hooks: SettleHooks,
+    requester: Requester,
   ): Promise<ProposalView> {
     const now = this.clock()
     await this.db.transaction().execute(async (trx) => {
-      const proposal = await trx
+      const found = await trx
         .selectFrom('proposals')
         .selectAll()
         .where('id', '=', proposalId)
-        .where('task_id', '=', taskId)
+        .where((eb) =>
+          'taskId' in scope ? eb('task_id', '=', scope.taskId) : eb('task_id', 'is', null),
+        )
         .forUpdate()
         .executeTakeFirst()
+      // An idea is the project's only when its run is an ideas run of that project.
+      const own =
+        found === undefined || 'taskId' in scope
+          ? true
+          : (await trx
+              .selectFrom('runs')
+              .select('id')
+              .where('id', '=', found.run_id)
+              .where('project_id', '=', scope.projectId)
+              .where('kind', '=', 'ideas')
+              .executeTakeFirst()) !== undefined
+      const proposal = own ? found : undefined
       if (proposal === undefined) throw new NotFoundError('No such proposal')
       if (proposal.outcome !== null)
         throw new ConflictError('This proposal is settled already', { reason: 'settled' })
@@ -354,20 +429,15 @@ export class ProposalService {
           reason: 'not_offered',
         })
 
-      const phase = await trx
-        .selectFrom('phases')
-        .select('name')
-        .where('id', '=', proposal.phase_id)
-        .executeTakeFirstOrThrow()
-      const origin = await trx
-        .selectFrom('tasks')
-        .innerJoin('projects', 'projects.id', 'tasks.project_id')
-        .innerJoin('runs', 'runs.task_id', 'tasks.id')
-        .select(['tasks.number', 'projects.key', 'runs.kind', 'runs.number as run_number'])
-        .where('tasks.id', '=', proposal.task_id)
-        .where('runs.id', '=', proposal.run_id)
-        .executeTakeFirstOrThrow()
-      const originKey = `${origin.key}-${origin.number}`
+      const phase =
+        proposal.phase_id === null
+          ? { name: '' }
+          : await trx
+              .selectFrom('phases')
+              .select('name')
+              .where('id', '=', proposal.phase_id)
+              .executeTakeFirstOrThrow()
+      const origin = await originOf(trx, proposal.task_id, proposal.run_id)
 
       let filed: { id: string; key: string } | null = null
       if (files) {
@@ -386,10 +456,10 @@ export class ProposalService {
             { reason: 'duplicate', key: `${same.key}-${same.number}`, state: same.state },
           )
         const line = proposedByLine({
-          taskKey: originKey,
+          taskKey: origin.key,
           kind: origin.kind,
           proposalKind: proposal.kind,
-          runNumber: origin.run_number,
+          runNumber: origin.runNumber,
           phase: phase.name,
           outcome: variant,
         })
@@ -428,6 +498,13 @@ export class ProposalService {
         outcome: variant,
       })
 
+      if (proposal.task_id === null) {
+        // An idea has no task to move and no run to resume.
+        await settleProjectHelps(trx, origin.projectId, now)
+        await publishIdeasUpdated(trx, origin.projectId)
+        await hooks.beforeCommit?.(trx)
+        return
+      }
       if (proposal.related && approval !== null && ['open', 'expired'].includes(approval.status)) {
         await trx
           .updateTable('approval_requests')
@@ -485,7 +562,12 @@ export class ProposalService {
       await publish(trx, { topic: 'task.updated', taskId: proposal.task_id })
       await hooks.beforeCommit?.(trx)
     })
-    const settled = (await proposalsOf(this.db, taskId)).find((view) => view.id === proposalId)
+    if ('taskId' in scope) {
+      const settled = (await proposalsOf(this.db, scope.taskId)).find((v) => v.id === proposalId)
+      if (settled === undefined) throw new NotFoundError('No such proposal')
+      return settled
+    }
+    const settled = (await ideasOf(this.db, scope.projectId)).find((v) => v.id === proposalId)
     if (settled === undefined) throw new NotFoundError('No such proposal')
     return settled
   }

@@ -141,7 +141,7 @@ export async function countSpecRuns(
     phases.map((p) => ({
       id: p.id,
       runId: p.run_id,
-      taskId: p.task_id,
+      taskId: p.task_id ?? '',
       model: p.model,
       startedAt: p.started_at,
       reportedCost: p.reported_cost,

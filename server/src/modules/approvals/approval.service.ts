@@ -258,7 +258,7 @@ export class ApprovalService {
         .selectFrom('approval_requests')
         .innerJoin('runs', 'runs.id', 'approval_requests.run_id')
         .innerJoin('tasks', 'tasks.id', 'runs.task_id')
-        .select([...COLUMNS, 'runs.task_id', 'runs.block', 'tasks.state as task_state'])
+        .select([...COLUMNS, 'tasks.id as task_id', 'runs.block', 'tasks.state as task_state'])
         .where('approval_requests.id', '=', id)
         .forUpdate()
         .executeTakeFirst()

@@ -30,7 +30,13 @@ export async function resolveRunToken(
   db: Kysely<Database>,
   header: string | undefined,
   now: Date,
-): Promise<{ runId: string; taskId: string; helpId: string | null }> {
+): Promise<{
+  runId: string
+  /** Null for a run of a project: an ideas run or a project-level help. */
+  taskId: string | null
+  projectId: string | null
+  helpId: string | null
+}> {
   const token = bearer(header)
   if (token === undefined) throw new UnauthorizedError()
   const row = await db
@@ -39,11 +45,12 @@ export async function resolveRunToken(
     .select([
       'runs.id as runId',
       'runs.task_id as taskId',
+      'runs.project_id as projectId',
       'run_tokens.expires_at',
       'run_tokens.help_id',
     ])
     .where('run_tokens.token_hash', '=', hashToken(token))
     .executeTakeFirst()
   if (row === undefined || row.expires_at <= now) throw new UnauthorizedError()
-  return { runId: row.runId, taskId: row.taskId, helpId: row.help_id }
+  return { runId: row.runId, taskId: row.taskId, projectId: row.projectId, helpId: row.help_id }
 }

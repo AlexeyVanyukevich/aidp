@@ -103,6 +103,7 @@ export class CostService {
       .execute()
     const prices = await loadPrices(this.db)
     for (const row of rows) {
+      if (row.task_id === null) continue
       const entry = result.get(row.task_id) ?? { usd: 0, complete: true, models: [] }
       const model = row.model ?? ''
       const price = priceAt(prices, model, new Date(row.day))

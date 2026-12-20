@@ -46,10 +46,14 @@ export function labelsError(missing: string[], kind: ProposalKind = 'finding'): 
 export const sameTitle = (a: string, b: string): boolean =>
   a.trim().toLowerCase() === b.trim().toLowerCase()
 
-/** `Draft n` for a spec run, `Run n` for a delivery run. */
+/** `Draft n` for a spec run, `Ideas run n` for an ideas run, `Run n` for a delivery run. */
 export const runLabel = (kind: string, number: number): string =>
-  kind === 'spec' ? `Draft ${number}` : `Run ${number}`
+  kind === 'spec' ? `Draft ${number}` : kind === 'ideas' ? `Ideas run ${number}` : `Run ${number}`
 
+/**
+ * The line a filed task ends with. For an ideas run `taskKey` is the project's key: an idea
+ * comes from a request on a project, not from a task, and is never filed with a workaround.
+ */
 export function proposedByLine(input: {
   taskKey: string
   kind: string
@@ -59,6 +63,8 @@ export function proposedByLine(input: {
   outcome: 'file' | 'workaround'
 }): string {
   const lead = input.proposalKind === 'improvement' ? 'Improvement proposed by' : 'Proposed by'
+  if (input.kind === 'ideas')
+    return `${lead} an ideas request on ${input.taskKey}, ${runLabel(input.kind, input.runNumber)}; filed by the owner.`
   const head = `${lead} ${input.taskKey}, ${runLabel(input.kind, input.runNumber)}, ${input.phase}; filed by the owner`
   return input.outcome === 'workaround'
     ? `${head}, and ${input.taskKey} goes on with a workaround.`

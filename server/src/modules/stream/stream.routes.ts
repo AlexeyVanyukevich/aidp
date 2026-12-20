@@ -11,6 +11,7 @@ const FORWARDED = new Set([
   'approval.answered',
   'help.updated',
   'project.updated',
+  'ideas.updated',
   'resync',
 ])
 

@@ -10,6 +10,7 @@ import { registerAuth } from './modules/auth/auth.routes.js'
 import { registerMembershipHook } from './modules/auth/access.js'
 import { registerApprovals } from './modules/approvals/approval.routes.js'
 import { registerCosts } from './modules/costs/cost.routes.js'
+import { registerIdeas } from './modules/ideas/idea.routes.js'
 import { registerProposals } from './modules/proposals/proposal.routes.js'
 import { registerMcp } from './modules/mcp/mcp.routes.js'
 import { registerProjects } from './modules/projects/project.routes.js'
@@ -133,6 +134,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   registerCosts(app)
   registerApprovals(app)
   registerProposals(app)
+  registerIdeas(app)
   registerStream(app)
 
   await registerSpa(app)

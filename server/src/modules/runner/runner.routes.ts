@@ -3,6 +3,7 @@ import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
 import { UnauthorizedError } from '../../shared/errors.js'
 import { bearer, resolveRunToken, sameSecret } from '../../shared/tokens.js'
 import { HelpService } from '../approvals/help.service.js'
+import { IdeaLane } from '../ideas/idea.service.js'
 import {
   ClaimBody,
   EventsBody,
@@ -17,7 +18,12 @@ import { RunnerService } from './runner.service.js'
 
 declare module 'fastify' {
   interface FastifyRequest {
-    runContext: { runId: string; taskId: string; helpId: string | null } | null
+    runContext: {
+      runId: string
+      taskId: string | null
+      projectId: string | null
+      helpId: string | null
+    } | null
   }
 }
 
@@ -25,6 +31,7 @@ export function registerRunner(instance: FastifyInstance): void {
   const app = instance.withTypeProvider<TypeBoxTypeProvider>()
   const service = new RunnerService(app.db, app.bus, app.clock, app.config.resumeAtReset === true)
   const helps = new HelpService(app.db, app.bus, app.clock)
+  const ideas = new IdeaLane(app.db, app.bus, app.clock)
   app.decorateRequest('runContext', null)
 
   const runnerKey = async (request: FastifyRequest) => {
@@ -101,6 +108,53 @@ export function registerRunner(instance: FastifyInstance): void {
     { preValidation: runnerKey, schema: { params: RunParams, body: HelpReleaseBody } },
     async (request, reply) => {
       await helps.release(request.params.id, request.body.runner_id)
+      reply.status(204)
+    },
+  )
+
+  app.post(
+    '/api/runner/ideas/claim',
+    { preValidation: runnerKey, schema: { body: ClaimBody } },
+    async (request) => ({
+      ideas: await ideas.claim(
+        request.body.runner_id,
+        request.body.wait_ms ?? app.config.claimWaitMs,
+      ),
+    }),
+  )
+
+  app.post(
+    '/api/runner/ideas/ended',
+    { preValidation: runnerKey, schema: { body: HelpEndedBody } },
+    async (request) => ({ ended: await ideas.ended(request.body.run_ids) }),
+  )
+
+  app.post(
+    '/api/runner/ideas/heartbeat',
+    { preValidation: runnerKey, schema: { body: HeartbeatBody } },
+    async (request) => ideas.heartbeat(request.body.runner_id, request.body.run_ids),
+  )
+
+  app.post(
+    '/api/runner/ideas/:id/tokens',
+    { preValidation: runnerKey, schema: { params: RunParams } },
+    async (request) => ideas.issueToken(request.params.id),
+  )
+
+  app.post(
+    '/api/runner/ideas/:id/fail',
+    { preValidation: runnerKey, schema: { params: RunParams, body: HelpFailBody } },
+    async (request, reply) => {
+      await ideas.fail(request.params.id, request.body.reason)
+      reply.status(204)
+    },
+  )
+
+  app.post(
+    '/api/runner/ideas/:id/release',
+    { preValidation: runnerKey, schema: { params: RunParams, body: HelpReleaseBody } },
+    async (request, reply) => {
+      await ideas.release(request.params.id, request.body.runner_id)
       reply.status(204)
     },
   )

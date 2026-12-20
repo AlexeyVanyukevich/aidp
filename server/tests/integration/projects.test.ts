@@ -457,7 +457,7 @@ describe('test commands', () => {
   })
 
   it('publishes project.updated for each change, and task.updated for a reset task', async () => {
-    const messages: { topic: string; key?: string; taskId?: string }[] = []
+    const messages: { topic: string; key?: string; taskId?: string | null }[] = []
     const unsubscribe = app.bus.subscribe((message) => messages.push(message))
     try {
       const added = await add({ name: 'unit', command: 'npm run unit' })

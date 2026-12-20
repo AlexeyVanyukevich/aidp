@@ -1,7 +1,12 @@
 import type { Kysely, Transaction } from 'kysely'
 import type { Database } from '../../db/schema.js'
 import type { Block, Stage } from '../../shared/vocabulary.js'
-import { publish, publishSlotChange } from '../../shared/bus.js'
+import {
+  publish,
+  publishIdeasUpdated,
+  publishIdeasUpdatedForRun,
+  publishSlotChange,
+} from '../../shared/bus.js'
 import { HELP_LOST_AFTER_MS } from '../approvals/help-rules.js'
 import { endHelpRun } from '../approvals/help.service.js'
 import { resumeBlocked } from '../tasks/task.actions.js'
@@ -101,19 +106,56 @@ export class Sweeper {
     )
     for (const run of blocked.filter((r) => due.includes(r.id))) {
       const resumesAt = run.block?.resumes_at
-      if (resumesAt === undefined) continue
+      const taskId = run.task_id
+      if (resumesAt === undefined || taskId === null) continue
       try {
         await this.db
           .transaction()
-          .execute((trx) => resumeBlocked(trx, run.task_id, now, { runId: run.id, resumesAt }))
+          .execute((trx) => resumeBlocked(trx, taskId, now, { runId: run.id, resumesAt }))
       } catch (error) {
         this.log.warn({ err: error, runId: run.id }, 'the sweeper could not resume a run')
       }
     }
   }
 
+  /**
+   * An ideas run has no card and is never resumed: it fails, once, and is never queued again.
+   * Whatever it left on the runner's disk is removed through the list of ended runs.
+   */
+  private async loseIdeasRun(
+    trx: Transaction<Database>,
+    runId: string,
+    now: Date,
+  ): Promise<boolean> {
+    const run = await trx
+      .updateTable('runs')
+      .set({
+        status: 'failed',
+        ended_at: now,
+        failure_reason: 'the runner was lost',
+        pending: null,
+        queued_at: null,
+      })
+      .where('id', '=', runId)
+      .where('kind', '=', 'ideas')
+      .where('status', '=', 'running')
+      .where('last_heartbeat_at', '<', new Date(now.getTime() - LOST_AFTER_MS))
+      .returning('project_id')
+      .executeTakeFirst()
+    if (run === undefined) return false
+    await trx
+      .updateTable('phases')
+      .set({ status: 'failed', interrupted: true, ended_at: now })
+      .where('run_id', '=', runId)
+      .where('status', '=', 'running')
+      .execute()
+    if (run.project_id !== null) await publishIdeasUpdated(trx, run.project_id)
+    return true
+  }
+
   private async lose(runId: string, now: Date): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
+      if (await this.loseIdeasRun(trx, runId, now)) return
       const run = await trx
         .updateTable('runs')
         .set({ status: 'blocked' })
@@ -122,7 +164,7 @@ export class Sweeper {
         .where('last_heartbeat_at', '<', new Date(now.getTime() - LOST_AFTER_MS))
         .returning(['task_id', 'kind'])
         .executeTakeFirst()
-      if (run === undefined) return
+      if (run === undefined || run.task_id === null) return
       if (run.kind === 'title' || run.kind === 'rephrase') {
         await this.loseSideRun(trx, runId, now)
         return
@@ -178,7 +220,7 @@ export class Sweeper {
       .select('task_id')
       .where('id', '=', runId)
       .executeTakeFirstOrThrow()
-    await publish(trx, { topic: 'task.updated', taskId: run.task_id })
+    if (run.task_id !== null) await publish(trx, { topic: 'task.updated', taskId: run.task_id })
   }
 
   /** A help whose process stopped heartbeating fails, and its Help phase closes with it. */
@@ -206,7 +248,8 @@ export class Sweeper {
         .select('task_id')
         .where('id', '=', help.run_id)
         .executeTakeFirstOrThrow()
-      await publish(trx, { topic: 'help.updated', taskId: run.task_id })
+      if (run.task_id === null) await publishIdeasUpdatedForRun(trx, help.run_id)
+      else await publish(trx, { topic: 'help.updated', taskId: run.task_id })
     })
   }
 
@@ -231,6 +274,8 @@ export class Sweeper {
         .where('id', '=', approval.run_id)
         .returning('task_id')
         .executeTakeFirstOrThrow()
+      // An approval belongs to a task's run: a run with no task has none.
+      if (run.task_id === null) return
       const task = await trx
         .selectFrom('tasks')
         .select('state')
