@@ -744,6 +744,14 @@ export function wordsField(
       label: 'Note for the builder',
       hint: 'The builder reads this with the approved plan. It does not change the plan or the spec.',
     }
+  if ((gate === 'out_of_plan' || gate === 'migration') && option === undefined) {
+    const [allow, noun] =
+      gate === 'migration' ? ['Allow the migration', 'migration'] : ['Allow the change', 'change']
+    return {
+      label: fieldLabel(gate),
+      hint: `Words alone allow nothing. Choose ${allow} to permit the ${noun}.`,
+    }
+  }
   if (gate !== 'spec')
     return { label: fieldLabel(gate), hint: 'Sent to the agent as you write it.' }
   return option === undefined

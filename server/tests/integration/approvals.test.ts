@@ -147,6 +147,18 @@ describe('opening an approval request', () => {
     )
   })
 
+  it('accepts words alone on an out-of-plan request and says no file was allowed', async () => {
+    const { approvalId, runId } = await open({
+      kind: 'out_of_plan',
+      files: ['src/a.ts'],
+      recommendation: null,
+    })
+    expect((await answer(approvalId, { text: 'Allow it.' })).statusCode).toBe(200)
+    const message = (await runRow(runId)).resume_message ?? ''
+    expect(message).toContain('no file was allowed')
+    expect(message).toContain('Allow it.')
+  })
+
   it('refuses a second request while one is open', async () => {
     const first = await open()
     await expect(

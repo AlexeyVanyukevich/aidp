@@ -1120,7 +1120,15 @@ describe('specGateAnswer (R5, AC1)', () => {
 describe('wordsField (R4, AC2)', () => {
   const spec = 'The spec-writer redrafts from these words and the current version.'
   const planner = 'The planner reads this with the approved spec. It does not change the spec.'
-  it.each<[string, 'spec' | 'plan' | 'question', string | undefined, string, string | undefined]>([
+  it.each<
+    [
+      string,
+      'spec' | 'plan' | 'question' | 'out_of_plan' | 'migration',
+      string | undefined,
+      string,
+      string | undefined,
+    ]
+  >([
     ['the spec gate with no option', 'spec', undefined, 'What to change', spec],
     ['the spec gate with Approve spec', 'spec', 'approve', 'Note for the planner', planner],
     [
@@ -1138,6 +1146,34 @@ describe('wordsField (R4, AC2)', () => {
       'The builder reads this with the approved plan. It does not change the plan or the spec.',
     ],
     ['a question request', 'question', undefined, 'Your answer', undefined],
+    [
+      'an out-of-plan request with no option',
+      'out_of_plan',
+      undefined,
+      'Your answer',
+      'Words alone allow nothing. Choose Allow the change to permit the change.',
+    ],
+    [
+      'a migration request with no option',
+      'migration',
+      undefined,
+      'Your answer',
+      'Words alone allow nothing. Choose Allow the migration to permit the migration.',
+    ],
+    [
+      'an out-of-plan request with Allow',
+      'out_of_plan',
+      'allow',
+      'Your answer',
+      'Sent to the agent as you write it.',
+    ],
+    [
+      'a migration request with Keep to the plan',
+      'migration',
+      'refuse',
+      'Your answer',
+      'Sent to the agent as you write it.',
+    ],
   ])('%s', (_name, gate, option, label, hint) => {
     const field = wordsField(gate, option)
     expect(field.label).toBe(label)
