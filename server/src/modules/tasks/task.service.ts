@@ -94,6 +94,10 @@ export class TaskService {
     if (fields.title !== undefined && !DESCRIBABLE.includes(task.state))
       throw new ConflictError(`The title is fixed in ${task.state}`, { state: task.state })
     if (fields.test_command_id !== undefined) {
+      if (task.start)
+        throw new ConflictError('A Start task’s test command is the one its spec names', {
+          state: task.state,
+        })
       if (task.state === 'done')
         throw new ConflictError('The test command of a finished task is fixed', {
           state: task.state,

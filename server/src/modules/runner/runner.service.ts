@@ -1,4 +1,5 @@
-import { chosenCommand } from './chosen-command.js'
+import { chosenCommand, startCommands } from './chosen-command.js'
+import { parseProjectCommands } from '../specs/project-commands.js'
 import { sql, type Kysely, type Transaction } from 'kysely'
 import type { Database } from '../../db/schema.js'
 import type { Bus } from '../../shared/bus.js'
@@ -557,6 +558,12 @@ export class RunnerService {
       .where('project_links.project_id', '=', row.project_id)
       .orderBy('projects.key')
       .execute()
+    // A Start task's delivery run takes both commands from the spec version it carries, not
+    // from the task or the project.
+    const stated =
+      row.start && row.kind === 'delivery' && row.body_md !== null
+        ? parseProjectCommands(row.body_md).commands
+        : null
     return {
       id: row.id,
       number: row.run_number,
@@ -589,8 +596,12 @@ export class RunnerService {
         repo_kept: row.repo_kept,
         github_repo: row.github_repo,
         base_branch: row.base_branch,
-        test_command: row.run_test_command ?? (await chosenCommand(trx, row.task_id)),
-        setup_command: row.setup_command,
+        ...(stated === null
+          ? {
+              test_command: row.run_test_command ?? (await chosenCommand(trx, row.task_id)),
+              setup_command: row.setup_command,
+            }
+          : startCommands(stated)),
       },
       links,
       previous_plans: previous,
