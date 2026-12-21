@@ -71,9 +71,11 @@ export function blockText(block: Block, format: TimeFormat = {}): string {
   if (block.cause === 'refused') return refusedText(block, format)
   if (block.cause === 'cannot_run') {
     const command = block.command ?? 'the test command'
+    // A Start task's setup command blocks the same way; the runner's first line says which it was.
+    const which = block.output?.startsWith('the setup command ') ? 'setup' : 'test'
     return block.missing === 'command'
       ? `The test command \`${command}\` does not exist in this repository: ${block.message ?? ''} Change the test command, then Resume.`
-      : `The test command \`${command}\` could not run during the tests: ${block.message ?? ''} Fix this machine, then Resume.`
+      : `The ${which} command \`${command}\` could not run during the tests: ${block.message ?? ''} Fix this machine, then Resume.`
   }
   if (block.cause === 'runner_lost') return 'The runner stopped sending heartbeats.'
   if (block.cause === 'step_failed')
