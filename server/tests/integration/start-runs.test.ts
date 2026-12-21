@@ -422,14 +422,27 @@ describe('a merged Start task writes its commands (AC18)', () => {
   it('writes nothing again on a later move', async () => {
     const { taskId, projectId } = await inReview(BEFORE, SPEC)
     await poll()
+    // Every setting is put back as the task started from, so only the recorded result stops a write.
     await db()
       .updateTable('projects')
       .set({ setup_command: BEFORE.setup })
       .where('id', '=', projectId)
       .execute()
+    const [started] = BEFORE.tests
+    await db()
+      .updateTable('project_test_commands')
+      .set({ name: started!.name, command: started!.command })
+      .where('project_id', '=', projectId)
+      .execute()
     await db().updateTable('tasks').set({ state: 'review' }).where('id', '=', taskId).execute()
-    await poll()
-    expect((await settingsNow(projectId)).setup).toBe(BEFORE.setup)
+
+    expect(await published(poll)).toEqual([])
+
+    expect(await settingsNow(projectId)).toEqual(BEFORE)
+    expect(await taskRow(taskId)).toEqual({
+      state: 'done',
+      start_result: { outcome: 'written', ...SPEC },
+    })
   })
 })
 
