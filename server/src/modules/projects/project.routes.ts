@@ -1,10 +1,13 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
 import { UnauthorizedError } from '../../shared/errors.js'
+import { hostOs } from '../../shared/platforms.js'
+import { TaskRepository } from '../tasks/task.repository.js'
 import { isHosted } from '../auth/access.js'
 import { AddMemberBody } from '../auth/auth.schemas.js'
 import { ProjectRepository } from './project.repository.js'
 import { ProjectService } from './project.service.js'
+import { StartService } from './start.service.js'
 import {
   AddTestCommandBody,
   CreateProjectBody,
@@ -12,6 +15,7 @@ import {
   LinkParams,
   MemberParams,
   ProjectKeyParams,
+  StartBody,
   TestCommandParams,
   UpdateProjectBody,
   UpdateTestCommandBody,
@@ -67,6 +71,34 @@ export function registerProjects(instance: FastifyInstance): void {
     async (request, reply) => {
       await service.removeLink(request.params.key, request.params.target, scope(request))
       reply.status(204)
+    },
+  )
+
+  const tasks = new TaskRepository(app.db)
+  const start = new StartService(
+    app.db,
+    new ProjectRepository(app.db),
+    tasks,
+    app.repoKeeper,
+    app.startReads,
+    app.clock,
+  )
+
+  app.get('/api/projects/:key/start', { schema: { params: ProjectKeyParams } }, async (request) =>
+    start.read(request.params.key),
+  )
+
+  app.post(
+    '/api/projects/:key/start',
+    { schema: { params: ProjectKeyParams, body: StartBody } },
+    async (request, reply) => {
+      const id = await start.start(
+        request.params.key,
+        request.body.description_md,
+        request.actor?.id ?? null,
+      )
+      reply.status(201)
+      return { ...(await tasks.get(id)), host_os: hostOs(app.platform) }
     },
   )
 
