@@ -29,25 +29,37 @@ interface RunRow {
   kind: string
   note: string | null
   status: string
-  ok: boolean
+  /** The constraint that refuses the row; null when it inserts. */
+  refusedBy: string | null
 }
 
 const runBase = { task: false, project: true, kind: 'ideas', note: null, status: 'queued' }
 const runRows: RunRow[] = [
-  { name: 'an ideas run with only a project', ...runBase, ok: true },
+  { name: 'an ideas run with only a project', ...runBase, refusedBy: null },
   {
     name: 'an ideas run with a note of 1,000 characters',
     ...runBase,
     note: 'x'.repeat(1000),
-    ok: true,
+    refusedBy: null,
   },
-  { name: 'a run with neither a task nor a project', ...runBase, project: false, ok: false },
-  { name: 'a run with both a task and a project', ...runBase, task: true, ok: false },
+  {
+    name: 'a run with neither a task nor a project',
+    ...runBase,
+    kind: 'delivery',
+    project: false,
+    refusedBy: 'runs_task_xor_project',
+  },
+  {
+    name: 'a run with both a task and a project',
+    ...runBase,
+    task: true,
+    refusedBy: 'runs_task_xor_project',
+  },
   {
     name: 'an ideas run with a note of 1,001 characters',
     ...runBase,
     note: 'x'.repeat(1001),
-    ok: false,
+    refusedBy: 'runs_ideas_note_only_ideas',
   },
   {
     name: 'a delivery run with an ideas note',
@@ -56,14 +68,14 @@ const runRows: RunRow[] = [
     task: true,
     project: false,
     note: 'n',
-    ok: false,
+    refusedBy: 'runs_ideas_note_only_ideas',
   },
   {
     name: 'an ideas run with a task and no project',
     ...runBase,
     task: true,
     project: false,
-    ok: false,
+    refusedBy: 'runs_project_kinds',
   },
 ]
 
@@ -79,8 +91,8 @@ describe('migration 023', () => {
   it.each(runRows)('run: $name', async (row) => {
     expect((await migrator().migrateToLatest()).error).toBeUndefined()
     const ids = await project()
-    if (row.ok) await insertRun(ids, row)
-    else await expect(insertRun(ids, row)).rejects.toThrow()
+    if (row.refusedBy === null) await insertRun(ids, row)
+    else await expect(insertRun(ids, row)).rejects.toThrow(row.refusedBy)
   })
 
   it('accepts a phase named ideas and refuses an unknown name', async () => {
@@ -102,9 +114,16 @@ describe('migration 023', () => {
     await sql`update runs set current_phase = 'ideas'`.execute(getTestDb())
   })
 
+  // Every refused row satisfies 012's checks wherever it can, so that only 023's refuses it.
   const proposalRows = [
     { name: 'an unrelated proposal with no task', related: false, workaround: null, ok: true },
     { name: 'a related proposal with no task', related: true, workaround: null, ok: false },
+    {
+      name: 'a related proposal with no task and a workaround',
+      related: true,
+      workaround: 'w',
+      ok: false,
+    },
     { name: 'a workaround on a proposal with no task', related: false, workaround: 'w', ok: false },
   ]
   it.each(proposalRows)('proposal: $name', async (row) => {
@@ -112,21 +131,29 @@ describe('migration 023', () => {
     const ids = await project()
     await insertRun(ids, runRows[0]!)
     const { rows } = await sql<{ id: string }>`select id from runs`.execute(getTestDb())
+    const run = rows[0]!.id
+    let approval: string | null = null
+    if (row.related) {
+      const made = await sql<{ id: string }>`
+        insert into approval_requests (run_id, kind, question, status)
+        values (${run}, 'question', 'q', 'open') returning id`.execute(getTestDb())
+      approval = made.rows[0]!.id
+    }
     const insert = sql`insert into proposals (run_id, phase_id, task_id, project_id, number, title,
-        description_md, related, bearing_md, workaround_md)
-      values (${rows[0]!.id}, null, null, ${ids.projectId}, 1, 'T', 'D', ${row.related},
-        ${row.related ? 'b' : null}, ${row.workaround})`.execute(getTestDb())
+        description_md, related, bearing_md, workaround_md, approval_id)
+      values (${run}, null, null, ${ids.projectId}, 1, 'T', 'D', ${row.related},
+        ${row.related ? 'b' : null}, ${row.workaround}, ${approval})`.execute(getTestDb())
     if (row.ok) await insert
-    else await expect(insert).rejects.toThrow()
+    else await expect(insert).rejects.toThrow('proposals_taskless_unrelated')
   })
 
   it('allows one ideas run in flight per project, and another after it ended', async () => {
     expect((await migrator().migrateToLatest()).error).toBeUndefined()
     const ids = await project()
     await insertRun(ids, runRows[0]!, 1)
-    await expect(insertRun(ids, runRows[0]!, 2)).rejects.toThrow()
+    await expect(insertRun(ids, runRows[0]!, 2)).rejects.toThrow('runs_ideas_in_flight')
     await sql`update runs set status = 'running'`.execute(getTestDb())
-    await expect(insertRun(ids, runRows[0]!, 2)).rejects.toThrow()
+    await expect(insertRun(ids, runRows[0]!, 2)).rejects.toThrow('runs_ideas_in_flight')
     await sql`update runs set status = 'failed'`.execute(getTestDb())
     await insertRun(ids, runRows[0]!, 2)
   })
@@ -143,13 +170,22 @@ describe('migration 023', () => {
     await expect(
       sql`insert into runs (task_id, kind, number, status, spec_version)
         values (${ids.taskId}, 'ideas', 1, 'queued', null)`.execute(getTestDb()),
-    ).rejects.toThrow()
+    ).rejects.toThrow('runs_kind_known')
+    // A real run, so that only the name is left for the database to refuse.
+    const made = await sql<{ id: string }>`
+      insert into runs (task_id, kind, number, status, spec_version)
+        values (${ids.taskId}, 'delivery', 1, 'queued', 1) returning id`.execute(getTestDb())
+    const run = made.rows[0]!.id
     await expect(
+      sql`update runs set current_phase = 'ideas' where id = ${run}`.execute(getTestDb()),
+    ).rejects.toThrow('runs_phase_known')
+    const phase = (name: string) =>
       sql`insert into phases (id, run_id, name, attempt, agent, model, status, started_at)
-        values (gen_random_uuid(), gen_random_uuid(), 'ideas', 1, 'a', 'm', 'running', now())`.execute(
+        values (gen_random_uuid(), ${run}, ${name}, 1, 'a', 'm', 'running', now())`.execute(
         getTestDb(),
-      ),
-    ).rejects.toThrow()
+      )
+    await expect(phase('ideas')).rejects.toThrow('phases_name_known')
+    await phase('build')
     expect((await migrator().migrateToLatest()).error).toBeUndefined()
   })
 

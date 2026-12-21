@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import type { BoardMessage } from '../../src/shared/bus.js'
+import { publish, type BoardMessage } from '../../src/shared/bus.js'
 import { Sweeper } from '../../src/modules/runs/sweeper.js'
 import { hashToken } from '../../src/shared/tokens.js'
 import {
@@ -179,6 +179,47 @@ describe('hosted mode (AC6, AC20, AC21)', () => {
     expect((await get(mine, '/api/projects/ASK/ideas')).statusCode).toBe(200)
     expect((await get(mine, `/api/runs/${w.runId}`)).statusCode).toBe(200)
     expect((await get(theirs, `/api/runs/${w.runId}`)).statusCode).toBe(404)
+  })
+
+  it('streams ideas.updated to a member of its project and to nobody of another', async () => {
+    const w = await ideasWorld({ status: 'running' })
+    const member = await createUser('m@x.io')
+    const stranger = await createUser('s@x.io')
+    await addMember(w.project.id, member.id)
+    await addMember(w.other.id, stranger.id)
+    await hosted.listen({ port: 0, host: '127.0.0.1' })
+    const address = hosted.server.address()
+    if (address === null || typeof address === 'string') throw new Error('no port')
+    const controller = new AbortController()
+    const listen = async (email: string) => {
+      const response = await fetch(`http://localhost:${address.port}/api/stream`, {
+        headers: { cookie: await signIn(hosted, email) },
+        signal: controller.signal,
+      })
+      const reader = response.body!.getReader()
+      const decoder = new TextDecoder()
+      const heard = { text: '' }
+      void (async () => {
+        for (;;) {
+          const { value, done } = await reader
+            .read()
+            .catch(() => ({ value: undefined, done: true }))
+          if (done) return
+          heard.text += decoder.decode(value)
+        }
+      })()
+      return heard
+    }
+    const mine = await listen(member.email)
+    const theirs = await listen(stranger.email)
+    await settleBus()
+    await publish(db(), { topic: 'ideas.updated', key: 'ASK' })
+    await publish(db(), { topic: 'resync' })
+    await new Promise((done) => setTimeout(done, 500))
+    controller.abort()
+    expect(mine.text).toContain('event: ideas.updated')
+    expect(theirs.text).toContain('event: resync')
+    expect(theirs.text).not.toContain('ideas.updated')
   })
 })
 
@@ -379,16 +420,58 @@ describe('what an ideas run is declared as (AC15)', () => {
     expect(settled.statusCode).toBe(200)
     const events = await db()
       .selectFrom('events')
-      .select('payload')
+      .select(['phase_id', 'type', 'payload'])
       .where('run_id', '=', w.runId)
       .orderBy('ts')
       .execute()
-    const summaries = events.map((e) => e.payload.summary)
-    expect(summaries).toEqual(['Proposed: Cache the plan', 'Filed ASK-1: Cache the plan'])
+    const declared = (summary: string) => ({
+      phase_id: w.phaseId,
+      type: 'message',
+      payload: { declared: true, summary },
+    })
+    expect(w.phaseId).not.toBeNull()
+    expect(events).toMatchObject([
+      declared('Proposed: Cache the plan'),
+      declared('Filed ASK-1: Cache the plan'),
+    ])
   })
 })
 
 describe('everything that reaches a run through its task tolerates one with none (AC20)', () => {
+  it('leaves the ideas run out of a task’s cost and proposals', async () => {
+    const w = await ideasWorld({ status: 'running' })
+    const task = await seedQueuedRun(db(), { projectId: w.project.id })
+    await seedIdea(w)
+    const get = async (url: string) => (await app.inject({ method: 'GET', url })).json()
+    const cost = () => get(`/api/tasks/${task.taskId}/costs`)
+    const listed = async () =>
+      (await get('/api/projects/ASK/tasks')).tasks.find((t: { id: string }) => t.id === task.taskId)
+    const before = { task: await cost(), board: await listed() }
+    await db()
+      .insertInto('events')
+      .values({
+        id: crypto.randomUUID(),
+        run_id: w.runId,
+        phase_id: w.phaseId,
+        ts: new Date(),
+        type: 'message',
+        agent: 'ideas',
+        model: 'claude-sonnet-5',
+        tool: null,
+        target: null,
+        status: null,
+        duration_ms: null,
+        input: 1_000_000,
+        output: 1_000_000,
+        cache_read: 0,
+        cache_write: 0,
+        payload: JSON.stringify({ summary: 'reading' }),
+      })
+      .execute()
+    expect({ task: await cost(), board: await listed() }).toEqual(before)
+    expect(await get(`/api/tasks/${task.taskId}/proposals`)).toEqual([])
+  })
+
   it('serves the board, cost, proposals and the help claim beside an ideas run and its help', async () => {
     const w = await ideasWorld({ status: 'running' })
     const task = await seedQueuedRun(db(), { projectKey: 'ASK2' })
@@ -448,6 +531,85 @@ describe('notices (AC21)', () => {
     // a refused request is rolled back: no notice
     expect(ideasUpdated(seen.messages).length).toBe(before)
     expect(ideasUpdated(seen.messages).every((m) => m.key === 'ASK')).toBe(true)
+  })
+})
+
+describe('every change to an ideas run tells its project’s page (AC21)', () => {
+  const event = async (runId: string) => {
+    const { token } = (await runner_(`${runId}/tokens`, {})).json()
+    return app.inject({
+      method: 'POST',
+      url: '/api/runner/events',
+      headers: { authorization: `Bearer ${token}` },
+      payload: {
+        events: [
+          {
+            id: crypto.randomUUID(),
+            run_id: runId,
+            phase_id: null,
+            ts: new Date().toISOString(),
+            type: 'run_end',
+            agent: null,
+            model: null,
+            tool: null,
+            target: null,
+            status: 'suggested',
+            duration_ms: null,
+            usage: { input: 0, output: 0, cache_read: 0, cache_write: 0 },
+            payload: { outcome: 'suggested', reason: null },
+          },
+        ],
+      },
+    })
+  }
+  const press = (idea: string) =>
+    app.inject({
+      method: 'POST',
+      url: `/api/projects/ASK/ideas/${idea}/helps`,
+      payload: { mode: 'advise' },
+    })
+  const claimHelp = () =>
+    app.inject({
+      method: 'POST',
+      url: '/api/runner/helps/claim',
+      headers: runner,
+      payload: { runner_id: 'r1', wait_ms: 0 },
+    })
+
+  type World = Awaited<ReturnType<typeof ideasWorld>>
+  const rows: {
+    name: string
+    before?: (w: World) => Promise<unknown>
+    act: (w: World) => Promise<unknown>
+  }[] = [
+    { name: 'a run that ends', act: (w) => event(w.runId) },
+    {
+      name: 'an idea proposed',
+      act: (w) =>
+        w.call('propose_task', {
+          project: 'ask',
+          title: 'Cache the plan',
+          kind: 'improvement',
+          description_md: IMPROVEMENT_DESCRIPTION,
+          related: false,
+        }),
+    },
+    { name: 'an idea help asked', act: async (w) => press(await seedIdea(w)) },
+    {
+      name: 'an idea help claimed',
+      before: async (w) => press(await seedIdea(w)),
+      act: () => claimHelp(),
+    },
+  ]
+  it.each(rows)('publishes ideas.updated for $name', async (row) => {
+    const w = await ideasWorld({ status: 'running' })
+    await row.before?.(w)
+    await settleBus()
+    const seen = observe()
+    await row.act(w)
+    await settleBus()
+    seen.stop()
+    expect(ideasUpdated(seen.messages)).toContainEqual({ topic: 'ideas.updated', key: 'ASK' })
   })
 })
 
