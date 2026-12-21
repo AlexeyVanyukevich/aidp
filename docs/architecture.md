@@ -227,8 +227,9 @@ note is changed by removing the link and adding it again.
 
 `POST /api/projects` with a `repo_path` checks that it is a git repository and that one of its
 remotes points at `github_repo` (see "A clone the board keeps" for the registration that omits
-it); it does not check that the base branch exists on origin, so a project
-with nothing pushed can be registered. A run's fetch of the base finds out (see "Blocks").
+it); it does not check that the base branch exists on origin, nor what the clone holds, so a
+project with nothing pushed can be registered. A run's fetch of the base finds out (see
+"Blocks"), and "Start the project" reads origin to offer a project with no code its start.
 
 The Projects page lists each project's links — key, name, note, and a "Remove link to <KEY>"
 button — above an Add a link form: a `Select` of every other project not yet linked, a required
@@ -273,6 +274,10 @@ not have them. The tool lists, besides Read, Grep, Glob and (planner, verifier) 
   `propose_task`, `list_proposals`, `log_step`, `request_approval`, `save_build_report`, `stop_build`;
 - verifier (with Bash): `get_task`, `get_spec`, `list_projects`, `list_tasks`, `read_task`, `propose_task`,
   `list_proposals`, `save_report` (with `proofs`, below), `log_step`, `request_approval`.
+
+The spec writer of a Start task and the helper reviewing its spec also get `lookup_package` and
+`lookup_runtime` (see "Start the project"); the runner lists them for both phases, and the server
+registers them on those tokens alone.
 
 - `stop_build` takes `check` (1 to 300 characters), `result` (1 to 2,000) and `why` (1 to 1,000),
   each trimmed and refused when blank, in a strict schema that refuses an unknown field. It saves
@@ -650,6 +655,124 @@ with the buttons `File in <KEY>`, `Dismiss` and `Suggest how to settle`.
 `get_phase_record` (the newest 300 entries of the ideas run's phase), the board's reading tools
 and `save_help_result`, and no `get_task` or `get_spec`.
 
+## Start the project
+
+For a repository with no code, the owner describes the project on its board and a task, a **Start
+task**, suggests the stack, packages and commands. The owner approves them at the spec gate and
+receives a scaffold as a pull request. Migration 024 adds `tasks.start` (boolean, false for every
+other task), `tasks.start_settings` (the project's setup command and test commands as they were
+when the task was started) and `tasks.start_result` (what became of writing the new commands); its
+down step removes the three. A task view carries `start` and `start_result`.
+
+**The offer.** `GET /api/projects/:key/start` answers `{ state, branches, task, unpushed }`
+(`server/src/modules/projects/start.service.ts`, `start-git.ts`). The first rule that applies gives
+`state`:
+
+- `open_task`: the project has a Start task in any state but Done; `task` is its key.
+- `unknown`: origin, or a clone the owner keeps, cannot be read.
+- `no_base`: origin has branches but not the base; `branches` lists their names, sorted.
+- `has_code`: origin's base holds code, which is any file other than root files named
+  `.gitignore`, `README` or `LICENSE` (the last two with or without an extension, in any case).
+- `unpushed_code`: the clone is one the owner keeps and it holds unpushed code (below).
+- `offered`: everything else, that is origin has no branch, or its base holds no code.
+
+It reads origin at the time of the request, with `git ls-remote --heads` and, for what it must
+look into, fetches into private refs under `refs/aidp/` that it removes afterwards. The fetches
+pass an empty `--refmap=`, so no `origin/*` ref moves, and no local branch, index or working tree
+changes. A missing kept clone is made again first. An unknown project is 404.
+
+_Unpushed code_ is looked for only in a clone the owner keeps. It is a local branch, or a detached
+`HEAD`, whose commit is on no branch of origin and whose tree holds code (branches under `board/`
+are the board's own and are skipped), or a file never committed that holds code: untracked, or
+staged or changed against `HEAD`, and not git-ignored; a deletion alone does not count.
+`unpushed` is `{ branches, paths, more }`, at most 5 of each, sorted, `HEAD` naming a detached
+one, and `more` true when any was left out. Stashes and other worktrees are not looked at.
+
+**Starting.** `POST /api/projects/:key/start` takes the strict body `{ description_md }`, not
+blank and at most 100,000 characters (else 400 naming `description_md`). When the state is not
+`offered` it answers `409 conflict` with `reason: "not_offered"` and the fields of the read.
+Otherwise, in one transaction holding the project's row, it creates a task titled `Start the
+project`, moves it to Spec draft and queues its spec run, and answers 201 with the task, whose
+maker and the run's starter are the requester. Of two simultaneous requests one creates a task and
+the other gets the 409. The request pushes nothing.
+
+**On the board page** the read is its own query, outside the board's, so the columns do not wait
+for it and no board event repeats it; it is read when the page loads and after a refused start.
+When offered, a section `Start the project` holds the field `What is this project for?` and its
+button; a success moves focus to the page's heading and announces `<KEY-n> is drafting its spec.`.
+For `unpushed_code`, `no_base` and `unknown` it says why the project is not offered; for
+`has_code` and `open_task` it shows nothing. It is not a decision control: it submits the owner's
+own words, and everything suggested is decided at the spec gate and the pull request.
+
+**The claim** of a Start task's run carries `start: true`; a runner reads an absent value as
+false.
+
+**The first commit.** In the `prepare` of a Start task's spec run, before the checkout, an origin
+with no branch gets a commit with the empty tree, no parent and the message `chore: start the
+repository`, pushed to `refs/heads/<base>` without force. This is the one time the board pushes to
+a base branch. An origin that has the base gets nothing; one with other branches only blocks the
+run as `step_failed`, naming them. A push refused because the base appeared meanwhile goes on from
+origin's base; any other refusal blocks as `step_failed` with git's output, and Resume tries
+again.
+
+**The spec.** The Spec handoff of a Start task holds `<start_project/>`, under which the
+spec-writer asks what the description does not settle (language and runtime first, then what
+depends on it, including whether the programs are installed on the runner's machine), takes
+versions from the lookup tools, and asks before adding a `CLAUDE.md`, shared package or component
+kit. The spec holds a section `## Project commands` of list items only: `` - Setup: `command` ``
+or `- Setup: none`, exactly one, and `` - Test <name> (default): `command` `` or
+`` - Test <name>: `command` ``, at least one, exactly one default, names of 1 to 40 characters,
+unique ignoring case, commands of 1 to 500 characters. A missing section or a broken rule is a
+lint finding in every lint the board computes for that task's spec, so Approve refuses it
+(`server/src/modules/specs/project-commands.ts`). Other tasks' specs are not checked for it.
+
+**The lookup tools.** `lookup_package { registry: npm | pypi | crates, name }` answers `found`,
+`latest_version`, `deprecated` (`not_reported` for crates.io) and `deprecation_message` (at most
+500 characters); `lookup_runtime { runtime: node | python | rust }` answers releases newest first,
+at most 30, each with version and date, and for Node its LTS name or false (for Rust, the current
+stable release only). The server runs them (`server/src/modules/lookup/lookup.ts`): each request
+goes to one fixed host after the name passes that registry's pattern, carries an identifying
+`User-Agent`, follows no redirect to another host, and has a time limit (10 s) and a size limit
+(10 MiB). An unknown package answers `found: false`; any other failure is an error reply naming
+the source. They are registered only on the token of a Start task's spec run and of a `review`
+help at its spec gate. For that help `get_decision` carries `start_project: true`, and the helper
+checks each version and deprecation, each linked project's package against its checkout, and the
+`## Project commands` section against the requirements.
+
+**The commands of a Start run.** Every delivery run of a Start task takes both commands from the
+approved spec version it carries: the test command is the section's default, the setup command the
+section's Setup (none for `none`). The task's chosen command and the project's settings are not
+used; `PATCH /api/tasks/:id` with `test_command_id` answers 409, and the card shows `Test command:
+the default of the spec’s Project commands`. A spec run runs no setup command. A delivery run's
+tree has no code yet, so:
+
+- `prepare` runs no setup command and no test-command check. It checks instead, before Plan, that
+  the first word of the Setup command (of the test command when Setup is none) resolves in the
+  project's shell; a word holding `/`, or one not readable as a program name, passes. Otherwise it
+  blocks as `step_failed` with ``No command `<word>` resolves on the runner's machine: install it,
+then Resume.``
+- Setup runs only immediately before a run of the test command: in the tests stage, after any
+  rebase, and when a resumed Verify runs the tests again, never in prepare, plan, build, a refresh
+  or a remade worktree. The build's uncommitted paths are undone first, and what setup leaves is
+  recorded as the runner's. A failing setup command is acted on as a failing test command is (back
+  to Build within the attempt limit, then `step_failed` at `tests`), named as the setup command.
+- A Verify session continued after its worktree was made again runs setup and the test command
+  before it goes on.
+
+**Writing the commands.** When the PR poller or the merge action moves a Start task from Review to
+Done, one transaction holding the task's row, then the project's row and its test commands' rows,
+compares the project's setup command and test commands with `start_settings`
+(`server/src/modules/projects/start-result.ts`). Equal, it writes the approved spec's: the setup
+command (none clears it); the default entry takes the spec default's name and command and keeps
+its id, except that an entry already holding that name takes the command and becomes the default;
+every other spec test is added, or set on the entry of the same name; none is removed; and
+`project.updated` is published. Changed, it writes nothing. A move to Done by hand from Review
+reads the pull request of the latest delivery run once with `gh pr view`, before the move's
+transaction, and writes only when it is merged. `start_result` records `written`,
+`settings_changed`, `not_merged`, `no_pr` or `unreadable`, once, and the card lists the commands
+under a sentence for it. Mark done from Backlog, Spec review or Failed reads, writes and records
+nothing. No command is checked to resolve in the clone.
+
 ## A spec run
 
 **Draft spec** queues a spec run; **Redraft** queues one carrying the latest version and the
@@ -688,7 +811,9 @@ claim's current links, run the setup command again. A failure of any step is a `
 block at `spec` with no process run. The refresh rewrites `excluded-paths.json` only because it
 reuses the Plan-stage refresh; nothing in a spec run reads that file. The spec-writer has no
 commits of its own, which makes the undo and the fast-forward safe. A run paused before
-`spec-base.txt` existed gets it written at the refresh, from the HEAD before the fast-forward.
+`spec-base.txt` existed gets it written at the refresh, from the HEAD before the fast-forward. The
+spec run of a Start task runs no setup command, here or at prepare, and first gives an empty
+origin its first commit (see "Start the project").
 
 _The base-moved note._ Each time a spec-writer process starts, resumes or restarts, the runner
 writes the worktree's HEAD to `spec-base.txt` in the run directory (a spec run never writes
@@ -1190,7 +1315,7 @@ refusal stays on the field, which takes focus, and any other failure is written 
 alert, which takes focus. Save and Cancel of either form on the page return focus to its Edit
 button. The next claim carries the changed command to the runner.
 In the `prepare`
-stage of every spec run and delivery run, once the worktree is checked out, the runner runs it
+stage of every spec run and delivery run but a Start task's (see "Start the project"), once the worktree is checked out, the runner runs it
 with `sh -c` in the worktree (on Windows, `bash -c` with Git for Windows' bash; see "The project's
 shell"), bounded by `TEST_TIMEOUT_MS`, before any phase starts: it is how
 the repository's dependencies — and so the `charter` rules `CLAUDE.md` imports — are there when
@@ -1205,8 +1330,8 @@ a pipe never keeps a run waiting. A command that ends after the daemon began to 
 ended, is not judged. The run is blocked `runner_stopped`; setup sends no `setup_command` event
 then, and no `step_failed` block.
 
-A delivery run then checks its test command statically, still in `prepare` and before Plan or
-Build, with the test command's own environment and the worktree as the working directory
+A delivery run, unless its task is a Start task, then checks its test command statically, still
+in `prepare` and before Plan or Build, with the test command's own environment and the worktree as the working directory
 (`runner/src/command-check.ts`). The command's words are its text split on whitespace. The check
 passes, without looking further, when the first word is a `NAME=value` assignment, begins with
 `(`, `{` or `!`, is a shell reserved word, or holds quoting or expansion (`'`, `"`, `$`, a
@@ -1526,7 +1651,8 @@ transaction that queues the run, so the resume claim carries the new command. Th
 field's hint on the card says so. Resume of any other block leaves `runs.test_command` as it is. A spec run's claim carries the task's chosen command, else the default, read at claim
 and not stored. `GET /api/tasks/:id` carries `test_command_id` and `tested_with`, the
 `test_command` of the task's latest delivery run that has started (a newer run that never started
-does not hide an older one), or null.
+does not hide an older one), or null. A Start task uses none of this: its delivery runs take
+their commands from the approved spec (see "Start the project").
 
 **Platforms.** `tasks.platforms` and `proposals.platforms` (migration 020, `text[]`, not null,
 empty by default) say which platforms a task is specific to: any of `windows`, `macos` and
@@ -1652,8 +1778,8 @@ the run slot is busy, and each help process sends its own heartbeat. A help is i
 session, in the asking run's worktree, with its own run directory and a
 token limited to the run (`run_tokens.help_id`) that reaches only the helper's tools: Read, Grep,
 Glob, `get_task`, `get_spec`, `list_projects`, `list_tasks`, `read_task`, `get_question`,
-`get_decision`, `get_phase_record` and `save_help_result`. The guard
-refuses everything else. The model follows the help's mode (`helpModel` in
+`get_decision`, `get_phase_record` and `save_help_result`, and, for a review of a Start task's
+spec, `lookup_package` and `lookup_runtime`. The guard refuses everything else. The model follows the help's mode (`helpModel` in
 `runner/src/phases/agents.ts`): the question helps (`suggest`, `suggest_all`, `explain`) run on
 Sonnet at high effort, the decision helps (`review`, `review_plan`, `restate`, `recommend`, `check`, `advise`,
 `code_review`) on Opus at high effort. `carryHelp` passes the mode to `runProcess` for the first
@@ -2724,7 +2850,7 @@ follows a start failure is ignored. Resume continues from the checkpoint with "Y
 interrupted. Continue from where you stopped."; a stage with no session reruns its step. A session
 Claude Code deleted fails the run, while a session killed before its first message is started
 again on a new session in the same phase row; a process the runner itself stopped is neither. A worktree that is gone is made again (see "A lost
-worktree"). A fetch of the base (`git fetch origin <base>`) that finds no such branch on origin, as in a new project with nothing pushed, blocks as `step_failed` with the same command and, as its output, the board's sentence: `origin of <repo> has no branch <base>: a run starts from origin/<base>, so push a first commit to <base> on origin, then try again.` Resume prepares the run once a commit is on the base branch; any other failed fetch keeps git's own output.
+worktree"). A fetch of the base (`git fetch origin <base>`) that finds no such branch on origin, as in a new project with nothing pushed, blocks as `step_failed` with the same command and, as its output, the board's sentence: `origin of <repo> has no branch <base>: a run starts from origin/<base>, so push a first commit to <base> on origin, then try again.` Resume prepares the run once a commit is on the base branch; any other failed fetch keeps git's own output. A Start task's spec run does not meet this on an empty origin, since it pushes the first commit itself.
 
 **A refused block.** When something outside the run refuses a `claude` process, the run blocks and
 keeps its worktree, its session and its paid phases instead of failing. The runner classifies how
@@ -2867,7 +2993,8 @@ directory is gone does not block a new one at the same path.
 **A lost worktree.** A delivery run resumed past `prepare` whose worktree directory does not
 exist adds it again on its branch `board/<KEY>-r<n>`, runs the setup command and replaces the
 excluded paths with what setup left (a Plan-stage resume skips setup there, since its refresh
-runs it), and continues from its checkpoint. If the branch is gone too the run ends `failed`
+runs it; a Start task's run skips it everywhere, see "Start the project"), and continues from its
+checkpoint. If the branch is gone too the run ends `failed`
 with "the run's worktree and its branch <branch> are gone". A spec run resumed past `prepare`
 gets a detached worktree of `origin/<base>` again, then the Spec-stage refresh runs as usual; the
 worktree is at the base's current tip while `spec-base.txt` keeps the base the spec-writer last

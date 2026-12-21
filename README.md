@@ -43,6 +43,12 @@ line when it starts. Setting `GH_BIN` to a program that is not there is still an
 `git+ssh` URLs: git needs to reach GitHub for them, with an SSH key or with
 `git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"`.
 
+For a project started from an empty repository ("Start the project" on its board), the server also
+calls the public registries npm (`registry.npmjs.org`), PyPI (`pypi.org`) and crates.io
+(`crates.io`), and the release lists of Node (`nodejs.org`), Python (`www.python.org`) and Rust
+(`static.rust-lang.org`), to read current versions and deprecations while the spec is written and
+reviewed.
+
 On Windows it also needs Git for Windows, whose bash runs each project's setup and test commands,
 and the runner takes Claude Code and the GitHub CLI only as `.exe` files: Claude Code's native
 installer gives `claude.exe`, and the GitHub CLI's installer `gh.exe`. A `.cmd` shim, as an npm
