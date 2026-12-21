@@ -329,23 +329,3 @@ export interface SpecCriterion {
 /** How the owner settles a proposal. `wait` belongs to a later slice and is never offered yet. */
 export const PROPOSAL_OUTCOMES = ['file', 'workaround', 'wait', 'dismiss'] as const
 export type ProposalOutcome = (typeof PROPOSAL_OUTCOMES)[number]
-
-/** A project's setup command and test commands: a spec's `## Project commands`, or settings. */
-export interface ProjectCommands {
-  setup: string | null
-  tests: { name: string; command: string; default: boolean }[]
-}
-
-export const START_OUTCOMES = [
-  'written',
-  'settings_changed',
-  'not_merged',
-  'no_pr',
-  'unreadable',
-] as const
-export type StartOutcome = (typeof START_OUTCOMES)[number]
-
-/** What became of writing a Start task's commands, with the commands of its spec. */
-export interface StartResult extends ProjectCommands {
-  outcome: StartOutcome
-}
