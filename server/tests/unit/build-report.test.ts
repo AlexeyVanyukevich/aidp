@@ -4,7 +4,11 @@ import {
   baseRunRefusal,
   BAD_COUNTS,
   BLANK_FAILING_LINE,
+  CANNOT_RUN_NOTICE,
+  CODE_FRAME,
   LOAD_ONLY,
+  noticesOf,
+  TYPEERROR_NOTICE,
   NO_CALL,
   NO_CALL_CD,
   NO_TALLY,
@@ -357,11 +361,122 @@ const TEST_ROWS: { name: string; entry: BuildEntry; calls: BashCall[]; expected:
       expected:
         'the command ran in this Build phase, but the output kept from it (the last 64 KiB of a call that succeeded, about the first 10 KB of one that failed) does not contain the quoted failing line; a command that fails keeps only its start, so run a failing command with long output again as `f=$(mktemp); <command> > "$f" 2>&1; s=$?; tail -c 8000 "$f"; rm -f "$f"; exit $s` and save that whole line as the command',
     },
+    {
+      name: 'a numbered code-frame line',
+      entry: failing('108|     throw new GitError(command, output)'),
+      calls: [call('108|     throw new GitError(command, output)')],
+      expected: CODE_FRAME,
+    },
+    {
+      name: 'a code-frame line with a > marker',
+      entry: failing('> 108|     throw new GitError(command, output)'),
+      calls: [call('> 108|     throw new GitError(command, output)')],
+      expected: CODE_FRAME,
+    },
+    {
+      name: 'a code-frame line with ANSI escapes',
+      entry: failing('\u001b[31m108|     throw new GitError(command, output)\u001b[0m'),
+      calls: [call('108|     throw new GitError(command, output)')],
+      expected: CODE_FRAME,
+    },
+    {
+      name: 'a code-frame line with a ❯ marker',
+      entry: failing('❯ 108| throw new X()'),
+      calls: [call('❯ 108| throw new X()')],
+      expected: CODE_FRAME,
+    },
+    {
+      name: 'a Playwright frame line with a space before the bar',
+      entry: failing('> 108 |     await expect(x)'),
+      calls: [call('> 108 |     await expect(x)')],
+      expected: CODE_FRAME,
+    },
+    {
+      name: 'a code-frame pointer line',
+      entry: failing('     |     ^'),
+      calls: [call('     |     ^')],
+      expected: CODE_FRAME,
+    },
+    {
+      name: 'a code-frame line whose command no call ran',
+      entry: failing('108|     throw new GitError(command, output)'),
+      calls: [call(FAILING, 'pwd')],
+      expected: CODE_FRAME,
+    },
+    {
+      name: 'a non-frame assertion error',
+      entry: failing(FAILING),
+      calls: [call(FAILING)],
+      expected: null,
+    },
+    {
+      name: 'a GitError line',
+      entry: failing('GitError: git failed'),
+      calls: [call('GitError: git failed')],
+      expected: null,
+    },
+    {
+      name: 'a line with a bar after text',
+      entry: failing('expected a | b to equal c'),
+      calls: [call('expected a | b to equal c')],
+      expected: null,
+    },
+    {
+      name: 'a line with digits after text before a bar',
+      entry: failing('expected 108 | 2'),
+      calls: [call('expected 108 | 2')],
+      expected: null,
+    },
   ]
 
 describe('refusalOf', () => {
   it.each(TEST_ROWS)('$name', ({ entry: e, calls, expected }) => {
     expect(refusalOf(e, calls)).toBe(expected)
+  })
+})
+
+const named = (name: string, line: string): BuildEntry => ({ ...failing(line), name })
+const reasoned = (name: string, reason: 'guards_base' | 'refactor' | 'cannot_run'): BuildEntry => ({
+  name,
+  reason,
+  why: 'because',
+})
+const NOTICE_ROWS: { name: string; entries: BuildEntry[]; expected: string[] }[] = [
+  {
+    name: 'a TypeError that is not a function',
+    entries: [named('a', 'TypeError: keeperProblem is not a function')],
+    expected: [`- a: ${TYPEERROR_NOTICE}`],
+  },
+  {
+    name: 'a TypeError after a runner marker',
+    entries: [named('a', 'FAIL TypeError: keeper.ensure is not a function')],
+    expected: [`- a: ${TYPEERROR_NOTICE}`],
+  },
+  {
+    name: 'a TypeError that is not about a function',
+    entries: [named('a', 'TypeError: x is not iterable')],
+    expected: [],
+  },
+  {
+    name: 'an AssertionError that mentions a function',
+    entries: [named('a', 'AssertionError: foo is not a function')],
+    expected: [],
+  },
+  {
+    name: 'only cannot_run among the reasons',
+    entries: [reasoned('g', 'guards_base'), reasoned('c', 'cannot_run'), reasoned('r', 'refactor')],
+    expected: [`- c: ${CANNOT_RUN_NOTICE}`],
+  },
+  {
+    name: 'notices in entry order',
+    entries: [reasoned('c', 'cannot_run'), named('a', 'TypeError: q is not a function')],
+    expected: [`- c: ${CANNOT_RUN_NOTICE}`, `- a: ${TYPEERROR_NOTICE}`],
+  },
+]
+
+describe('noticesOf', () => {
+  it.each(NOTICE_ROWS)('$name', ({ entries, expected }) => {
+    expect(noticesOf(entries)).toEqual(expected)
   })
 })
 

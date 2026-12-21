@@ -8,6 +8,11 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { buildTestApp, closeTestDb, getTestDb, resetDb, TEST_RUNNER_KEY } from './helpers.js'
 import { LIMITS } from '../../src/modules/approvals/approval-rules.js'
+import {
+  CANNOT_RUN_NOTICE,
+  CODE_FRAME,
+  TYPEERROR_NOTICE,
+} from '../../src/modules/mcp/build-report.js'
 import { renderPlan } from '../../src/modules/mcp/plan-check.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -1262,7 +1267,7 @@ describe('save_build_report', () => {
     starts?: Record<string, unknown>[]
     /** A phase_start of the other phase. */
     otherStart?: Record<string, unknown>
-    result: { saved: number; runs?: number } | { refused: [string, string][] }
+    result: { saved: number; runs?: number; notices?: string[] } | { refused: [string, string][] }
   }
   const FULL = 'abc1234def567890abc1234def567890abc12345'
   const HASH = FULL.slice(0, 7)
@@ -1290,6 +1295,9 @@ describe('save_build_report', () => {
     ...over,
   })
   const BASE_EVENTS = [ran(TALLY)]
+  const TYPE_ERROR = 'TypeError: keeperProblem is not a function'
+  const FRAME = '108|     throw new GitError(command, output)'
+  const cannotRun = { name: 'tests/unit/c.test.ts > c', reason: 'cannot_run', why: 'no docker' }
   const ROWS: Row[] = [
     {
       name: 'a failing run its Bash event backs',
@@ -1470,6 +1478,24 @@ describe('save_build_report', () => {
         ],
       },
     },
+    {
+      name: 'a TypeError that is not a function, saved with a notice',
+      events: [ran(TYPE_ERROR)],
+      tests: [failing({ failing_line: TYPE_ERROR })],
+      result: { saved: 1, notices: [`- ${failing().name}: ${TYPEERROR_NOTICE}`] },
+    },
+    {
+      name: 'a cannot_run reason, saved with a notice',
+      events: [],
+      tests: [cannotRun],
+      result: { saved: 1, notices: [`- ${cannotRun.name}: ${CANNOT_RUN_NOTICE}`] },
+    },
+    {
+      name: 'a code-frame line and a cannot_run reason, refused with no notice',
+      events: [ran(FRAME)],
+      tests: [failing({ failing_line: FRAME }), cannotRun],
+      result: { refused: [[failing().name, CODE_FRAME]] },
+    },
   ]
 
   it.each(ROWS)('$name', async ({ events, starts, otherStart, tests, baseRuns, result }) => {
@@ -1484,9 +1510,10 @@ describe('save_build_report', () => {
     const rows = await saved(runId)
     if ('saved' in result) {
       expect(answer.isError).toBeFalsy()
-      expect(text(answer)).toBe(
+      expect(text(answer).split('\n')).toEqual([
         `Build report saved: ${result.saved} tests and ${result.runs ?? 0} base runs.`,
-      )
+        ...(result.notices ?? []),
+      ])
       expect(rows).toHaveLength(1)
       expect(rows[0]).toMatchObject({ phase_id: phaseId, kind: 'build_report' })
       expect(rows[0]?.data).toEqual({ tests, base_runs: baseRuns ?? [] })
