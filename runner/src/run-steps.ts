@@ -31,7 +31,7 @@ import {
 import type { Refusal } from './refusal.js'
 import { refusedReason } from './failure-reason.js'
 import { newEvent, type EventSink } from './sink.js'
-import { runTestCommand } from './test-command.js'
+import { runTestCommand, type TestRun } from './test-command.js'
 import {
   deleteDirectory,
   guardPath,
@@ -348,17 +348,8 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
     throw new Release()
   }
 
-  /**
-   * The project's setup command, run in the fresh worktree before any phase starts, so the
-   * repository's own rules (its dependencies) are there when the agents' sessions begin. A
-   * failure or a timeout blocks the run in `prepare`; Resume runs the stage again.
-   */
-  const runSetup = async (
-    command: string | null,
-    beforeBlock?: () => Promise<void>,
-    base?: string,
-  ) => {
-    if (command === null) return
+  /** Runs the setup command and sends its event; what a failure means is the caller's. */
+  const execSetup = async (command: string): Promise<TestRun> => {
     const result = await (deps.runTests ?? runTestCommand)(command, io.worktree, {
       timeoutMs: deps.config.testTimeoutMs,
       ...(deps.shutdown === undefined ? {} : { signal: deps.shutdown }),
@@ -379,7 +370,22 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
         output_tail: result.output.slice(-4_096),
       },
     })
-    if (!ok) {
+    return result
+  }
+
+  /**
+   * The project's setup command, run in the fresh worktree before any phase starts, so the
+   * repository's own rules (its dependencies) are there when the agents' sessions begin. A
+   * failure or a timeout blocks the run in `prepare`; Resume runs the stage again.
+   */
+  const runSetup = async (
+    command: string | null,
+    beforeBlock?: () => Promise<void>,
+    base?: string,
+  ) => {
+    if (command === null) return
+    const result = await execSetup(command)
+    if (result.exitCode !== 0) {
       await beforeBlock?.()
       await block('step_failed', { command, output: result.output.slice(-4_096) })
     }
@@ -881,6 +887,7 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
     checkpoint,
     block,
     blockRefused,
+    execSetup,
     runSetup,
     setupOwed,
     undoUncommitted,
