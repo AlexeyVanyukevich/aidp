@@ -31,6 +31,7 @@ export async function draftSpec(
       ...(run.spec === null ? {} : { specVersion: run.spec.version, specMd: run.spec.body_md }),
       ...(run.note === null ? {} : { note: run.note }),
       failedRun: run.failed_run ?? null,
+      startProject: run.start === true,
       budgetUsd: task.budget_usd,
       summaries: [],
       linked: linkedForHandoff(runDir),

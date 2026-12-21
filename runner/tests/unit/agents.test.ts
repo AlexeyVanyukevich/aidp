@@ -202,6 +202,8 @@ describe('the spec-writer', () => {
     'mcp__board__save_spec',
     'mcp__board__log_step',
     'mcp__board__request_approval',
+    'mcp__board__lookup_package',
+    'mcp__board__lookup_runtime',
   ]
 
   it('drafts on Sonnet at high effort, with read tools and the board alone', () => {
@@ -937,6 +939,8 @@ describe('the helper', () => {
         'mcp__board__list_tasks',
         'mcp__board__read_task',
         'mcp__board__save_help_result',
+        'mcp__board__lookup_package',
+        'mcp__board__lookup_runtime',
       ].toSorted(),
     )
     expect(helper.tools).toEqual(PHASES.help.tools)
