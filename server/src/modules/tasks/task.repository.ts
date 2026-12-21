@@ -1,5 +1,5 @@
 import { sql, type Kysely, type Transaction } from 'kysely'
-import type { Database } from '../../db/schema.js'
+import type { Database, StartResult } from '../../db/schema.js'
 import { normalisePlatforms, type Platform } from '../../shared/platforms.js'
 import { planToKeepFor } from './plan-history.queries.js'
 import {
@@ -31,6 +31,10 @@ export interface TaskView {
   /** What the latest delivery run that started tests with; null when none has. */
   tested_with: string | null
   project: { key: string; name: string; github_repo: string }
+  /** Whether Start the project made the task. */
+  start: boolean
+  /** What became of writing a Start task's commands to the project; null until decided. */
+  start_result: StartResult | null
   /** The question the card waits on: open, or expired and blocking it; a batch's count. */
   approval: { id: string; kind: ApprovalKind; status: ApprovalStatus; questions: number } | null
   /** Why a Blocked card is blocked; null in any other state. */
@@ -157,6 +161,8 @@ export class TaskRepository {
         'tasks.budget_usd',
         'tasks.test_command_id',
         'tasks.platforms',
+        'tasks.start',
+        'tasks.start_result',
         'tasks.project_id',
         'projects.key as project_key',
         'projects.name as project_name',
@@ -225,6 +231,8 @@ export class TaskRepository {
       budget_usd: row.budget_usd === null ? null : Number(row.budget_usd),
       test_command_id: row.test_command_id,
       platforms: row.platforms,
+      start: row.start,
+      start_result: row.start_result,
       tested_with: tested?.test_command ?? null,
       project: { key: row.project_key, name: row.project_name, github_repo: row.github_repo },
       approval:

@@ -24,6 +24,8 @@ export interface RunWork {
   id: string
   number: number
   kind: RunKind
+  /** Present, and true, for a run of a Start task. */
+  start?: true
   /** A delivery run's approved version; a spec run's version it redrafts, or null. */
   spec_version: number | null
   /** What the owner asked a redraft to change. */
@@ -481,6 +483,7 @@ export class RunnerService {
         'tasks.title',
         'tasks.description_md',
         'tasks.budget_usd',
+        'tasks.start',
         'projects.key',
         'projects.repo_path',
         'projects.repo_kept',
@@ -558,6 +561,8 @@ export class RunnerService {
       id: row.id,
       number: row.run_number,
       kind: row.kind,
+      // Sent only when true: a runner reads an absent value as false.
+      ...(row.start ? { start: true } : {}),
       spec_version: row.spec_version,
       note: row.note,
       failed_run: failedRun,

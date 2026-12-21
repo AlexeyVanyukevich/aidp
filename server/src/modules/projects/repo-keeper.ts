@@ -11,7 +11,7 @@ const run = promisify(execFile)
 
 /** A clone that takes longer than this is given up, and its folder removed. */
 export const CLONE_TIMEOUT_MS = 300_000
-const FETCH_TIMEOUT_MS = 120_000
+export const FETCH_TIMEOUT_MS = 120_000
 const OUTPUT_TAIL = 2000
 
 /** What the board's own git work can refuse, named for the page. */
@@ -55,16 +55,21 @@ function outputOf(error: unknown): string {
   return tail(`${e.stderr ?? ''}${e.stdout ?? ''}`.trim() || (e.message ?? String(error)))
 }
 
+/** Git as the server runs it: a time limit, no prompt for credentials, no console window. */
+export const runGit = (cwd: string, args: string[], timeout = FETCH_TIMEOUT_MS) =>
+  run('git', args, {
+    cwd,
+    timeout,
+    windowsHide: true,
+    // A listing of a large tree is longer than execFile's default.
+    maxBuffer: 64 * 1024 * 1024,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+  })
+
 export function createRepoKeeper(options: { home: string; cloneBase: string }): RepoKeeper {
   const folder = (key: string) => join(options.home, 'repos', key)
   const urlOf = (githubRepo: string) => `${options.cloneBase}/${githubRepo}.git`
-  const git = (cwd: string, args: string[], timeout = FETCH_TIMEOUT_MS) =>
-    run('git', args, {
-      cwd,
-      timeout,
-      windowsHide: true,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
-    })
+  const git = runGit
 
   const originOf = async (path: string): Promise<string | undefined> => {
     try {

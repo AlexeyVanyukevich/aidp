@@ -32,6 +32,12 @@ export const UpdateProjectBody = Type.Object(
 
 export const ProjectKeyParams = Type.Object({ key: Type.String() })
 
+// Blankness and length are checked in the service so a refusal names the field.
+export const StartBody = Type.Object(
+  { description_md: Type.String() },
+  { additionalProperties: false },
+)
+
 export const LinkBody = Type.Object(
   { target: Type.String({ maxLength: 100 }), note: Type.String({ maxLength: 5000 }) },
   { additionalProperties: false },
