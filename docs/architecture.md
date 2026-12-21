@@ -3006,6 +3006,74 @@ other route and opens no stream. Focus moves to the page's `h1` after sign-in an
 suite's global setup also starts a second server in `hosted` mode on a database of its own, with two
 users and one project, for the sign-in journey; its teardown drops that database.
 
+## Agents on a hosted board
+
+This section records decisions of AIDP-258 about how agents run when the board is offered as a
+website. None of it is built yet: it is not built, and `## Users and sign-in` and the rest of this
+document describe what the board does today. Each sibling task listed in the table at the end
+updates this section to what it built when it ships.
+
+**Editions.** The web edition is the board reached as a website. It needs no Claude Code on any
+machine, and its agents run through API requests, with the board's MCP server as their tools. The
+local install keeps `claude -p`, the worktree, the guard, the event hooks and the project's own
+tests, as `## A delivery run` describes. The board tells the two apart by a capability list that
+AIDP-307 specifies.
+
+**Account.** The web edition spends API keys only, each user's own (AIDP-303, AIDP-309). A hosted
+board offers no claude.ai login and no subscription rate limits: the Agent SDK's documentation, as
+the task quotes it, says third-party products may not offer them without Anthropic's approval. The
+local install keeps the CLI's own login as its default account. That a local install may also
+choose an API key for a process is decided under keys below; which account a project, task or run
+spends is AIDP-303's.
+
+**Where agents run.** The server-side runner calls the Claude API directly (AIDP-306), with the
+board's MCP server as the agent's tools (AIDP-305). The Agent SDK on a server and Anthropic's
+managed or cloud agents were considered and not chosen. No Claude Code is installed on a hosted
+server.
+
+**Keys.** The rules below are about Claude API keys; they do not decide how a hosted board gets a
+GitHub token, which AIDP-377 does.
+
+- Kept: encrypted at rest with a master key read from the server's environment. No route returns a
+  key, whole or in part, and no log, event or error message holds one.
+- On the web edition a key reaches only the API call that spends it.
+- On the local install a key reaches a `claude` process only when the board chose that key for that
+  process (AIDP-186's rule), as `ANTHROPIC_API_KEY` or the like. AIDP-303's local-install keys and
+  AIDP-283's continuation at a usage limit need this.
+- On either edition a key never reaches a project's test command, a project process or any other
+  process.
+- Not decided here: the choice of account per project, task or run (AIDP-303) and the billing kind
+  (AIDP-186). Today's runner environment passes any `ANTHROPIC_*` variable to every process; that
+  is what AIDP-186 changes.
+
+**Hooks.** An API run has no shell or file tools and only the board's MCP tools, so it has no guard
+hook to evade. The runner records the run's events and usage itself from the API's responses, not
+from stream-json. The first run kinds for the web edition are those that need no checkout: title,
+rephrase and a help on the board's own records. AIDP-306 names the rest.
+
+**Code access.** A spec or plan run on the web edition reads the code through a read-only
+code-reading tool of the board's MCP server, so that "only the board's MCP tools" holds. The tool is
+backed by the GitHub API or by the board-kept clone of a repository (AIDP-220) on the server's own
+machine. AIDP-305 (the MCP server) and AIDP-306 (the runner that uses it) build it. The GitHub API
+does not work today: the board reaches GitHub only through the `gh` CLI, and AIDP-377 gives a hosted
+board its GitHub access. Without a checkout the web edition's agents cannot run a command, run a
+test, edit a file or commit.
+
+**Build and Verify.** They stay on the local install. A hosted board gets them through the owner's
+own runner connecting to it (AIDP-308). A hosted sandbox (AIDP-310) is not chosen. A web edition
+with no connected runner carries a task through its plan and no further.
+
+| Task     | Title                                     | State at writing | Takes as given                                                                                                                       |
+| -------- | ----------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| AIDP-303 | Agent accounts and keys in the app        | backlog          | account, keys                                                                                                                        |
+| AIDP-304 | The board as a website                    | backlog          | editions; password sign-in exists (AIDP-309); AIDP-304 decides hosting, HTTPS, the database and whether to change the sign-in method |
+| AIDP-305 | MCP reachable by API requests             | backlog          | where agents run, hooks, code access                                                                                                 |
+| AIDP-306 | A runner that calls the Claude API        | backlog          | where agents run, keys, hooks, code access                                                                                           |
+| AIDP-307 | Edition and capability list               | backlog          | editions, Build and Verify                                                                                                           |
+| AIDP-308 | The owner's runner serving a hosted board | backlog          | editions, Build and Verify                                                                                                           |
+| AIDP-309 | Users, sessions and project membership    | done             | account, keys                                                                                                                        |
+| AIDP-310 | Hosted sandbox for Build and Verify       | backlog          | editions, Build and Verify (a sandbox is not chosen)                                                                                 |
+
 ## Security
 
 New migrations, and changes to migrations from the base branch, need the owner's approval. A new
