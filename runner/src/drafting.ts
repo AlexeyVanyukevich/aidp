@@ -20,6 +20,8 @@ export async function draftSpec(
   const { worktree, runDir } = runPaths(deps.config.home, run.id)
   const steps = runSteps(work, deps, { worktree, runDir, budgetUsd: task.budget_usd })
   const { state } = steps
+  /** A Start task's tree holds no code yet: its spec run installs nothing. */
+  const setupCommand = run.start === true ? null : project.setup_command
 
   const handoff = async () =>
     buildHandoff({
@@ -67,9 +69,11 @@ export async function draftSpec(
           // A prepare that stopped partway may have left its worktree behind.
           if (work.kind === 'resume')
             await steps.removeWorktree('draft_prepare', project.repo_path, worktree)
+          if (run.start === true)
+            await deps.git.startRepository(project.repo_path, project.base_branch)
           await deps.git.prepareDetachedWorktree(project.repo_path, project.base_branch, worktree)
           await steps.prepareLinkedCheckouts()
-          await steps.runSetup(project.setup_command)
+          await steps.runSetup(setupCommand)
           state.stage = 'spec'
           state.attempt = 1
           break
@@ -85,7 +89,7 @@ export async function draftSpec(
               'spec',
               project.repo_path,
               project.base_branch,
-              project.setup_command,
+              setupCommand,
             )
             if (kept.replaced) await steps.savedAnswerSent(false)
           }
