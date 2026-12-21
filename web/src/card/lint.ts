@@ -20,6 +20,26 @@ export function lintMessage(finding: LintFinding): string {
       return `${finding.id} has “${finding.text}” in its parentheses, which is neither a requirement id nor owner.`
     case 'prose_in_list':
       return `Under ${finding.section} every line must be an item or indented under one: “${finding.text}”.`
+    case 'no_project_commands':
+      return 'The spec needs a ## Project commands section.'
+    case 'commands_setup_missing':
+      return 'Project commands needs one Setup item: “- Setup: `command`” or “- Setup: none”.'
+    case 'commands_setup_repeated':
+      return 'Project commands has more than one Setup item.'
+    case 'commands_no_test':
+      return 'Project commands needs at least one Test item: “- Test name (default): `command`”.'
+    case 'commands_no_default':
+      return 'Project commands needs one test command marked (default).'
+    case 'commands_two_defaults':
+      return 'Project commands marks more than one test command (default).'
+    case 'commands_repeated_name':
+      return `Project commands names “${finding.text}” twice.`
+    case 'commands_long_name':
+      return `A test command’s name is 1 to 40 characters: “${finding.text}”.`
+    case 'commands_bad_command':
+      return `A command is 1 to 500 characters and not blank: “${finding.text}”.`
+    case 'commands_unknown_item':
+      return `Project commands holds only Setup and Test items, each command in backticks: “${finding.text}”.`
     default:
       return finding.code
   }

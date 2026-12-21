@@ -17,6 +17,7 @@ import type {
   Platform,
   RunView,
   SpecView,
+  StartView,
   TestCommand,
   TaskCard,
   TaskView,
@@ -140,6 +141,9 @@ export const api = {
     request<{ project: ProjectView; tasks: TaskCard[] }>('GET', `/api/projects/${key}/tasks`),
   createTask: (key: string, input: { title: string; description_md?: string }) =>
     request<TaskView>('POST', `/api/projects/${key}/tasks`, input),
+  startState: (key: string) => request<StartView>('GET', `/api/projects/${key}/start`),
+  startProject: (key: string, description_md: string) =>
+    request<TaskView>('POST', `/api/projects/${key}/start`, { description_md }),
   reorderTasks: (key: string) =>
     request<{ reordered: number }>('POST', `/api/projects/${key}/tasks/reorder`),
   task: (id: string) => request<TaskView>('GET', `/api/tasks/${id}`),

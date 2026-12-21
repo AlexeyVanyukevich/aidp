@@ -56,6 +56,7 @@ import { AllowFilesForm } from './AllowFilesForm'
 import { decisionMode, decisionRenderers, HelpButtons, HelpResults } from './HelpPanel'
 import { CostTab } from './CostTab'
 import { PlanTab } from './PlanTab'
+import { StartCommands } from './StartCommands'
 import { PlatformsChoice, PlatformWarning } from './PlatformsChoice'
 import { arrivals, proposalHelpAnnouncement, proposalsKey, ProposalsTab } from './ProposalsTab'
 import { PrTab } from './PrTab'
@@ -652,6 +653,9 @@ export function CardDrawer() {
                 task={t}
                 onChoose={(id, said) => choose.mutate(id, { onSuccess: () => setMessage(said) })}
               />
+              {t.start_result !== null && (
+                <StartCommands projectKey={t.project.key} result={t.start_result} />
+              )}
               <PlatformsChoice
                 key={t.id}
                 task={t}
@@ -767,7 +771,7 @@ function RerunNote({
  * The command a task's run tests with: a choice until the card is Done, and then what the last
  * started run used. The choice saves at once; focus stays on the select.
  */
-function TestCommandChoice({
+export function TestCommandChoice({
   task,
   onChoose,
 }: {
@@ -780,6 +784,14 @@ function TestCommandChoice({
   })
   const line = testCommandLine(task.state, task.tested_with)
   if (task.state === 'done') return line === null ? null : <p className="muted">{line}</p>
+  // A Start task's runs take the command its spec names: there is nothing to choose.
+  if (task.start)
+    return (
+      <>
+        <p>Test command: the default of the spec’s Project commands</p>
+        {line !== null && <p className="muted">{line}</p>}
+      </>
+    )
 
   const list = commands.data ?? []
   const fallback = list.find((c) => c.is_default)
