@@ -20,8 +20,6 @@ import type {
   ProposalOutcome,
   RunStatus,
   SpecCriterion,
-  StartResult,
-  ProjectCommands,
   SuggestionStatus,
   TaskState,
 } from '../shared/vocabulary.js'
@@ -56,6 +54,19 @@ export interface ProjectTestCommandsTable {
   command: string
   is_default: Generated<boolean>
   created_at: Generated<Date>
+}
+
+/** A project's setup command and test commands: a spec's `## Project commands`, or settings. */
+export interface ProjectCommands {
+  setup: string | null
+  tests: { name: string; command: string; default: boolean }[]
+}
+
+export type StartOutcome = 'written' | 'settings_changed' | 'not_merged' | 'no_pr' | 'unreadable'
+
+/** What became of writing a Start task's commands, with the commands of its spec. */
+export interface StartResult extends ProjectCommands {
+  outcome: StartOutcome
 }
 
 export interface TasksTable {
