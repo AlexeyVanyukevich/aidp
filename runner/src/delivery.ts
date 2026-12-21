@@ -293,7 +293,6 @@ export async function carryOut(
   const tests = async (): Promise<Judged> => {
     // The test command judges only committed work: the builder's leftovers go first.
     await steps.undoUncommitted(project.base_branch, 'builders')
-    rmSync(join(runDir, TESTS_OWED_FILE), { force: true })
     rmSync(join(runDir, SETUP_FAILED_FILE), { force: true })
     if (lateSetup !== null) {
       const clean = await uncommitted()
@@ -316,6 +315,8 @@ export async function carryOut(
     })
     if (classifyTestRun(result) === 'passed') writeFileSync(passedFile, head)
     await excludeMade(before)
+    // Owed until both commands have run: a daemon stop during either leaves the next Resume to.
+    if (deps.shutdown?.aborted !== true) rmSync(join(runDir, TESTS_OWED_FILE), { force: true })
     const text = `exit code: ${result.timedOut ? 'killed after timeout' : String(result.exitCode)}\n${result.truncated ? '[output cut to its end]\n' : ''}${result.output}`
     await deps.sink.send([
       newEvent(
@@ -369,7 +370,7 @@ export async function carryOut(
         missing: 'prerequisite',
         command,
         message: lacking,
-        output: prerequisiteBlockOutput(result.output),
+        output: namingSetup(prerequisiteBlockOutput(result.output), setup),
       })
     if (verdict === 'failed' && state.attempt < MAX_ATTEMPTS) {
       writeFileSync(
