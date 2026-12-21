@@ -82,6 +82,8 @@ describe('the ideas first message (AC11)', () => {
   })
 
   it('says nothing of a note that was not given', () => {
-    expect(ideasPrompt(work(null))).not.toContain('owner_note')
+    const text = ideasPrompt(work(null))
+    expect(text).toContain('<ideas_run number="3"/>')
+    expect(text).not.toContain('owner_note')
   })
 })
