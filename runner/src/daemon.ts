@@ -15,7 +15,7 @@ import {
   type Where,
 } from '@board/platform'
 import { runnerCode } from './fingerprint.js'
-import { carryHelp, clearEndedHelps, HELP_SLOTS, helpLeftovers } from './help.js'
+import { carryHelp, carryIdeas, clearEndedHelps, HELP_SLOTS, helpLeftovers } from './help.js'
 import { rephraseDescription } from './rephrase.js'
 import { suggestTitle } from './titling.js'
 import { Git } from './git.js'
@@ -471,14 +471,65 @@ export class Daemon {
   }
 
   /**
-   * Carries helps. A help is never handed on through the handoff file: one claimed once the code
-   * has moved is given back to the board, queued again, and the new daemon claims it as usual.
+   * Carries helps and ideas runs, never more than `HELP_SLOTS` of them at once: each kind has a
+   * claim loop of its own, sharing the slots. Neither is handed on through the handoff file: one
+   * claimed once the code has moved is given back to the board, queued again, and the new daemon
+   * claims it as usual.
    */
   async helpLoop(stop: AbortSignal): Promise<void> {
     // What a killed daemon left behind is cleared before the first claim.
     if (helpLeftovers(this.config.home).length > 0)
       await clearEndedHelps(this.api, this.git, this.config.home).catch(() => undefined)
     const running = new Set<Promise<void>>()
+    const deps = {
+      api: this.api,
+      git: this.git,
+      config: this.config,
+      runnerCode: this.startCode,
+      shutdown: stop,
+      restart: this.helpStop.signal,
+    }
+    await Promise.all([
+      this.sideClaims(stop, running, {
+        claim: () => this.api.claimHelp(this.config.runnerId, this.config.claimWaitMs),
+        release: (work) => this.api.releaseHelp(work.id, this.config.runnerId),
+        carry: (work) =>
+          carryHelp(work, deps).catch((error: unknown) => {
+            console.error(
+              `board-cli: help ${work.id}: ${error instanceof Error ? error.message : String(error)}`,
+            )
+            return this.api.failHelp(work.id, 'the helper could not run').catch(() => undefined)
+          }),
+      }),
+      this.sideClaims(stop, running, {
+        claim: () => this.api.claimIdeas(this.config.runnerId, this.config.claimWaitMs),
+        release: (work) => this.api.releaseIdeas(work.run.id, this.config.runnerId),
+        carry: (work) =>
+          carryIdeas(work, deps).catch((error: unknown) => {
+            console.error(
+              `board-cli: ideas run ${work.run.id}: ${error instanceof Error ? error.message : String(error)}`,
+            )
+            return this.api
+              .failIdeas(work.run.id, 'the ideas session could not run')
+              .catch(() => undefined)
+          }),
+      }),
+    ])
+    // The code moved: a help in hand cannot finish, so it ends now rather than at the exit.
+    if (this.moved) this.helpStop.abort()
+    await Promise.all(running)
+  }
+
+  /** One claim loop of the help lane: it takes work only while the lane has a free slot. */
+  private async sideClaims<W>(
+    stop: AbortSignal,
+    running: Set<Promise<void>>,
+    kind: {
+      claim: () => Promise<W | null>
+      release: (work: W) => Promise<void>
+      carry: (work: W) => Promise<void>
+    },
+  ): Promise<void> {
     const idle = () => stop.aborted || this.exiting || this.moved || this.helpStop.signal.aborted
     while (!idle()) {
       if (running.size >= HELP_SLOTS) {
@@ -487,27 +538,18 @@ export class Daemon {
       }
       try {
         if (await this.sawMovedCode()) break
-        const work = await this.api.claimHelp(this.config.runnerId, this.config.claimWaitMs)
+        const work = await kind.claim()
         if (work === null) continue
         if (idle() || (await this.sawMovedCode())) {
-          await this.api.releaseHelp(work.id, this.config.runnerId).catch(() => undefined)
+          await kind.release(work).catch(() => undefined)
           break
         }
-        const carried: Promise<void> = carryHelp(work, {
-          api: this.api,
-          git: this.git,
-          config: this.config,
-          runnerCode: this.startCode,
-          shutdown: stop,
-          restart: this.helpStop.signal,
-        })
-          .catch((error: unknown) => {
-            console.error(
-              `board-cli: help ${work.id}: ${error instanceof Error ? error.message : String(error)}`,
-            )
-            return this.api.failHelp(work.id, 'the helper could not run').catch(() => undefined)
-          })
-          .finally(() => running.delete(carried))
+        // The other loop may have taken the last slot while this claim waited.
+        if (running.size >= HELP_SLOTS) {
+          await kind.release(work).catch(() => undefined)
+          continue
+        }
+        const carried: Promise<void> = kind.carry(work).finally(() => running.delete(carried))
         running.add(carried)
       } catch (error) {
         console.error(
@@ -516,9 +558,6 @@ export class Daemon {
         await new Promise((done) => setTimeout(done, BACKOFF_MS))
       }
     }
-    // The code moved: a help in hand cannot finish, so it ends now rather than at the exit.
-    if (this.moved) this.helpStop.abort()
-    await Promise.all(running)
   }
 
   private async titleLoop(stop: AbortSignal): Promise<void> {

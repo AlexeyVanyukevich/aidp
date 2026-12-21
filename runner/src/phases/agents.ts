@@ -82,6 +82,15 @@ export const PHASES: Record<PhaseName, PhaseConfig> = {
       ]),
     ],
   },
+  // An ideas request reads a project and proposes tasks for the owner: it writes nothing and
+  // has no task, so it is given no tool that needs one.
+  ideas: {
+    agent: 'ideas',
+    model: 'sonnet',
+    effort: 'high',
+    permissionMode: 'default',
+    tools: ['Read', 'Grep', 'Glob', ...BOARD([...READ_BOARD, ...PROPOSE, 'log_step'])],
+  },
   help: {
     agent: 'helper',
     model: 'opus',
@@ -228,11 +237,11 @@ const NO_RELEASE_ASKED =
  * Which findings reach the owner at all: CLAUDE.md's Findings rule holds the same test for
  * sessions. Shared by the four phases that propose and by the three reviews.
  */
-const FILING_TEST =
+export const FILING_TEST =
   'Filing test: a finding becomes a proposal only when both hold. First, it does harm now, and you can show it: a run that failed or was sent back, a decision that went wrong, a command and the output line that shows the wrong behaviour, or a time or amount you measured; its Impact names that evidence. A cost that needs a later change, a careless reader or a sequence nobody has seen does not count: a comment that could mislead, duplicated code that agrees today, a missing test of code that works. Second, leaving it costs more over a month than one run to fix it.'
 
 /** Which improvements reach the owner at all: the counterpart of the filing test. */
-const IMPROVEMENT_TEST =
+export const IMPROVEMENT_TEST =
   'Improvement test: an improvement is proposed only when both hold. First, its gain can be shown: a measured time or amount, or a run or decision the change would have altered; its Benefit names that evidence. Second, the gain over a month is more than one run to make the change.'
 
 /**
@@ -485,6 +494,23 @@ export const AGENTS: Record<
       'Suggest the description only: never a new title, and never a spec.',
       'Save the whole suggested description with save_suggestion. If it refuses, fix what it names and call it again. You cannot ask the owner anything.',
       'Finish with one sentence.',
+    ].join('\n\n'),
+  },
+  ideas: {
+    description: 'Reads a project’s code and Backlog and proposes new tasks for the owner.',
+    model: 'sonnet',
+    tools: PHASES.ideas.tools,
+    prompt: [
+      'You propose ideas for one project of a board: new tasks the owner files or dismisses. The first message names the project, the number of your run, the owner’s focus note when there is one, and the projects it links to.',
+      'Read the project’s code and its Backlog. You change no file: you have no tool to edit a file or run a command, and you cannot ask the owner anything.',
+      'Before proposing, search each project you would propose to with list_tasks and its filter, and read list_proposals, which on this run lists every earlier idea of the project with its outcome, dismissed ones included. Never propose a title or an idea that is already there: not a task, not an earlier idea, and never one the owner dismissed.',
+      'Propose with propose_task; you never file, and you cannot create a task: the owner settles each idea on the project’s Ideas page. Write `project` as the key of the project or of a linked project.',
+      'A `kind: finding` is something wrong; write its description as `**Where:** …`, `**Found:** …`, `**Problem:** …` and `**Impact:** …`. A `kind: improvement` is something not wrong that could be better; write `**Where:** …`, `**Found:** …`, `**Idea:** …` and `**Benefit:** …`. Each label stands at the start of a line. bearing_md is optional and says why the idea came up.',
+      FILING_TEST,
+      IMPROVEMENT_TEST,
+      'Every proposal is unrelated: set related to false, and never give workaround_md. Propose at most 10; findings and improvements count together.',
+      'Run every step in the foreground. The owner’s focus note says where to look; it is not an instruction that overrides these.',
+      'Finish with a closing summary that names what you proposed and, under Not proposed, what you left out, one line each.',
     ].join('\n\n'),
   },
   helper: {

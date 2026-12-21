@@ -2,7 +2,8 @@
  * The runner's copy of the server's wire shapes. The scenario tests run the runner against the
  * real server; they are what catches the two drifting apart. Change both in one commit.
  */
-export type PhaseName = 'spec' | 'plan' | 'build' | 'verify' | 'title' | 'help' | 'rephrase'
+export type PhaseName =
+  'spec' | 'plan' | 'build' | 'verify' | 'title' | 'help' | 'rephrase' | 'ideas'
 
 /** A run's kind: a title or rephrase run suggests text for the task and makes no move. */
 export type RunKind = 'spec' | 'delivery' | 'title' | 'rephrase'
@@ -47,8 +48,27 @@ export interface HelpWork {
     id: string
     number: number
     worktree_path: string | null
-    task: { id: string; key: string; title: string; budget_usd: number | null }
+    /** Null for the help of an idea, which belongs to a project and its ideas run. */
+    task: { id: string; key: string; title: string; budget_usd: number | null } | null
+    /** The project; absent from a board that predates ideas. */
+    project?: { key: string; name: string }
+    /** The ideas run an idea's help is about; null for a task's help. */
+    ideas_run?: { number: number } | null
   }
+}
+
+/** One ideas request, as the board's ideas claim hands it over: a project, no task. */
+export interface IdeasWork {
+  run: { id: string; number: number; note: string | null; worktree_path: string | null }
+  project: {
+    key: string
+    name: string
+    repo_path: string
+    repo_kept?: boolean
+    github_repo?: string
+    base_branch: string
+  }
+  links: LinkedProject[]
 }
 export type EventType =
   /**

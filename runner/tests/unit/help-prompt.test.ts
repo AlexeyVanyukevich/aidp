@@ -220,6 +220,22 @@ describe('the first message', () => {
     expect(text).toContain('Decision: mark_done. Mode: check.')
     expect(text).toContain('<checkout ref="origin/main" source="base"/>')
   })
+  it('names the project and the ideas run for an idea’s help, and no task (AC19)', () => {
+    const idea = work('proposal', 'advise')
+    const text = helpPrompt({
+      ...idea,
+      run: {
+        ...idea.run,
+        task: null,
+        project: { key: 'PAY', name: 'Payments' },
+        ideas_run: { number: 4 },
+      },
+    })
+    expect(text).toContain('<project key="PAY">Payments</project>')
+    expect(text).toContain('<ideas_run number="4"/>')
+    expect(text).toContain('Decision: proposal. Mode: advise.')
+    expect(text).not.toContain('<task')
+  })
   it('names a proposal’s decision and mode', () => {
     const text = helpPrompt(
       { ...work('proposal', 'advise') },

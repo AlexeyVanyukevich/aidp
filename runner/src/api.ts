@@ -1,4 +1,4 @@
-import type { HelpWork, RunKind, RunnerEvent, RunView, Work } from './contract.js'
+import type { HelpWork, IdeasWork, RunKind, RunnerEvent, RunView, Work } from './contract.js'
 
 export class ApiError extends Error {
   constructor(
@@ -137,6 +137,58 @@ export class BoardApi {
   /** Gives a claimed help back: it is queued again, for any daemon to claim. */
   async releaseHelp(helpId: string, runnerId: string): Promise<void> {
     await this.call<void>('POST', `/api/runner/helps/${helpId}/release`, this.runnerKey, {
+      runner_id: runnerId,
+    })
+  }
+
+  /** Takes the oldest queued ideas run: its own lane, never the main claim. */
+  async claimIdeas(runnerId: string, waitMs: number): Promise<IdeasWork | null> {
+    return (
+      await this.call<{ ideas: IdeasWork | null }>(
+        'POST',
+        '/api/runner/ideas/claim',
+        this.runnerKey,
+        { runner_id: runnerId, wait_ms: waitMs },
+        waitMs + CLAIM_MARGIN_MS,
+      )
+    ).ideas
+  }
+
+  /** Which of these ideas runs have ended, so their leftovers can be removed. */
+  async ideasEnded(runIds: string[]): Promise<string[]> {
+    return (
+      await this.call<{ ended: string[] }>('POST', '/api/runner/ideas/ended', this.runnerKey, {
+        run_ids: runIds,
+      })
+    ).ended
+  }
+
+  /** An ideas run's own heartbeat; the board names the runs to end. */
+  ideasHeartbeat(runnerId: string, runIds: string[]): Promise<{ stop: string[] }> {
+    return this.call('POST', '/api/runner/ideas/heartbeat', this.runnerKey, {
+      runner_id: runnerId,
+      run_ids: runIds,
+    })
+  }
+
+  async issueIdeasToken(runId: string): Promise<string> {
+    return (
+      await this.call<{ token: string }>(
+        'POST',
+        `/api/runner/ideas/${runId}/tokens`,
+        this.runnerKey,
+      )
+    ).token
+  }
+
+  /** The run ended without finishing: failed, with its reason. */
+  async failIdeas(runId: string, reason: string): Promise<void> {
+    await this.call<void>('POST', `/api/runner/ideas/${runId}/fail`, this.runnerKey, { reason })
+  }
+
+  /** Gives a claimed ideas run back: it is queued again. */
+  async releaseIdeas(runId: string, runnerId: string): Promise<void> {
+    await this.call<void>('POST', `/api/runner/ideas/${runId}/release`, this.runnerKey, {
       runner_id: runnerId,
     })
   }

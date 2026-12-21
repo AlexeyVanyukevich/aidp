@@ -133,6 +133,11 @@ function setUp(options: {
       await new Promise((done) => setTimeout(done, 2))
       return helpClaims.shift() ?? null
     },
+    // Ideas runs share the help lane, and it finds none of them either.
+    claimIdeas: async () => {
+      await new Promise((done) => setTimeout(done, 2))
+      return null
+    },
     heartbeat: async (_runnerId: string, runIds: string[]) => {
       beats.push({ at: clock().toISOString(), runIds })
       if (options.heartbeatFails === true) throw new Error('fetch failed')
