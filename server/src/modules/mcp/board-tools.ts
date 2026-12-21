@@ -33,6 +33,7 @@ import { lineDiff } from '../specs/line-diff.js'
 import { citationFindings, findCitations, lineCountOf } from '../specs/spec-citations.js'
 import { parseSpec } from '../specs/spec-parser.js'
 import { SpecRepository } from '../specs/spec.repository.js'
+import { isStartTask } from '../specs/spec.service.js'
 import { acceptedPlanOf, answersOn, planAnswers, planNote } from '../tasks/plan-history.js'
 import { loadPlanHistory, planToKeepFor } from '../tasks/plan-history.queries.js'
 import { foldKey, filterPattern, parseTaskKey } from './board-read.js'
@@ -758,7 +759,10 @@ async function decisionRecord(ctx: TaskContext, helpId: string, head: HelpHead) 
       .where('task_id', '=', ctx.taskId)
       .where('version', '=', subject.spec_version)
       .executeTakeFirst()
-    const parsed = spec === undefined ? null : parseSpec(spec.body_md)
+    const parsed =
+      spec === undefined
+        ? null
+        : parseSpec(spec.body_md, { start: await isStartTask(ctx.db, ctx.taskId) })
     const previous =
       head.mode === 'review' && spec !== undefined
         ? await previousFor(ctx, spec.version, spec.body_md, spec.run_id)
@@ -1316,8 +1320,10 @@ function registerRunTools(server: McpServer, ctx: TaskContext): void {
         )
       await publish(ctx.db, { topic: 'run.event', runId: ctx.runId, taskId: ctx.taskId })
       return reply(
-        lintReply(saved.version, parseSpec(input.body_md)) +
-          (await citationBlock(ctx, input.body_md)),
+        lintReply(
+          saved.version,
+          parseSpec(input.body_md, { start: await isStartTask(ctx.db, ctx.taskId) }),
+        ) + (await citationBlock(ctx, input.body_md)),
       )
     },
   )

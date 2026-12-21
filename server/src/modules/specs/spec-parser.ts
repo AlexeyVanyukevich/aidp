@@ -1,4 +1,5 @@
 import type { SpecCriterion } from '../../shared/vocabulary.js'
+import { parseProjectCommands } from './project-commands.js'
 
 export type LintCode =
   | 'no_requirements'
@@ -10,6 +11,16 @@ export type LintCode =
   | 'duplicate_id'
   | 'unknown_marker'
   | 'prose_in_list'
+  | 'no_project_commands'
+  | 'commands_setup_missing'
+  | 'commands_setup_repeated'
+  | 'commands_no_test'
+  | 'commands_no_default'
+  | 'commands_two_defaults'
+  | 'commands_repeated_name'
+  | 'commands_long_name'
+  | 'commands_bad_command'
+  | 'commands_unknown_item'
 
 export interface LintFinding {
   code: LintCode
@@ -86,7 +97,8 @@ function sections(markdown: string): Map<string, Entry[]> {
   return result
 }
 
-export function parseSpec(markdown: string): ParsedSpec {
+/** `start` is true for a Start task's spec, which must also state its project commands. */
+export function parseSpec(markdown: string, { start = false } = {}): ParsedSpec {
   const found = sections(markdown)
   const findings: LintFinding[] = []
   const seen = new Set<string>()
@@ -157,6 +169,8 @@ export function parseSpec(markdown: string): ParsedSpec {
   const openQuestions = (found.get('open questions') ?? [])
     .flatMap((e) => (e.kind === 'item' ? [e.first] : []))
     .filter((q) => q !== '')
+
+  if (start) findings.push(...parseProjectCommands(markdown).findings)
 
   return {
     requirements,

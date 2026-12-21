@@ -24,8 +24,21 @@ export interface SpecView {
   }
 }
 
-export function toSpecView(row: SpecRow): SpecView {
-  const parsed = parseSpec(row.body_md)
+/** Whether Start the project made the task, whose spec must state its project commands. */
+export async function isStartTask(
+  db: Kysely<Database> | Transaction<Database>,
+  taskId: string,
+): Promise<boolean> {
+  const row = await db
+    .selectFrom('tasks')
+    .select('start')
+    .where('id', '=', taskId)
+    .executeTakeFirst()
+  return row?.start ?? false
+}
+
+export function toSpecView(row: SpecRow, start: boolean): SpecView {
+  const parsed = parseSpec(row.body_md, { start })
   return {
     id: row.id,
     version: row.version,
@@ -118,7 +131,8 @@ export class SpecService {
   ) {}
 
   async list(taskId: string): Promise<SpecView[]> {
-    return (await this.specs.list(taskId)).map(toSpecView)
+    const start = await isStartTask(this.db, taskId)
+    return (await this.specs.list(taskId)).map((row) => toSpecView(row, start))
   }
 
   async save(taskId: string, body: string): Promise<SpecView> {
@@ -126,7 +140,7 @@ export class SpecService {
       await moveTask(trx, taskId, 'save_spec')
       return this.specs.insertVersion(trx, taskId, body)
     })
-    return toSpecView(row)
+    return toSpecView(row, await isStartTask(this.db, taskId))
   }
 
   async approve(
@@ -142,7 +156,8 @@ export class SpecService {
           status: spec.status,
         })
       }
-      const parsed = parseSpec(spec.body_md)
+      const start = await isStartTask(trx, spec.task_id)
+      const parsed = parseSpec(spec.body_md, { start })
       if (!parsed.approvable) {
         throw new ValidationError('The spec cannot be approved yet', {
           findings: parsed.findings,
@@ -156,12 +171,10 @@ export class SpecService {
       await this.specs.approve(trx, spec.id, parsed.criteria, at, approvalNote)
       const runId = await queueDeliveryRun(trx, spec.task_id, spec.version, at, startedBy)
       return {
-        spec: toSpecView({
-          ...spec,
-          status: 'approved',
-          approved_at: at,
-          approval_note: approvalNote,
-        }),
+        spec: toSpecView(
+          { ...spec, status: 'approved', approved_at: at, approval_note: approvalNote },
+          start,
+        ),
         run_id: runId,
       }
     })
