@@ -197,6 +197,11 @@ describe('list_proposals on an ideas run (AC14)', () => {
   it('returns only the task’s proposals on a delivery run’s token', async () => {
     const w = await world()
     expect((await propose(w, { title: 'Mine' })).isError).toBe(false)
+    const ideas = await addIdeasRun(w.projectId, { number: 2, status: 'succeeded' })
+    await seedIdea(
+      { project: { id: w.projectId }, ...ideas },
+      { title: 'An idea of the project', number: 1 },
+    )
     const out = JSON.parse((await w.call('list_proposals')).text) as { title: string }[]
     expect(out.map((p) => p.title)).toEqual(['Mine'])
   })
