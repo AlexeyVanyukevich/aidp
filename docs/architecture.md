@@ -414,8 +414,10 @@ of carrying it out.
 ## Proposing a finding
 
 A finding outside the task, such as a bug noticed on the way past or a document that has drifted,
-reaches the board as a **proposal**. No agent creates a task: the owner settles each proposal on
-the card, and only then does a task exist. The spec writer, planner, builder and verifier have two
+reaches the board as a **proposal**. No agent creates a task: the owner settles each proposal, and
+only then does a task exist. A proposal comes from a task's run, and is settled on its card, or
+from an ideas request on a project, and is settled on the project's Ideas page (see An ideas
+request, which says where an idea differs). The spec writer, planner, builder and verifier have two
 tools for it, registered for run tokens only (never for a helper's, the title writer's or the
 rephraser's).
 
@@ -446,13 +448,15 @@ One that fails is listed under "Not proposed". Like the filing test it is prompt
   the expected form. With the proposed-by line added the description may not pass 100,000
   characters. A title equal (trimmed, case-insensitive) to a task of the target project in any
   state, to a proposal of this run to it whatever its outcome, or to an open proposal of another
-  run to it is refused, naming the task's key and state or the proposal, its outcome and run
-  (`Draft n` or `Run n`, with the task key for another run's).
+  run to it, an open idea included, is refused, naming the task's key and state or the proposal,
+  its outcome and run (`Draft n`, `Run n` or `Ideas run n`, with the task key for another task
+  run's). A dismissed idea does not hold its title.
 - `bearing_md` (at most 2,000 characters after trimming) says how a related finding bears on this
   task, and is required then; for an unrelated finding it says why it came up, is optional, and is
   stored as null when blank. `workaround_md` (1–10,000 characters) belongs to a related proposal.
-- Nothing is saved when no phase of the run is running, the run is neither a spec nor a delivery
-  run, the running phase is none of spec, plan, build and verify, or the rules above refuse.
+- Nothing is saved when no phase of the run is running, the run is neither a spec, a delivery nor
+  an ideas run, the running phase is none of spec, plan, build and verify (for an ideas run, not
+  `ideas`), or the rules above refuse.
   `related` is refused in build and verify: every finding proposed there is unrelated, and a
   blocker goes through `request_approval`. A delivery run never waits on a filed task once Plan
   has ended. A run makes at most 10 proposals, counted whatever their outcome; the 11th is refused
@@ -469,7 +473,9 @@ related. Its down step refuses while an improvement exists. `ProposalView`, the 
 `list_proposals` and the proposal decision's `get_decision` carry `kind`. `proposals.platforms`
 holds the proposal's platforms (see Platforms); the HTTP route and `list_proposals` return them,
 the Proposals tab shows them as badges under the card's rule, and a settle as `file` or
-`workaround` creates the task with them.
+`workaround` creates the task with them. A proposal of a task's run has a `task_id` and a
+`phase_id`; an idea has no task, so migration 023 made both columns nullable, with a check that a
+proposal with no task is unrelated and has no approval and no workaround.
 
 **Two sorts of proposal, by pause.** An _unrelated_ proposal leaves the run running and holds nothing back: Approve,
 Approve plan, the pull request, Mark done and the drag to Done behave as they do without it, and it
@@ -576,6 +582,73 @@ project and filed task are restricted) with checks that tie the outcome to `sett
 filed task, a related proposal to its approval and bearing, and a workaround to a related
 proposal, and rewrites the three `helps` checks to add the decision. Its `down` refuses while any
 proposal or proposal help exists.
+
+## An ideas request
+
+The owner asks a project for new tasks from its Ideas page. A Claude session reads the project's
+code and Backlog and proposes **ideas**: proposals with no task, which the owner files or
+dismisses.
+
+**The run.** `POST /api/projects/:key/ideas` with `{ "note"?: … }` (strict body; the note is
+trimmed, stored null when blank, and over 1,000 characters is 400 naming `note`) queues a `runs`
+row of kind `ideas`, numbered per project from 1, with `started_by` the requester. Such a run
+belongs to a project: it has `project_id` and no `task_id`, and a check holds that every run has
+exactly one of the two. One ideas run per project is queued or running at a time: a second request,
+two simultaneous ones included, is 409 `conflict` with `reason: "in_flight"` and the run's view. The
+project's row lock serializes requests and a partial unique index backs it. The run has one phase,
+`ideas`. Migration 023 adds all of this; its down step refuses while an ideas run, a project-level
+help or an idea exists.
+
+**The lane.** The runner carries ideas runs in its help lane: they share its three slots with
+helps, so they never take a main lane from a spec or delivery run, and the main claim never takes
+one. Their routes are under `/api/runner/ideas/`: `claim` (the oldest queued ideas run, woken by
+`run.queued`), `heartbeat`, `ended`, and `:id/tokens`, `:id/fail` and `:id/release`. The claimed
+work names the project, its linked projects, the note and the run. A run whose process stops
+heartbeating is failed by the sweeper with `the runner was lost`, and a restart or stop of the
+runner fails it with its reason; it is never resumed.
+
+**The session** works from a detached checkout of the project's base branch with the linked
+checkouts, made as a decision help's is and removed when the run ends, whatever the outcome. It
+runs on Sonnet at high effort with Read, Grep, Glob and the board's `list_projects`, `list_tasks`,
+`read_task`, `propose_task`, `list_proposals` and `log_step`. Its first message names the project,
+the run, the owner's note and the linked projects. It is told to search `list_tasks` and
+`list_proposals` first, never to repeat an earlier idea, dismissed ones included, to apply the
+filing and improvement tests, and to name what it left out under "Not proposed".
+
+**Proposing.** `propose_task` accepts the project itself and the projects it links to. `related:
+true` and `workaround_md` are refused; `bearing_md` says why the idea came up. The cap of 10 and
+the other checks are a task run's. On an ideas run `list_proposals` returns every idea of the
+project whatever its outcome, newest request first.
+
+**Settling.** `POST /api/projects/:key/ideas/:proposalId/settle` with `{ "variant": "file" |
+"dismiss" }`. An idea of another project is 404, a settled one 409 `settled`, `workaround` or
+`wait` 409 `not_offered`, and a title that now equals a task of the target project 409
+`duplicate`; the task route answers 404 for an idea. It is one transaction, as a task's settle is,
+and files at the bottom of the target's Backlog. The filed task ends with `Improvement proposed by
+an ideas request on <KEY>, Ideas run <n>; filed by the owner.` (a finding's line begins `Proposed
+by an ideas request on`). Proposing and settling write `Proposed:`, `Filed KEY-n:` and
+`Dismissed:` messages on the run's phase.
+
+**Reading and notices.** `GET /api/projects/:key/ideas` returns `{ requests, ideas, helps }`: the
+ideas runs newest first (`number`, `status`, `note`, `reason`, `created_at`, `ended_at`), every
+idea of them as a `ProposalView` whose `run` is `{ kind: "ideas", number }`, and their helps. A
+change publishes `ideas.updated` with the project's key, which in `hosted` mode reaches members
+only. A run with no task publishes no `run.event`. In `hosted` mode such a run belongs to its
+project, so it is reached by members only.
+
+**The page** is `/p/:key/ideas`, reached by the board head's `Suggest ideas` link. It has a
+`Focus (optional)` field and a `Suggest ideas` button, which is disabled while a request is in
+flight, and a status region that says how the request is going. Below, each request is an `h2`
+(`Ideas run <n>`) with a card per idea under an `h3`: the Proposals tab's card (a shared component),
+with the buttons `File in <KEY>`, `Dismiss` and `Suggest how to settle`.
+
+**Help.** The decision `proposal` in its mode `advise` is offered for each open idea through `POST
+/api/projects/:key/ideas/:proposalId/helps`; an unknown, settled or foreign idea is 409
+`not_offered`. It queues a help run of the project with no task, wakes the help lane with a
+`help.queued` that names no task, and publishes `ideas.updated` where a task's help publishes
+`help.updated`. The helper gets `get_decision` (the idea, its ideas run and note, `offered`),
+`get_phase_record` (the newest 300 entries of the ideas run's phase), the board's reading tools
+and `save_help_result`, and no `get_task` or `get_spec`.
 
 ## A spec run
 
@@ -711,7 +784,7 @@ a key in the task's own title, and the generated-by line of a pull request.
 `RUN_SLOTS` (default 1, read once at daemon start; a zero, negative or non-integer value is a
 configuration error) is the number of main lanes. Each lane claims `spec` and `delivery` work,
 carries it out and claims again, so up to `RUN_SLOTS` runs are carried at once; with 1 the daemon
-carries one run at a time. The help lane (three helps at once, shared by every run) and the title
+carries one run at a time. The help lane (three at once, helps and ideas runs together, shared by every run) and the title
 lane (one) are not multiplied. A stop signal reaches every lane; each run in hand is blocked as
 `runner_stopped` and the daemon ends once all lanes have ended.
 
@@ -1030,7 +1103,9 @@ At registration a remote not pointing at `github_repo` is refused on `github_rep
 refused, before anything is written, with `409 conflict`, `details.reason` `run_in_flight` and
 `details.task` (the first task's key, by number) while the project has a run queued, running,
 paused or blocked of any kind, a run whose cleanup the runner has not claimed (`pending
-'cleanup'`), or a help queued or running; and on `repo_path` when the new path fails the checks
+'cleanup'`), or a help queued or running; also while it has an ideas run queued or running, or an
+idea's help in flight, where `details.task` reads `Ideas run <n> of <KEY>` or `A help of <KEY>`;
+and on `repo_path` when the new path fails the checks
 above, is not a git repository (`not_git`), has no remote pointing at the project's `github_repo`
 (`remote_mismatch`), or does not resolve the project's setup command (`setup_command`, unless the
 same request replaces it) or any of its test commands (`test_command`, with `details.name`), or
@@ -2026,8 +2101,9 @@ checkout, whatever `linked.json` lists. It then removes the run directory throug
 `guardRunDir`, which passes exactly `~/.aidp/runs/<run id>` of the id it is given and nothing
 else. Every removal is logged with caller `help`. At daemon start, before its first claim, the help
 lane lists the run directories that hold a `help.json` and sends their ids to
-`POST /api/runner/helps/ended`; the board answers the ids of help runs that have ended, and the
-lane removes what the end of a help removes. When that call fails the lane logs it and goes on,
+`POST /api/runner/helps/ended` and, as an ideas run leaves the same marker, to `POST
+/api/runner/ideas/ended`; the board answers the ids of runs that have ended, and the lane removes
+what the end of a help removes. When that call fails the lane logs it and goes on,
 and the leftovers wait for a later start.
 
 **The plan gate.** A plan not marked `confidence: high` stops at the end of the planner's process:
