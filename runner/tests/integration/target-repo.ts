@@ -40,6 +40,16 @@ export function targetRepository(): { remote: string; repo: string } {
   return { remote, repo }
 }
 
+/** A bare remote with no branch and a clone of it with no commit: an empty GitHub repository. */
+export function emptyRepository(): { remote: string; repo: string } {
+  const root = mkdtempSync(join(tmpdir(), 'target-'))
+  const remote = join(root, 'remote.git')
+  const repo = join(root, 'repo')
+  git(['init', '-q', '--bare', '-b', 'main', remote])
+  git(['clone', '-q', '-c', 'core.autocrlf=false', remote, repo])
+  return { remote, repo }
+}
+
 /** Writes `files` (path → content) in `repo`, commits them and pushes the result to the remote's main. */
 export function pushToMain(repo: string, files: Record<string, string>, message: string): void {
   for (const [path, content] of Object.entries(files)) {

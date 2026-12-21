@@ -138,6 +138,45 @@ export class Git {
     throw new GitError(command, output)
   }
 
+  /**
+   * For a Start task: gives an origin with no branch a first commit on `base`, empty, pushed
+   * without force; the one time the board pushes to a base branch. Nothing when origin has the
+   * base. Throws when origin has other branches only, or refuses the push while the base is still
+   * absent. No local branch, index or working tree is touched.
+   */
+  startRepository(repo: string, base: string): Promise<void> {
+    return this.exclusive(repo, async () => {
+      const branches = async () =>
+        (await this.run('git', ['-C', repo, 'ls-remote', '--heads', 'origin']))
+          .split('\n')
+          .flatMap((line) => line.split('\trefs/heads/')[1] ?? [])
+      const there = await branches()
+      if (there.includes(base)) return
+      if (there.length > 0)
+        throw new GitError(
+          `git -C ${repo} ls-remote --heads origin`,
+          `origin of ${repo} has no branch ${base}; its branches are ${there.sort().join(', ')}. The board gives a first commit only to a repository with no branch.`,
+        )
+      const tree = (await this.run('git', ['-C', repo, 'mktree'], { input: '' })).trim()
+      const commit = (
+        await this.run('git', [
+          '-C',
+          repo,
+          'commit-tree',
+          tree,
+          '-m',
+          'chore: start the repository',
+        ])
+      ).trim()
+      try {
+        await this.run('git', ['-C', repo, 'push', 'origin', `${commit}:refs/heads/${base}`])
+      } catch (error) {
+        // Someone pushed the base meanwhile: the run goes on from theirs.
+        if (!(await branches()).includes(base)) throw error
+      }
+    })
+  }
+
   /** A new branch from the remote's base, so the run never starts from local, unpushed work. */
   prepareWorktree(repo: string, base: string, branch: string, dir: string): Promise<void> {
     return this.exclusive(repo, async () => {
