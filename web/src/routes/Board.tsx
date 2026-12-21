@@ -109,6 +109,7 @@ export function Board() {
         <Link to={`/p/${key}/settings`} aria-label={`Settings of ${key}`}>
           Settings
         </Link>
+        <Link to={`/p/${key}/ideas`}>Suggest ideas</Link>
         <form onSubmit={submit} className="new-task">
           <Field label="New task title" error={titleMissing ? 'Enter a title.' : undefined}>
             <Input ref={titleInput} value={title} onChange={(e) => setTitle(e.target.value)} />
