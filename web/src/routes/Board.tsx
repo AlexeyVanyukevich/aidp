@@ -5,6 +5,7 @@ import { Button, Field, Input, Notice } from '@zellige/react'
 import { api } from '../api'
 import { useAnnouncer } from '../announce'
 import { columns, dropPatch, LABELS, MAIN_COLUMNS, SIDE_COLUMNS } from '../board/columns'
+import { StartProject } from '../board/StartProject'
 import { cardDomId, TaskCardView } from '../board/TaskCardView'
 import { isConflict } from '../errors'
 import { Loaded } from '../Loaded'
@@ -123,6 +124,18 @@ export function Board() {
         </Button>
       </div>
       <Notice className="announce">{message}</Notice>
+      {board.data && (
+        <StartProject
+          key={key}
+          projectKey={key}
+          baseBranch={board.data.project.base_branch}
+          onStarted={(taskKey) => {
+            say(`${taskKey} is drafting its spec.`)
+            heading.current?.focus()
+            void refresh()
+          }}
+        />
+      )}
       <Loaded query={board} failure="This board could not be loaded.">
         {(data) => {
           const grouped = columns(data.tasks)

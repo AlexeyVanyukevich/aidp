@@ -142,3 +142,13 @@
   cursor: pointer;
   color: var(--zl-ink-soft);
 }
+/* Start the project: the field and its button, no wider than a line reads well. */
+.start-project form {
+  display: grid;
+  gap: var(--zl-space-2);
+  justify-items: start;
+  max-width: 40rem;
+}
+.start-project .zl-field {
+  justify-self: stretch;
+}

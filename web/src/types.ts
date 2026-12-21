@@ -57,7 +57,27 @@ export interface TaskCard {
   pr_url: string | null
   question_waiting: boolean
 }
+export type StartOutcome = 'written' | 'settings_changed' | 'not_merged' | 'no_pr' | 'unreadable'
+/** What became of writing a Start task's commands to its project, with the spec's commands. */
+export interface StartResult {
+  outcome: StartOutcome
+  setup: string | null
+  tests: { name: string; command: string; default: boolean }[]
+}
+/** Whether a project is offered Start the project, and why not. */
+export interface StartView {
+  state: 'offered' | 'open_task' | 'unknown' | 'no_base' | 'has_code' | 'unpushed_code'
+  /** origin's branches, when it has some but not the base. */
+  branches: string[]
+  /** The key of the Start task that is not done, in `open_task`. */
+  task: string | null
+  unpushed: { branches: string[]; paths: string[]; more: boolean } | null
+}
 export interface TaskView {
+  /** A task that starts a project from nothing. */
+  start: boolean
+  /** What became of writing its commands once it was Done; null before. */
+  start_result: StartResult | null
   /** The platforms the task is specific to; empty when it concerns them all. */
   platforms: Platform[]
   /** The machine the board runs on; null for one it has no name for. */

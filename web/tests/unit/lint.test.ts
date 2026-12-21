@@ -44,6 +44,34 @@ describe('lintMessage', () => {
       { code: 'prose_in_list', section: 'Acceptance criteria', text: 'y' },
       'Under Acceptance criteria every line must be an item or indented under one: “y”.',
     ],
+    [{ code: 'no_project_commands' }, 'The spec needs a ## Project commands section.'],
+    [
+      { code: 'commands_setup_missing' },
+      'Project commands needs one Setup item: “- Setup: `command`” or “- Setup: none”.',
+    ],
+    [{ code: 'commands_setup_repeated' }, 'Project commands has more than one Setup item.'],
+    [
+      { code: 'commands_no_test' },
+      'Project commands needs at least one Test item: “- Test name (default): `command`”.',
+    ],
+    [{ code: 'commands_no_default' }, 'Project commands needs one test command marked (default).'],
+    [
+      { code: 'commands_two_defaults' },
+      'Project commands marks more than one test command (default).',
+    ],
+    [{ code: 'commands_repeated_name', text: 'tests' }, 'Project commands names “tests” twice.'],
+    [
+      { code: 'commands_long_name', text: 'x' },
+      'A test command’s name is 1 to 40 characters: “x”.',
+    ],
+    [
+      { code: 'commands_bad_command', text: 'x' },
+      'A command is 1 to 500 characters and not blank: “x”.',
+    ],
+    [
+      { code: 'commands_unknown_item', text: 'x' },
+      'Project commands holds only Setup and Test items, each command in backticks: “x”.',
+    ],
     [{ code: 'something_new' }, 'something_new'],
   ])('%j', (finding, message) => {
     expect(lintMessage(finding)).toBe(message)
