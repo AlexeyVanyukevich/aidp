@@ -20,6 +20,8 @@ import type {
   ProposalOutcome,
   RunStatus,
   SpecCriterion,
+  StartResult,
+  ProjectCommands,
   SuggestionStatus,
   TaskState,
 } from '../shared/vocabulary.js'
@@ -71,6 +73,12 @@ export interface TasksTable {
   platforms: ColumnType<Platform[], Platform[] | undefined, Platform[]>
   /** Who made the task; null for one the board made itself. */
   created_by: ColumnType<string | null, string | null | undefined, string | null>
+  /** Whether Start the project made the task: its runs follow its spec's commands. */
+  start: Generated<boolean>
+  /** A Start task's project commands as they were when it was started. */
+  start_settings: JSONColumnType<ProjectCommands | null, string | null | undefined, string | null>
+  /** What became of writing a Start task's commands to the project; null until decided. */
+  start_result: JSONColumnType<StartResult | null, string | null | undefined, string | null>
   created_at: Generated<Date>
   updated_at: Timestamp
 }
