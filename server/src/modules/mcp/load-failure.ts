@@ -1,5 +1,5 @@
 /** A leading runner marker, with the whitespace after it. */
-const MARKER = /^(?:FAIL|×|✗|❯)\s*/u
+export const MARKER = /^(?:FAIL|×|✗|❯)\s*/u
 
 /**
  * True when a failing line shows only that a file or name could not load, so the test never ran:

@@ -1,4 +1,4 @@
-import { showsOnlyLoadFailure } from './load-failure.js'
+import { MARKER, showsOnlyLoadFailure } from './load-failure.js'
 
 export interface Stub {
   file: string
@@ -58,6 +58,32 @@ export const NOT_KEPT = `the command ran in this Build phase, but ${KEPT} does n
 export const BLANK_FAILING_LINE = 'the failing line is blank'
 export const LOAD_ONLY =
   'the failing line shows only a load failure; a test is seen failing only once every file and name it imports has loaded, so stub the missing file or name, as your instructions say, and run the test again'
+export const CODE_FRAME =
+  'the failing line is a source line of a code frame, not the error message; quote the error line itself, for example the `GitError: …` or `AssertionError: …` line'
+
+/** A numbered source line of a code frame, or the pointer line under one. */
+const FRAME_NUMBERED = /^(?:&gt;|>|❯)?\s*\d+\s*[|│]/u
+const FRAME_POINTER = /^[|│^\s]+$/u
+const isCodeFrame = (line: string) => FRAME_NUMBERED.test(line) || FRAME_POINTER.test(line)
+
+export const TYPEERROR_NOTICE =
+  'the failing line is a `TypeError: … is not a function`; Verify is likely to read it as a missing name or method (a stub that lacks it, or a name the test imports that its file does not export) and so as no proof; stub the name or method and quote a failing line seen after the stub loads, unless the error is thrown by the code under test'
+export const CANNOT_RUN_NOTICE =
+  'Verify counts `cannot_run` as no proof; run the test against the base’s code, stubbing what is missing, before relying on it'
+
+const isTypeErrorNotAFunction = (entry: FailingRun) => {
+  const rest = stripAnsi(entry.failing_line).trim().replace(MARKER, '')
+  return rest.startsWith('TypeError:') && rest.includes('is not a function')
+}
+
+/** One notice line per saved entry Verify is likely to count as no proof, in entry order. */
+export function noticesOf(entries: readonly BuildEntry[]): string[] {
+  return entries.flatMap((entry) => {
+    if (isReason(entry))
+      return entry.reason === 'cannot_run' ? [`- ${entry.name}: ${CANNOT_RUN_NOTICE}`] : []
+    return isTypeErrorNotAFunction(entry) ? [`- ${entry.name}: ${TYPEERROR_NOTICE}`] : []
+  })
+}
 
 /** What a Bash call of the running phase left on the board: its command and its output's tail. */
 export interface BashCall {
@@ -76,6 +102,7 @@ export function refusalOf(entry: BuildEntry, calls: readonly BashCall[]): string
   // An empty line is in every output, so it would prove nothing.
   if (line === '') return BLANK_FAILING_LINE
   if (showsOnlyLoadFailure(entry.failing_line)) return LOAD_ONLY
+  if (isCodeFrame(line)) return CODE_FRAME
   const command = entry.command.trim()
   const matching = calls.filter((c) => c.command.trim() === command)
   if (matching.length === 0) return noCallRefusal(command, calls)

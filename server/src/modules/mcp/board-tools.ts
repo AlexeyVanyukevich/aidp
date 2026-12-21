@@ -49,6 +49,7 @@ import {
 import { checkSuggestion, suggestionRefusal } from './title-rules.js'
 import {
   baseRunRefusal,
+  noticesOf,
   refusalOf,
   refusalText,
   renderBuildReport,
@@ -1441,7 +1442,7 @@ function registerRunTools(server: McpServer, ctx: TaskContext): void {
     'save_build_report',
     {
       description:
-        'Save the proof that each test the branch adds or changes was seen failing. `tests` holds 0 to 100 entries, each one of two kinds. A failing run: name (the test’s file and title), command (exactly the Bash command you ran in this Build), way (before_code or against_base), failing_line (copied from that command’s output), and optionally stubs (each { file, name, kept: stubbed, whole or partial, and removed, 1 to 500 characters naming the code taken out of the file, required for partial and refused otherwise }) and changed_assertions. A reason: name, reason (guards_base, refactor or cannot_run), why, and optionally changed_assertions. The board saves nothing unless every entry holds: a failing run is refused when its line is blank, when the line shows only that a file or name failed to load, when no Bash call of this Build ran the command, or when the output kept from it lacks the line. A later save for the same test name replaces the earlier one. `base_runs` holds 0 to 20 entries, one for each run on the base’s code or commit that a criterion asks for: criterion (the spec’s criterion id), command (exactly the Bash command you ran in this Build), base_commit (the hash, 7 to 40 hex characters), runs, passed and failed (integers; runs is at least 1 and equals passed plus failed), and quoted_lines (1 to 20 lines copied from that command’s output; one of them must be a tally line, exactly `runs <n> passed <n> failed <n>` with lowercase words, single spaces and whole numbers, printed by the command as a line of its own, and every tally line must give runs, passed and failed). A base run is refused when the spec has no such criterion, when the counts do not add up, when a quoted line is blank, when the quoted lines hold no tally line, when a tally line does not give the entry’s counts, when no Bash call of this Build ran the command, when the output kept from it lacks a quoted line or has a tally line only inside a longer line (a tally must match a whole output line), when the runner recorded no base commit for this Build phase, or when base_commit begins none of the commits it recorded as the phase started or resumed (the merge-base of HEAD with origin/<base>, and the commit of origin/<base>); the refusal lists the recorded commits. A later save for the same criterion replaces the earlier one. The command is exactly the Bash call’s text, with no `cd … &&` added. A call needs at least one entry in tests or base_runs.',
+        'Save the proof that each test the branch adds or changes was seen failing. `tests` holds 0 to 100 entries, each one of two kinds. A failing run: name (the test’s file and title), command (exactly the Bash command you ran in this Build), way (before_code or against_base), failing_line (copied from that command’s output), and optionally stubs (each { file, name, kept: stubbed, whole or partial, and removed, 1 to 500 characters naming the code taken out of the file, required for partial and refused otherwise }) and changed_assertions. A reason: name, reason (guards_base, refactor or cannot_run), why, and optionally changed_assertions. The board saves nothing unless every entry holds: a failing run is refused when its line is blank, when the line shows only that a file or name failed to load, when no Bash call of this Build ran the command, or when the output kept from it lacks the line. A failing line that is a source line of a code frame (such as `108|     throw new X()`) or a frame’s pointer line is refused too: quote the error line itself. A save is not refused for a failing line `TypeError: … is not a function`, or for a `cannot_run` reason, but its reply carries a notice that Verify is likely to count it as no proof. A later save for the same test name replaces the earlier one. `base_runs` holds 0 to 20 entries, one for each run on the base’s code or commit that a criterion asks for: criterion (the spec’s criterion id), command (exactly the Bash command you ran in this Build), base_commit (the hash, 7 to 40 hex characters), runs, passed and failed (integers; runs is at least 1 and equals passed plus failed), and quoted_lines (1 to 20 lines copied from that command’s output; one of them must be a tally line, exactly `runs <n> passed <n> failed <n>` with lowercase words, single spaces and whole numbers, printed by the command as a line of its own, and every tally line must give runs, passed and failed). A base run is refused when the spec has no such criterion, when the counts do not add up, when a quoted line is blank, when the quoted lines hold no tally line, when a tally line does not give the entry’s counts, when no Bash call of this Build ran the command, when the output kept from it lacks a quoted line or has a tally line only inside a longer line (a tally must match a whole output line), when the runner recorded no base commit for this Build phase, or when base_commit begins none of the commits it recorded as the phase started or resumed (the merge-base of HEAD with origin/<base>, and the commit of origin/<base>); the refusal lists the recorded commits. A later save for the same criterion replaces the earlier one. The command is exactly the Bash call’s text, with no `cd … &&` added. A call needs at least one entry in tests or base_runs.',
       inputSchema: {
         tests: z
           .array(z.union([FAILING_RUN, REASON_ENTRY]))
@@ -1477,11 +1478,18 @@ function registerRunTools(server: McpServer, ctx: TaskContext): void {
       })
       if (refused.length + refusedRuns.length > 0)
         return reply(refusalText(refused, refusedRuns), true)
+      const notices = noticesOf(tests)
       return (
         (await attach(ctx, 'build_report', renderBuildReport(tests, baseRuns), {
           tests,
           base_runs: baseRuns,
-        })) ?? reply(`Build report saved: ${tests.length} tests and ${baseRuns.length} base runs.`)
+        })) ??
+        reply(
+          [
+            `Build report saved: ${tests.length} tests and ${baseRuns.length} base runs.`,
+            ...notices,
+          ].join('\n'),
+        )
       )
     },
   )
