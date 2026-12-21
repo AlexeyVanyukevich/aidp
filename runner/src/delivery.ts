@@ -62,7 +62,7 @@ import {
 } from './run-steps.js'
 import { ApiError } from './api.js'
 import { childEnv } from './child-env.js'
-import type { CheckTestCommand } from './command-check.js'
+import { missingProgram, type CheckTestCommand } from './command-check.js'
 import {
   REMINDER_TEXT,
   stoppedBuildBlock,
@@ -130,7 +130,7 @@ const BASE_CONFLICT_TEXT =
 const TEST_COMMAND = 'test_command'
 /** Leaves a Verify handoff that ran the test command and found it did not pass. */
 class TestsNotPassed extends Error {
-  constructor(readonly result: TestRun) {
+  constructor(readonly result: Judged) {
     super('the test command did not pass')
   }
 }
@@ -138,6 +138,18 @@ const NOTE_PATHS = 100
 const PR_UNTESTED = 20
 const PLAN_QUESTION =
   'The planner is not confident in this plan. Approve it, or say what to change.'
+
+/** A Start task's tests stage ended on its setup command, which the next Build is told about. */
+const SETUP_FAILED_FILE = 'setup-failed'
+/** A Start task's worktree was made again, and has run no setup or test command since. */
+const TESTS_OWED_FILE = 'tests-owed'
+
+/** What the tests stage came to: the test command's result, or that of the setup that failed. */
+type Judged = TestRun & { setupFailed?: true }
+
+/** A text the test command's result makes, naming the setup command when it was the one. */
+const namingSetup = (text: string, setup: boolean) =>
+  setup ? text.replace('test command', 'setup command') : text
 
 const VERIFY_DIFF_FILE = 'verify.diff'
 const TEST_OUTPUT_FILE = 'test-output.txt'
@@ -169,6 +181,11 @@ export async function carryOut(
     if (run.spec === null) throw new End('failed', 'the run has no approved spec')
     return run.spec
   }
+  /** A Start task's setup runs only before its test command: its tree holds no code until Build. */
+  const startRun = run.start === true
+  const earlySetup = startRun ? null : project.setup_command
+  /** A Start task's setup command, run by the tests stage; null for any other run. */
+  const lateSetup = startRun ? project.setup_command : null
   /** A plan a Re-run copied into this run: no planner starts, and Build works from it. */
   const kept = run.kept_plan ?? null
   let testOutput: string | undefined
@@ -267,9 +284,26 @@ export async function carryOut(
     return (await uncommitted()).every((path) => left.has(path))
   }
 
-  const tests = async () => {
+  /** What a command wrote is the runner's doing, not the builder's. */
+  const excludeMade = async (before: string[]) => {
+    const made = newlyChanged(before, await uncommitted())
+    writeExcluded(runDir, [...new Set([...readExcluded(runDir), ...made])])
+  }
+
+  const tests = async (): Promise<Judged> => {
     // The test command judges only committed work: the builder's leftovers go first.
     await steps.undoUncommitted(project.base_branch, 'builders')
+    rmSync(join(runDir, TESTS_OWED_FILE), { force: true })
+    rmSync(join(runDir, SETUP_FAILED_FILE), { force: true })
+    if (lateSetup !== null) {
+      const clean = await uncommitted()
+      const setup = await steps.execSetup(lateSetup)
+      await excludeMade(clean)
+      if (setup.exitCode !== 0) {
+        writeFileSync(join(runDir, SETUP_FAILED_FILE), '')
+        return { ...setup, setupFailed: true }
+      }
+    }
     // What the test command itself writes is the runner's doing, not the builder's.
     const before = await uncommitted()
     const passedFile = join(runDir, TESTS_PASSED)
@@ -281,8 +315,7 @@ export async function carryOut(
       ...(deps.shutdown === undefined ? {} : { signal: deps.shutdown }),
     })
     if (classifyTestRun(result) === 'passed') writeFileSync(passedFile, head)
-    const made = newlyChanged(before, await uncommitted())
-    writeExcluded(runDir, [...new Set([...readExcluded(runDir), ...made])])
+    await excludeMade(before)
     const text = `exit code: ${result.timedOut ? 'killed after timeout' : String(result.exitCode)}\n${result.truncated ? '[output cut to its end]\n' : ''}${result.output}`
     await deps.sink.send([
       newEvent(
@@ -309,18 +342,23 @@ export async function carryOut(
     return result
   }
 
-  const fix = () =>
-    fixInstruction({ worktree, command: project.test_command, base: project.base_branch })
+  /** The command the last tests stage ended on: the setup command when that is what failed. */
+  const failedCommand = () =>
+    lateSetup !== null && existsSync(join(runDir, SETUP_FAILED_FILE))
+      ? { command: lateSetup, setup: true }
+      : { command: project.test_command, setup: false }
+
+  const fix = (command: string) => fixInstruction({ worktree, command, base: project.base_branch })
 
   /**
    * Acts on a run of the test command: true when it passed. A failure on attempt 1 or 2 writes
    * the report and sends the run back to Build; the rest block the run at the tests stage.
    */
-  const actOnTests = async (result: TestRun): Promise<boolean> => {
+  const actOnTests = async (result: Judged): Promise<boolean> => {
     const verdict = classifyTestRun(result)
     if (verdict === 'passed') return true
     state.stage = 'tests'
-    const command = project.test_command
+    const { command, setup } = failedCommand()
     // Claude Code's own refusal in the output is no failure of the code: no report, no Build.
     const refusal = verdict === 'failed' ? refusalInTestOutput(result.output) : null
     if (refusal !== null) return steps.blockRefused(refusal, 'tests')
@@ -334,22 +372,27 @@ export async function carryOut(
         output: prerequisiteBlockOutput(result.output),
       })
     if (verdict === 'failed' && state.attempt < MAX_ATTEMPTS) {
-      writeFileSync(join(runDir, TEST_COMMAND_REPORT), testCommandReport(command, result))
+      writeFileSync(
+        join(runDir, TEST_COMMAND_REPORT),
+        namingSetup(testCommandReport(command, result), setup),
+      )
       nextAttempt(TEST_COMMAND)
       return false
     }
-    const output =
+    const output = namingSetup(
       verdict === 'failed'
-        ? failedBlockOutput(result, fix(), state.attempt)
-        : notPassedBlockOutput(result, fix())
+        ? failedBlockOutput(result, fix(command), state.attempt)
+        : notPassedBlockOutput(result, fix(command)),
+      setup,
+    )
     return steps.block('step_failed', { command, output })
   }
 
   const testCommandText = () => {
     const file = join(runDir, TEST_COMMAND_REPORT)
-    return existsSync(file)
-      ? readFileSync(file, 'utf8')
-      : testCommandReportFallback(project.test_command)
+    if (existsSync(file)) return readFileSync(file, 'utf8')
+    const { command, setup } = failedCommand()
+    return namingSetup(testCommandReportFallback(command), setup)
   }
 
   const handoffFor = (name: 'plan' | 'build' | 'verify') => async (): Promise<string> => {
@@ -433,22 +476,7 @@ export async function carryOut(
       })
     }
     // A Verify started afresh after a resume has no test output yet: the tests run again.
-    if (testOutput === undefined) {
-      const result = await tests()
-      // A command the daemon's stop ended, or that ended while it stopped, is never judged.
-      await steps.stopIfShuttingDown()
-      if (classifyTestRun(result) !== 'passed') {
-        // The verifier does not start: its phase is dropped, or ended when the board knows it.
-        state.stage = 'tests'
-        const recorded =
-          work.kind === 'resume' &&
-          state.phase !== null &&
-          work.checkpoint.phase_id === state.phase.phaseId
-        if (recorded) await steps.endPhase(false)
-        else state.phase = null
-        throw new TestsNotPassed(result)
-      }
-    }
+    if (testOutput === undefined) await testsBeforeVerify()
     const moved = await verifyNote()
     const undone = readUndone(runDir)
     const undoneNote =
@@ -482,6 +510,23 @@ export async function carryOut(
         (a) => a.spec_version === undefined || a.spec_version === run.spec_version,
       ),
     })
+  }
+
+  /** Runs the tests for a Verify; one that did not pass leaves through `TestsNotPassed`. */
+  const testsBeforeVerify = async () => {
+    const result = await tests()
+    // A command the daemon's stop ended, or that ended while it stopped, is never judged.
+    await steps.stopIfShuttingDown()
+    if (classifyTestRun(result) === 'passed') return
+    // The verifier does not start: its phase is dropped, or ended when the board knows it.
+    state.stage = 'tests'
+    const recorded =
+      work.kind === 'resume' &&
+      state.phase !== null &&
+      work.checkpoint.phase_id === state.phase.phaseId
+    if (recorded) await steps.endPhase(false)
+    else state.phase = null
+    throw new TestsNotPassed(result)
   }
 
   const conflictReport = () => {
@@ -721,6 +766,9 @@ export async function carryOut(
 
     if (work.kind === 'resume' && state.stage !== 'prepare') {
       if (!existsSync(worktree)) {
+        // A Verify that continues its session would else go on with nothing installed. Marked
+        // before the worktree is made, so a runner that stops in between still knows.
+        if (startRun) writeFileSync(join(runDir, TESTS_OWED_FILE), '')
         // The refresh at Plan runs setup itself; any other stage runs it here.
         await steps.recreate({
           caller: 'delivery_resume',
@@ -731,13 +779,10 @@ export async function carryOut(
             ? {}
             : {
                 setup: {
-                  command: project.setup_command,
+                  command: earlySetup,
                   base: project.base_branch,
                   after: async () =>
-                    writeExcluded(
-                      runDir,
-                      project.setup_command === null ? [] : await uncommitted(),
-                    ),
+                    writeExcluded(runDir, earlySetup === null ? [] : await uncommitted()),
                 },
               }),
         })
@@ -786,15 +831,29 @@ export async function carryOut(
               await deps.git.prepareContinuingWorktree(project.repo_path, branch, worktree),
             )
           await steps.prepareLinkedCheckouts()
-          await steps.runSetup(project.setup_command, undefined, project.base_branch)
+          await steps.runSetup(earlySetup, undefined, project.base_branch)
           // What setup left in the worktree is the runner's doing, not the builder's.
-          writeExcluded(runDir, project.setup_command === null ? [] : await uncommitted())
+          writeExcluded(runDir, earlySetup === null ? [] : await uncommitted())
+          // A Start task's scaffold is not written yet: only the program its first command names
+          // can be looked for.
+          if (startRun) {
+            const command = project.setup_command ?? project.test_command
+            const lacking = await missingProgram(
+              command,
+              worktree,
+              childEnv(process.env),
+              deps.config.projectShell ?? 'sh',
+            )
+            if (lacking !== null)
+              await steps.block('step_failed', {
+                command,
+                output: `No command \`${lacking}\` resolves on the runner's machine: install it, then Resume.`,
+              })
+          }
           // A command that cannot exist is no failure of the code: no Plan, no Build.
-          const missing = await deps.checkCommand(
-            project.test_command,
-            worktree,
-            childEnv(process.env),
-          )
+          const missing = startRun
+            ? null
+            : await deps.checkCommand(project.test_command, worktree, childEnv(process.env))
           if (missing !== null)
             await steps.block('cannot_run', {
               missing: 'command',
@@ -833,7 +892,7 @@ export async function carryOut(
               'plan',
               project.repo_path,
               project.base_branch,
-              project.setup_command,
+              earlySetup,
             )
             if (replaced) await steps.savedAnswerSent(approve)
             // A plan the owner approved at the gate: the phase ends, and Build starts (spec §5).
@@ -973,11 +1032,13 @@ export async function carryOut(
             state.failingId === TEST_COMMAND &&
             existsSync(gateHead) &&
             (await deps.git.head(worktree)) === readFileSync(gateHead, 'utf8').trim()
-          )
+          ) {
+            const { command, setup } = failedCommand()
             await steps.block('step_failed', {
-              command: project.test_command,
-              output: unchangedBlockOutput(fix()),
+              command,
+              output: namingSetup(unchangedBlockOutput(fix(command)), setup),
             })
+          }
           break
         }
         case 'tests': {
@@ -1010,10 +1071,10 @@ export async function carryOut(
             break
           }
           const rebaseOwed = !(await deps.git.baseIsAncestor(worktree, base))
-          if (await steps.setupOwed(project.setup_command, base)) {
+          if (await steps.setupOwed(earlySetup, base)) {
             await steps.undoUncommitted(base)
             if (!rebaseOwed) {
-              await steps.runSetup(project.setup_command, undefined, base)
+              await steps.runSetup(earlySetup, undefined, base)
               writeExcluded(runDir, await uncommitted())
             }
           }
@@ -1039,8 +1100,8 @@ export async function carryOut(
                 paths: await deps.git.changedBetween(worktree, from, to),
               },
             })
-            await steps.runSetup(project.setup_command, undefined, base)
-            writeExcluded(runDir, project.setup_command === null ? [] : await uncommitted())
+            await steps.runSetup(earlySetup, undefined, base)
+            writeExcluded(runDir, earlySetup === null ? [] : await uncommitted())
           }
           // Verify may not move the branch that is pushed: the push stage compares against this.
           writeFileSync(join(runDir, GATE_HEAD), await deps.git.head(worktree))
@@ -1053,6 +1114,9 @@ export async function carryOut(
         case 'verify': {
           let result
           try {
+            // A continued session is given no handoff, so nothing else would run them.
+            if (state.phase !== null && existsSync(join(runDir, TESTS_OWED_FILE)))
+              await testsBeforeVerify()
             result = await steps.phaseStep('verify', handoffFor('verify'))
           } catch (error) {
             if (!(error instanceof TestsNotPassed)) throw error

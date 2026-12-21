@@ -92,18 +92,42 @@ function npmScript(words: string[]): string | null {
 }
 
 /**
+ * A command's first word as the check reads it, cut at the first shell operator; null when its
+ * shape is one the check cannot read as a program name.
+ */
+function programWord(command: string): string | null {
+  const first = command.trim().split(/\s+/)[0] ?? ''
+  if (first === '') return null
+  if (ASSIGNMENT.test(first) || /^[({!]/.test(first) || RESERVED.has(first) || QUOTING.test(first))
+    return null
+  const word = cut(first)
+  return word === '' || RESERVED.has(word) ? null : word
+}
+
+/**
+ * The program a command of a Start task names that the machine lacks, or null. A word holding
+ * `/`, such as `./gradlew`, names a file the scaffold has yet to write, so it passes.
+ */
+export async function missingProgram(
+  command: string,
+  worktree: string,
+  env: NodeJS.ProcessEnv,
+  shell: string,
+): Promise<string | null> {
+  const word = programWord(command)
+  if (word === null || word.includes('/')) return null
+  return (await resolves(word, worktree, env, shell)) ? null : word
+}
+
+/**
  * Whether the run's test command can exist in the worktree, decided without running it: its
  * first word must resolve with `command -v`, and an `npm test` or `npm run <name>` must name a
  * script of the worktree's package.json. A command whose shape the check cannot read passes.
  */
 export const checkTestCommand: CheckTestCommand = async (command, worktree, env, shell = 'sh') => {
   const words = command.trim().split(/\s+/)
-  const first = words[0] ?? ''
-  if (first === '') return null
-  if (ASSIGNMENT.test(first) || /^[({!]/.test(first) || RESERVED.has(first) || QUOTING.test(first))
-    return null
-  const word = cut(first)
-  if (word === '' || RESERVED.has(word)) return null
+  const word = programWord(command)
+  if (word === null) return null
   if (!(await resolves(word, worktree, env, shell)))
     return { message: `No command \`${word}\` resolves in the worktree.` }
   if (word !== 'npm') return null
