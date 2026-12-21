@@ -23,6 +23,7 @@ import {
   state,
   target,
   task,
+  until,
 } from './harness.js'
 import { shellPath } from '../../fake/programs.js'
 
@@ -281,6 +282,37 @@ describe('when a Start task’s setup command runs (AC16)', () => {
   )
 })
 
+describe('a runner stopped while a resumed Verify sets up its remade worktree (AC16)', () => {
+  it('runs setup and the test command before the session continues on the next Resume', async () => {
+    const log = commandLog()
+    const hold = join(mkdtempSync(join(tmpdir(), 'hold-')), 'hold')
+    const setup = `${log.append('setup')}; if test -f '${shellPath(hold)}'; then sleep 60; fi`
+    const taskId = await startDelivery(setup, `test -f src/retry.ts && ${log.append('test')}`)
+    const f = fleet({
+      planner: [planning],
+      builder: [building(log, '[1]')],
+      verifier: [[ASK], [report('pass')]],
+    })
+    expect(await f.daemon().runOnce()).toBe('released')
+    const worktree = await worktreeOf(f, taskId)
+    execFileSync('git', ['-C', target.repo, 'worktree', 'remove', '--force', worktree])
+    await answer((await task(taskId)).approval!.id, { option_id: 'a' })
+
+    writeFileSync(hold, '')
+    const stop = new AbortController()
+    const stopped = f.daemon().runOnce(stop.signal)
+    await until(async () => log.lines().length === 4, 'the second setup to start')
+    stop.abort()
+    await stopped
+    expect((await task(taskId)).block).toMatchObject({ cause: 'runner_stopped' })
+
+    rmSync(hold)
+    await api('POST', `/api/tasks/${taskId}/actions/resume`)
+    expect(await f.daemon().runOnce()).toBe('review')
+    expect(log.lines()).toEqual(['build', 'setup', 'test', 'setup', 'setup', 'test'])
+  })
+})
+
 describe('a setup command that fails after Build (AC17)', () => {
   const failing = 'touch left-by-setup.txt; echo setup-broke; exit 1'
 
@@ -310,6 +342,22 @@ describe('a setup command that fails after Build (AC17)', () => {
       'ok',
       'ok',
     ])
+  })
+
+  it('names the setup command when it says the machine lacks something', async () => {
+    const lacking = "echo 'Docker is not installed.'; exit 1"
+    const taskId = await startDelivery(lacking, 'test -f src/retry.ts')
+    const f = fleet({ planner: [planning], builder: [buildingBesides('[1]')] })
+    expect(await f.daemon().runOnce()).toBe('released')
+
+    expect((await task(taskId)).block).toMatchObject({
+      cause: 'cannot_run',
+      stage: 'tests',
+      command: lacking,
+    })
+    expect((await eventsOf('error')).at(-1)!.payload).toMatchObject({
+      output: expect.stringContaining('the setup command could not run'),
+    })
   })
 
   it('names the setup command when the next Build changes nothing', async () => {
