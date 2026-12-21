@@ -10,7 +10,7 @@ import {
   settledText,
   settleProblem,
   variantLabel,
-} from '../../src/card/ProposalsTab'
+} from '../../src/card/ProposalCard'
 import type { HelpView, ProposalView } from '../../src/types'
 
 // The kit's published build cannot load in Node here. A badge renders its text, which is all the
@@ -112,6 +112,7 @@ describe('the platform badges of a proposal', () => {
     const html = renderToStaticMarkup(
       <ProposalCard
         proposal={proposal({ platforms })}
+        level={4}
         helps={[]}
         busyVariant={undefined}
         headingRef={() => undefined}

@@ -272,6 +272,48 @@ export function HelpPanel({
   )
 }
 
+/**
+ * What the help of one proposal produced: its failure, or the suggested settlement under a heading
+ * of `level`. The Proposals tab and the Ideas page share it through the proposal's card.
+ */
+export function ProposalHelpPanel({
+  title,
+  failure,
+  suggestion,
+  level,
+}: {
+  title: string
+  failure: string | undefined
+  suggestion: { suggested: string; reasoning: string; unsure: string } | undefined
+  level: 4 | 5
+}) {
+  const id = useId()
+  const Heading = `h${level}` as const
+  return (
+    <>
+      {failure !== undefined && (
+        <p className="help-failure">
+          No suggested settlement for &ldquo;{title}&rdquo;: {failure}
+        </p>
+      )}
+      {suggestion !== undefined && (
+        <section className="help-result" aria-labelledby={`${id}-help`}>
+          <Heading id={`${id}-help`}>Suggested settlement</Heading>
+          <p>
+            <strong>Suggested:</strong> {suggestion.suggested}
+          </p>
+          <p>
+            <strong>Why:</strong> {suggestion.reasoning}
+          </p>
+          <p>
+            <strong>Unsure about:</strong> {suggestion.unsure}
+          </p>
+        </section>
+      )}
+    </>
+  )
+}
+
 /** The mode of a decision help: its label, state and the words of its heading and failure. */
 export function decisionMode(
   id: 'review' | 'review_plan' | 'restate' | 'recommend' | 'check' | 'code_review',

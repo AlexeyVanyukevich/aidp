@@ -7,6 +7,7 @@ export type BoardMessage =
   | { topic: 'approval.requested'; taskId: string }
   | { topic: 'approval.answered'; taskId: string }
   | { topic: 'help.updated'; taskId: string }
+  | { topic: 'ideas.updated'; key: string }
   | { topic: 'project.updated'; key: string }
   | { topic: 'resync' }
 
@@ -28,6 +29,8 @@ export function keysFor(message: BoardMessage): QueryKey[] {
   // The server's connection to the database came back; whatever it missed meanwhile is unknown.
   if (message.topic === 'resync') return [[]]
   if (message.topic === 'project.updated') return [['projects'], testCommandsKey(message.key)]
+  // A project's request, idea or idea's help changed: its Ideas page reads all three at once.
+  if (message.topic === 'ideas.updated') return [['ideas', message.key]]
   // A help's result arrives: the question shows it, and the Help phase is in runs and costs.
   if (message.topic === 'help.updated')
     return [
@@ -65,6 +68,7 @@ export function useBoardStream(client: QueryClient): void {
       'approval.requested',
       'approval.answered',
       'help.updated',
+      'ideas.updated',
       'project.updated',
       'resync',
     ])

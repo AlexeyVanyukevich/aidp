@@ -26,6 +26,27 @@ import type {
   UserCost,
 } from './types'
 
+/** One ideas request of a project. */
+export interface IdeasRequest {
+  id: string
+  number: number
+  status: RunView['status']
+  note: string | null
+  /** Why a failed request failed; null otherwise. */
+  reason: string | null
+  created_at: string
+  ended_at: string | null
+}
+
+/** An idea is a proposal of an ideas run rather than of a task's run. */
+export type IdeaView = Omit<ProposalView, 'run'> & { run: { kind: 'ideas'; number: number } }
+
+export interface IdeasView {
+  requests: IdeasRequest[]
+  ideas: IdeaView[]
+  helps: HelpView[]
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -192,6 +213,13 @@ export const api = {
     request<ProposalView>('POST', `/api/tasks/${taskId}/proposals/${proposalId}/settle`, {
       variant,
     }),
+  ideas: (key: string) => request<IdeasView>('GET', `/api/projects/${key}/ideas`),
+  requestIdeas: (key: string, note: string) =>
+    request<IdeasRequest>('POST', `/api/projects/${key}/ideas`, note === '' ? {} : { note }),
+  settleIdea: (key: string, ideaId: string, variant: ProposalOutcome) =>
+    request<IdeaView>('POST', `/api/projects/${key}/ideas/${ideaId}/settle`, { variant }),
+  askIdeaHelp: (key: string, ideaId: string) =>
+    request<HelpView>('POST', `/api/projects/${key}/ideas/${ideaId}/helps`, { mode: 'advise' }),
   askProposalHelp: (taskId: string, proposalId: string) =>
     request<HelpView>('POST', `/api/tasks/${taskId}/helps`, {
       decision: 'proposal',
