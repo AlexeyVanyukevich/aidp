@@ -404,6 +404,16 @@ describe('a block for a test command that cannot run', () => {
   it.each(ROWS)('blockText for $name', ({ missing, text }) => {
     expect(blockText(blockFor(missing))).toBe(text)
   })
+  it('names the setup command when its output says that is what could not run', () => {
+    const block: Block = {
+      ...blockFor('prerequisite'),
+      command: 'npm ci',
+      output: 'the setup command could not run: this machine lacks something it needs\no',
+    }
+    expect(blockText(block)).toBe(
+      'The setup command `npm ci` could not run during the tests: Docker is not installed. Fix this machine, then Resume.',
+    )
+  })
   it('offers no Allow files, only Resume and Cancel', () => {
     const block = blockFor('prerequisite')
     expect(allowFilesOffered('blocked', block)).toBe(false)
