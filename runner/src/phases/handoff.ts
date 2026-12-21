@@ -227,6 +227,7 @@ const RETURNS: Record<HandoffInput['phase'], string> = {
   title: 'Call suggest_title, then reply with one sentence.',
   rephrase: 'Call save_suggestion, then reply with one sentence.',
   help: 'Call save_help_result, then end your turn.',
+  ideas: 'Call propose_task for each idea, then reply with one paragraph.',
 }
 
 /**
