@@ -55,6 +55,18 @@ describe('the helper’s instructions for decisions (AC26)', () => {
   })
 })
 
+describe('the helper’s review of a project’s start (AC13)', () => {
+  it.each([
+    'When get_decision carries start_project: true',
+    'check every registry version and deprecation the spec names with lookup_package and lookup_runtime',
+    'each package of a linked project against its checkout, never a registry',
+    'Report a wrong, outdated or deprecated choice as a finding, and one you could not check under unsure',
+    'Check `## Project commands` against the requirements',
+  ])('says %s', (words) => {
+    expect(prompt).toContain(words)
+  })
+})
+
 /** One paragraph of the helper's prompt, from its mode name to the next paragraph. */
 const paragraph = (mode: string) => {
   const parts = prompt.split('\n\n')

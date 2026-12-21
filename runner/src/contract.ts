@@ -169,6 +169,8 @@ export interface RunWork {
   failed_run?: { run: number; reason: string } | null
   /** A rephrase run's: the description as it stood when queued; absent from an older board. */
   base_md?: string | null
+  /** A run of a Start task; absent from an older board and every other task, meaning false. */
+  start?: boolean
   task: {
     id: string
     key: string

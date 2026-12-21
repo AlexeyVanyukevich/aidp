@@ -22,6 +22,8 @@ export interface HandoffInput {
   approvalNote?: string | undefined
   /** A run on a managed project (not the board's own): the project's base branch, for the `<managed_project>` element. */
   managedProject?: { baseBranch: string } | undefined
+  /** A Start task's spec: the tree holds no code yet. */
+  startProject?: boolean | undefined
   budgetUsd: number | null
   summaries: { phase: string; attempt: number; text: string; run?: number }[]
   plan?: string
@@ -280,6 +282,7 @@ export function buildHandoff(input: HandoffInput): string {
       `<failed_run run="${input.failedRun.run}">\n${escape(input.failedRun.reason)}\n</failed_run>`,
     )
   if (input.note !== undefined) parts.push(`<note>\n${escape(input.note)}\n</note>`)
+  if (input.phase === 'spec' && input.startProject === true) parts.push('<start_project/>')
   if (input.rerunNote !== undefined)
     parts.push(`<rerun_note>\n${escape(input.rerunNote)}\n</rerun_note>`)
   if (input.changesNote !== undefined && (input.phase === 'build' || input.phase === 'verify'))

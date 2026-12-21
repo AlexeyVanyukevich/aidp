@@ -867,6 +867,12 @@ describe('the guard for saved results, on Linux', () => {
     },
   )
 
+  it.each(['lookup_package', 'lookup_runtime'])('allows %s in help (AC12)', (tool) => {
+    expect(decide({ tool_name: `mcp__board__${tool}`, tool_input: {} }, ctx('help', null))).toEqual(
+      { allow: true },
+    )
+  })
+
   it('keeps HELP_TOOLS the same as the help phase’s tools', () => {
     expect([...HELP_TOOLS].sort()).toEqual([...PHASES.help.tools].sort())
   })
