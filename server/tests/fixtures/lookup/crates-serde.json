@@ -1,0 +1,11 @@
+{
+  "crate": {
+    "id": "serde",
+    "name": "serde",
+    "max_version": "1.0.230",
+    "newest_version": "1.0.230",
+    "max_stable_version": "1.0.230",
+    "yanked": false
+  },
+  "versions": null
+}
