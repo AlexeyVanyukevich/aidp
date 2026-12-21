@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import type { Kysely } from 'kysely'
 import type { Database } from '../../db/schema.js'
 import { ConflictError } from '../../shared/errors.js'
+import { settleStartResult } from '../projects/start-result.js'
 import { moveTask } from '../tasks/task.moves.js'
 
 export type Gh = (args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>
@@ -88,6 +89,7 @@ export class PrPoller {
       try {
         await this.db.transaction().execute(async (trx) => {
           await moveTask(trx, row.taskId, move)
+          if (move === 'merge') await settleStartResult(trx, row.taskId, 'merged')
           if (move === 'close_pr')
             await trx
               .updateTable('runs')

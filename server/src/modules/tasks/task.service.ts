@@ -7,6 +7,8 @@ import type { TaskState } from '../../shared/vocabulary.js'
 import type { CostService } from '../costs/cost.service.js'
 import type { ProjectRepository, ProjectView } from '../projects/project.repository.js'
 import type { RunRepository } from '../runs/run.repository.js'
+import { readPullRequest, settleStartResult } from '../projects/start-result.js'
+import type { Gh } from '../runs/pr-poller.js'
 import { moveTask } from './task.moves.js'
 import { renumber } from './task.reorder.js'
 import type { TaskCard, TaskRepository, TaskView } from './task.repository.js'
@@ -23,7 +25,32 @@ export class TaskService {
     private readonly costs: CostService,
     /** The Node platform of the machine the board runs on. */
     private readonly platform: NodeJS.Platform,
+    private readonly gh: Gh,
   ) {}
+
+  /**
+   * The owner's mark done. Review is the owner's drag; any other state asks for `mark_done`,
+   * which refuses what it must. A Start task in Review has its pull request read first, so no
+   * call runs while its rows are held; a card the poller moved during the read is done already.
+   */
+  private async markDone(task: { id: string; state: TaskState; start: boolean }): Promise<void> {
+    const dragged = task.state === 'review'
+    const reading =
+      dragged && task.start ? await readPullRequest(this.db, this.gh, task.id) : undefined
+    await this.db.transaction().execute(async (trx) => {
+      if (reading !== undefined) {
+        const { state } = await trx
+          .selectFrom('tasks')
+          .select('state')
+          .where('id', '=', task.id)
+          .forUpdate()
+          .executeTakeFirstOrThrow()
+        if (state === 'done') return
+      }
+      await moveTask(trx, task.id, dragged ? 'drag_done' : 'mark_done')
+      if (reading !== undefined) await settleStartResult(trx, task.id, reading)
+    })
+  }
 
   private async project(key: string): Promise<ProjectView> {
     const project = await this.projects.byKey(key)
@@ -110,11 +137,7 @@ export class TaskService {
           })
       }
     }
-    // Review is the owner's drag; any other state asks for `mark_done`, which refuses what it must.
-    if (state === 'done')
-      await this.db
-        .transaction()
-        .execute((trx) => moveTask(trx, id, task.state === 'review' ? 'drag_done' : 'mark_done'))
+    if (state === 'done') await this.markDone(task)
     if (Object.keys(fields).length > 0) {
       await this.tasks.update(id, fields)
       await publish(this.db, { topic: 'task.updated', taskId: id })

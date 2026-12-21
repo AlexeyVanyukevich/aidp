@@ -8,6 +8,7 @@ import type { Gh } from '../runs/pr-poller.js'
 import { planToKeepFor } from '../tasks/plan-history.queries.js'
 import { memberRole } from '../auth/access.js'
 import { NO_REQUESTER, type Requester } from '../auth/requester.js'
+import { settleStartResult } from '../projects/start-result.js'
 import { rerunCard, sendBackCard } from '../tasks/task.actions.js'
 import { moveTask } from '../tasks/task.moves.js'
 import { TaskRepository } from '../tasks/task.repository.js'
@@ -258,6 +259,7 @@ export class HelpActionsService {
         .executeTakeFirstOrThrow()
       if (task.state === 'done') return
       await moveTask(trx, taskId, 'merge')
+      await settleStartResult(trx, taskId, 'merged')
     })
   }
 
