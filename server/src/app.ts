@@ -10,6 +10,7 @@ import { registerAuth } from './modules/auth/auth.routes.js'
 import { registerMembershipHook } from './modules/auth/access.js'
 import { registerApprovals } from './modules/approvals/approval.routes.js'
 import { registerCosts } from './modules/costs/cost.routes.js'
+import { createLookup, type Lookup } from './modules/lookup/lookup.js'
 import { registerIdeas } from './modules/ideas/idea.routes.js'
 import { registerProposals } from './modules/proposals/proposal.routes.js'
 import { registerMcp } from './modules/mcp/mcp.routes.js'
@@ -40,6 +41,8 @@ export interface AppDeps {
   repoKeeper?: RepoKeeper
   /** The git reads behind Start the project: real git unless a test injects them. */
   startReads?: StartReads
+  /** The registry and release lookups: the real hosts unless a test injects a fetch. */
+  lookup?: Lookup
   /** How a repository path is judged: the machine's own rules unless a test injects others. */
   paths?: PathRules
   /** The Node platform of the board's machine: `process.platform` unless a test injects one. */
@@ -56,6 +59,7 @@ declare module 'fastify' {
     repoInspector: RepoInspector
     repoKeeper: RepoKeeper
     startReads: StartReads
+    lookup: Lookup
     paths: PathRules
     platform: NodeJS.Platform
     bus: Bus
@@ -98,6 +102,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       createRepoKeeper({ home: deps.config.home, cloneBase: deps.config.cloneBase }),
   )
   app.decorate('startReads', deps.startReads ?? createStartReads())
+  app.decorate('lookup', deps.lookup ?? createLookup())
   app.decorate('paths', deps.paths ?? realPathRules)
   app.decorate('platform', deps.platform ?? process.platform)
   // One gh for every call: the poller, a pull request opened, a merge or close pressed.

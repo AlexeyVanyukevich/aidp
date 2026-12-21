@@ -1,5 +1,9 @@
 import type { FastifyInstance } from 'fastify'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { registerBoardTools } from '../../src/modules/mcp/board-tools.js'
 import { GOOD_SPEC, seedProject, seedQueuedRun, seedTask } from './fixtures.js'
 import { buildTestApp, closeTestDb, getTestDb, resetDb, TEST_RUNNER_KEY } from './helpers.js'
 import type { TaskState } from '../../src/shared/vocabulary.js'
@@ -520,5 +524,39 @@ describe('the pull request review for a Re-run (AC20)', () => {
       { marker: 'x', at: '2026-11-01T10:00:00Z', retired: true, ...extra },
     ])
     expect(await markers(taskId)).toEqual([])
+  })
+})
+
+/** What `get_decision` returns to the help. */
+async function decision(taskId: string, helpId: string) {
+  const { run_id } = await db()
+    .updateTable('helps')
+    .set({ status: 'running', runner_id: 'r1' })
+    .where('id', '=', helpId)
+    .returning('run_id')
+    .executeTakeFirstOrThrow()
+  const server = new McpServer({ name: 'board', version: '1.0.0' })
+  registerBoardTools(server, { db: db(), runId: run_id, taskId, helpId, clock: () => new Date() })
+  const [a, b] = InMemoryTransport.createLinkedPair()
+  await server.connect(a)
+  const client = new Client({ name: 'test', version: '0.0.0' })
+  await client.connect(b)
+  const out = (await client.callTool({ name: 'get_decision', arguments: {} })) as {
+    content: { text: string }[]
+  }
+  return JSON.parse(out.content[0]!.text) as { start_project?: boolean }
+}
+
+describe('get_decision on a spec review (AC13)', () => {
+  it.each([
+    { name: 'a review of a Start task’s spec', start: true, mode: 'review', expected: true },
+    { name: 'a review of another spec', start: false, mode: 'review', expected: undefined },
+    { name: 'a restate of a Start task’s spec', start: true, mode: 'restate', expected: undefined },
+  ])('carries start_project $expected for $name', async ({ start, mode, expected }) => {
+    const taskId = await card('spec_review')
+    await db().updateTable('tasks').set({ start }).where('id', '=', taskId).execute()
+    const help = await ask(taskId, { decision: 'spec_review', mode })
+    expect(help.statusCode, help.body).toBe(201)
+    expect((await decision(taskId, help.json().id as string)).start_project).toBe(expected)
   })
 })

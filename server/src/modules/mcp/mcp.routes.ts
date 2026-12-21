@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { resolveRunToken } from '../../shared/tokens.js'
-import { registerBoardTools } from './board-tools.js'
+import { offersLookup, registerBoardTools } from './board-tools.js'
 
 /**
  * Stateless: a server and a transport per request, bound to the run the token names. Nothing
@@ -18,6 +18,7 @@ export function registerMcp(app: FastifyInstance): void {
       clock: app.clock,
       authMode: app.config.authMode,
       ...context,
+      ...((await offersLookup(app.db, context)) ? { lookup: app.lookup } : {}),
     })
     // No sessionIdGenerator: the SDK reads its absence as stateless.
     const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true })
