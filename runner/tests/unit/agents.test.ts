@@ -842,6 +842,12 @@ describe('the owner check in the prompts', () => {
     expect(prompt).toContain('Before the test command runs, the runner undoes every change')
     expect(prompt).toContain('Only commits are tested, verified and pushed')
   })
+
+  it('tells the builder the same undo removes new files under gitignored paths', () => {
+    expect(AGENTS.builder!.prompt).toContain(
+      'The undo also removes new files under gitignored paths, besides uncommitted changes.',
+    )
+  })
 })
 
 interface PhraseRow {

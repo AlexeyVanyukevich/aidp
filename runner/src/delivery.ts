@@ -40,6 +40,9 @@ import {
   readExcluded,
   readUndone,
   clearUndone,
+  growIgnored,
+  readIgnored,
+  writeIgnored,
   readMark,
   readPendingAnswer,
   readUntested,
@@ -287,8 +290,11 @@ export async function carryOut(
   /** What a command wrote is the runner's doing, not the builder's. */
   const excludeMade = async (before: string[]) => {
     const made = newlyChanged(before, await uncommitted())
-    writeExcluded(runDir, [...new Set([...readExcluded(runDir), ...made])])
+    writeExcluded(runDir, [...new Set([...readExcluded(runDir), ...made])], worktree)
   }
+
+  /** A setup that failed left files behind: they are the runner's, so the gate must not blame the builder. */
+  const excludeLeft = async () => writeExcluded(runDir, await uncommitted(), worktree)
 
   const tests = async (): Promise<Judged> => {
     // The test command judges only committed work: the builder's leftovers go first.
@@ -305,6 +311,8 @@ export async function carryOut(
     }
     // What the test command itself writes is the runner's doing, not the builder's.
     const before = await uncommitted()
+    const ignoredBefore =
+      readIgnored(runDir) === null ? null : await deps.git.ignoredPaths(worktree)
     const passedFile = join(runDir, TESTS_PASSED)
     const passedAt = existsSync(passedFile) ? readFileSync(passedFile, 'utf8').trim() : ''
     const head = await deps.git.head(worktree)
@@ -314,6 +322,8 @@ export async function carryOut(
       ...(deps.shutdown === undefined ? {} : { signal: deps.shutdown }),
     })
     if (classifyTestRun(result) === 'passed') writeFileSync(passedFile, head)
+    if (ignoredBefore !== null)
+      growIgnored(runDir, newlyChanged(ignoredBefore, await deps.git.ignoredPaths(worktree)))
     await excludeMade(before)
     // Owed until both commands have run: a daemon stop during either leaves the next Resume to.
     if (deps.shutdown?.aborted !== true) rmSync(join(runDir, TESTS_OWED_FILE), { force: true })
@@ -593,7 +603,7 @@ export async function carryOut(
       payload: { to: onto, conflicts: paths },
     })
     await steps.undoUncommitted(base)
-    writeExcluded(runDir, [])
+    writeExcluded(runDir, [], worktree)
     clearMark(runDir, 'setup')
     const command = `git rebase origin/${base}`
     const report = [
@@ -783,7 +793,7 @@ export async function carryOut(
                   command: earlySetup,
                   base: project.base_branch,
                   after: async () =>
-                    writeExcluded(runDir, earlySetup === null ? [] : await uncommitted()),
+                    writeExcluded(runDir, earlySetup === null ? [] : await uncommitted(), worktree),
                 },
               }),
         })
@@ -832,9 +842,11 @@ export async function carryOut(
               await deps.git.prepareContinuingWorktree(project.repo_path, branch, worktree),
             )
           await steps.prepareLinkedCheckouts()
+          // The ignored paths of a worktree just made are the runner's own; setup adds to them.
+          writeIgnored(runDir, await deps.git.ignoredPaths(worktree))
           await steps.runSetup(earlySetup, undefined, project.base_branch)
           // What setup left in the worktree is the runner's doing, not the builder's.
-          writeExcluded(runDir, earlySetup === null ? [] : await uncommitted())
+          writeExcluded(runDir, earlySetup === null ? [] : await uncommitted(), worktree)
           // A Start task's scaffold is not written yet: only the program its first command names
           // can be looked for.
           if (startRun) {
@@ -988,6 +1000,8 @@ export async function carryOut(
           if (stop !== undefined && (await stopStands())) {
             await steps.block('step_failed', stoppedBuildBlock(stop))
           }
+          // The Build handoff read the record at its start; this round's tests stage fills it afresh.
+          clearUndone(runDir)
           state.stage = 'tests'
           // A Build that fixed nothing is not tested again: the same failure would come back.
           const gateHead = join(runDir, GATE_HEAD)
@@ -1043,7 +1057,6 @@ export async function carryOut(
           break
         }
         case 'tests': {
-          clearUndone(runDir)
           await steps.checkpoint()
           const base = project.base_branch
           // A rebase left in progress is a conflict: the builder's, or one a resume found.
@@ -1075,8 +1088,8 @@ export async function carryOut(
           if (await steps.setupOwed(earlySetup, base)) {
             await steps.undoUncommitted(base)
             if (!rebaseOwed) {
-              await steps.runSetup(earlySetup, undefined, base)
-              writeExcluded(runDir, await uncommitted())
+              await steps.runSetup(earlySetup, excludeLeft, base)
+              writeExcluded(runDir, await uncommitted(), worktree)
             }
           }
           if (!(await gate())) break
@@ -1101,8 +1114,8 @@ export async function carryOut(
                 paths: await deps.git.changedBetween(worktree, from, to),
               },
             })
-            await steps.runSetup(earlySetup, undefined, base)
-            writeExcluded(runDir, earlySetup === null ? [] : await uncommitted())
+            await steps.runSetup(earlySetup, excludeLeft, base)
+            writeExcluded(runDir, earlySetup === null ? [] : await uncommitted(), worktree)
           }
           // Verify may not move the branch that is pushed: the push stage compares against this.
           writeFileSync(join(runDir, GATE_HEAD), await deps.git.head(worktree))
@@ -1119,6 +1132,8 @@ export async function carryOut(
             if (state.phase !== null && existsSync(join(runDir, TESTS_OWED_FILE)))
               await testsBeforeVerify()
             result = await steps.phaseStep('verify', handoffFor('verify'))
+            // However the phase ended, what the verifier left is undone, as the builder's would be.
+            await steps.undoVerifierFiles(project.base_branch)
           } catch (error) {
             if (!(error instanceof TestsNotPassed)) throw error
             await steps.stopIfShuttingDown()

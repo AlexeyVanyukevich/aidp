@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
@@ -33,6 +34,7 @@ import {
   RUN_DIR,
   START,
   type Script,
+  type Verdict,
   checkpoint,
   harness,
   resume,
@@ -2057,7 +2059,8 @@ describe('the tests stage on the current base', () => {
         target: `undid ${row.undone.length} paths the build left uncommitted`,
         payload: { paths: row.undone },
       })
-    expect(JSON.parse(text(h, 'undone-paths.json'))).toEqual(row.undone)
+    // The record is emptied when Build ends, not here: the earlier path stays (R6).
+    expect(JSON.parse(text(h, 'undone-paths.json'))).toEqual(['old', ...row.undone].sort())
     expect(h.order).not.toContain('setup')
     expect(JSON.parse(text(h, 'excluded-paths.json'))).toEqual([...row.excluded, 'made.txt'])
   })
@@ -2158,12 +2161,12 @@ describe('the tests stage on the current base', () => {
       name: 'a rebase in progress and a builder edit',
       script: { rebasing: { onto: ORIGIN, paths: ['x.ts'] } },
       uncommitted: ['src/retry.ts'],
-      expected: ['src/retry.ts'],
+      expected: ['src/retry.ts', 'stale'],
     },
-    { name: 'nothing undone', script: {}, uncommitted: [], expected: [] },
+    { name: 'nothing undone', script: {}, uncommitted: [], expected: ['stale'] },
   ]
   it.each(STALE_ROWS)(
-    'AC11: undone-paths.json holds only this stage’s paths: $name',
+    'AC11, R6: undone-paths.json keeps the paths an earlier pass undid and adds this one’s: $name',
     async (row) => {
       const h = withPlan(
         harness({
@@ -2177,6 +2180,331 @@ describe('the tests stage on the current base', () => {
       expect(JSON.parse(text(h, 'undone-paths.json'))).toEqual(row.expected)
     },
   )
+
+  const sha = (t: string) => createHash('sha256').update(t).digest('hex')
+  const wt = (h: ReturnType<typeof harness>, files: Record<string, string>) => {
+    mkdirSync(h.worktree, { recursive: true })
+    for (const [name, content] of Object.entries(files))
+      writeFileSync(join(h.worktree, name), content)
+  }
+
+  const undone = (h: ReturnType<typeof harness>): string[] =>
+    has(h, 'undone-paths.json') ? JSON.parse(text(h, 'undone-paths.json')) : []
+
+  interface FailedSetupRow {
+    name: string
+    script: Script
+    mark: string
+  }
+  const FAILED_SETUP_ROWS: FailedSetupRow[] = [
+    { name: 'setup owed', script: {}, mark: 'other' },
+    { name: 'a rebase owed', script: MOVED, mark: FORK },
+  ]
+  it.each(FAILED_SETUP_ROWS)(
+    'AC1: a failed setup’s files are excluded before it blocks, so a resumed no-commit gate lets them be: $name',
+    async (row) => {
+      const script: Script = {
+        setupCommand: SETUP,
+        setupExits: [1, 0],
+        afterSetup: ['lock.json'],
+        acts: { 'build-2': ['paused'] },
+        ...row.script,
+      }
+      const h = withPlan(harness(script))
+      seed(h, { 'setup-base.txt': row.mark })
+      expect(await carryOut(at('tests', 1, WITH_SETUP), h.deps)).toBe('released')
+      expect(JSON.parse(text(h, 'excluded-paths.json'))).toEqual(['lock.json'])
+      script.commits = [0]
+      await carryOut(at('tests', 1, WITH_SETUP), h.deps)
+      expect(events(h, 'files_gate').at(-1)).toMatchObject({ payload: { violations: [] } })
+      expect(h.handoffs['build-2']).toContain('made no commit')
+      expect(h.handoffs['build-2']).not.toContain('lock.json')
+    },
+  )
+
+  it('AC2: prepare fingerprints each excluded path, a missing one with the marker', async () => {
+    const h = harness({
+      setupCommand: SETUP,
+      afterSetup: ['a.txt', 'gone.txt'],
+      worktreeFiles: { 'a.txt': 'x' },
+      ignored: ['pre/'],
+    })
+    await carryOut({ ...START, run: WITH_SETUP } as Extract<Work, { kind: 'start' }>, h.deps)
+    expect(JSON.parse(text(h, 'excluded-fingerprints.json'))).toEqual({
+      'a.txt': sha('x'),
+      'gone.txt': 'absent',
+    })
+    // R4: the record starts as the listing taken once the worktree is prepared.
+    expect(JSON.parse(text(h, 'ignored-paths.json'))).toEqual(['pre/'])
+  })
+
+  it('AC2: a path the test command rewrites has the new content’s fingerprint', async () => {
+    const h = withPlan(harness({ initial: { uncommitted: ['a.txt'] }, testWrites: [['a.txt']] }))
+    wt(h, { 'a.txt': 'old' })
+    seed(h, {
+      'excluded-paths.json': '["a.txt"]',
+      'excluded-fingerprints.json': JSON.stringify({ 'a.txt': sha('old') }),
+    })
+    const inner = h.deps.runTests
+    h.deps.runTests = async (...args) => {
+      writeFileSync(join(h.worktree, 'a.txt'), 'new')
+      return inner(...args)
+    }
+    await carryOut(at('tests', 1), h.deps)
+    expect(events(h, 'undo_uncommitted')).toEqual([])
+    expect(JSON.parse(text(h, 'excluded-fingerprints.json'))).toEqual({ 'a.txt': sha('new') })
+  })
+
+  interface ExcludedRow {
+    name: string
+    fingerprints: Record<string, string> | null
+    content: string
+    untracked: boolean
+    undone: boolean
+  }
+  const EXCLUDED_ROWS: ExcludedRow[] = [
+    {
+      name: 'a tracked path that differs',
+      fingerprints: { 'lock.json': sha('old') },
+      content: 'new',
+      untracked: false,
+      undone: true,
+    },
+    {
+      name: 'a path equal to its fingerprint',
+      fingerprints: { 'lock.json': sha('same') },
+      content: 'same',
+      untracked: false,
+      undone: false,
+    },
+    {
+      name: 'no fingerprint file',
+      fingerprints: null,
+      content: 'new',
+      untracked: false,
+      undone: false,
+    },
+    {
+      name: 'an untracked path that differs',
+      fingerprints: { 'lock.json': sha('old') },
+      content: 'new',
+      untracked: true,
+      undone: true,
+    },
+  ]
+  it.each(EXCLUDED_ROWS)('AC3: before the test command, $name', async (row) => {
+    const h = withPlan(
+      harness({
+        initial: { uncommitted: ['lock.json'] },
+        ...(row.untracked ? { untracked: ['lock.json'] } : {}),
+      }),
+    )
+    wt(h, { 'lock.json': row.content })
+    seed(h, {
+      'excluded-paths.json': '["lock.json"]',
+      ...(row.fingerprints === null
+        ? {}
+        : { 'excluded-fingerprints.json': JSON.stringify(row.fingerprints) }),
+    })
+    await carryOut(at('tests', 1), h.deps)
+    expect(h.testSaw[0]).toEqual(row.undone ? [] : ['lock.json'])
+    expect(events(h, 'undo_uncommitted')).toHaveLength(row.undone ? 1 : 0)
+    if (row.undone)
+      expect(events(h, 'undo_uncommitted')[0]).toMatchObject({
+        payload: { paths: ['lock.json'] },
+      })
+    expect(undone(h)).toEqual(row.undone ? ['lock.json'] : [])
+    expect(h.deleted).toEqual(row.undone && row.untracked ? ['lock.json'] : [])
+  })
+
+  interface IgnoredRow {
+    name: string
+    record: string[] | null
+    ignored: string[]
+    removed: string[]
+  }
+  const IGNORED_ROWS: IgnoredRow[] = [
+    { name: 'a path the record lacks', record: [], ignored: ['cache/'], removed: ['cache/'] },
+    {
+      name: 'setup’s output in the record survives',
+      record: ['node_modules/'],
+      ignored: ['node_modules/', 'cache/', 'a.log'],
+      removed: ['a.log', 'cache/'],
+    },
+    { name: 'no record', record: null, ignored: ['cache/'], removed: [] },
+  ]
+  it.each(IGNORED_ROWS)('AC5: before the test command, $name', async (row) => {
+    const h = withPlan(harness({ ignored: row.ignored }))
+    seed(h, {
+      'excluded-paths.json': '[]',
+      ...(row.record === null ? {} : { 'ignored-paths.json': JSON.stringify(row.record) }),
+    })
+    await carryOut(at('tests', 1), h.deps)
+    expect(h.removedIgnored).toEqual(row.removed)
+    expect(undone(h)).toEqual(row.removed)
+    if (row.removed.length > 0)
+      expect(events(h, 'undo_uncommitted')[0]).toMatchObject({
+        target: `undid ${row.removed.length} paths the build left uncommitted`,
+        payload: { paths: row.removed },
+      })
+    else expect(events(h, 'undo_uncommitted')).toEqual([])
+  })
+
+  it('AC6: an ignored path the test command writes joins the record and the next run keeps it', async () => {
+    const h = withPlan(
+      harness({ testIgnores: [['built/']], acts: { 'verify-1': ['paused', 'paused'] } }),
+    )
+    seed(h, { 'excluded-paths.json': '[]', 'ignored-paths.json': '[]' })
+    await carryOut(at('tests', 1), h.deps)
+    expect(JSON.parse(text(h, 'ignored-paths.json'))).toEqual(['built/'])
+    await carryOut(at('tests', 1), h.deps)
+    expect(h.removedIgnored).toEqual([])
+    expect(h.ignoredNow()).toEqual(['built/'])
+  })
+
+  it('AC6: an ignored path the builder left before the setup-owed run is not recorded, and goes', async () => {
+    const h = withPlan(
+      harness({
+        setupCommand: SETUP,
+        ignored: ['builder/'],
+        setupIgnores: [['node_modules/']],
+      }),
+    )
+    seed(h, { 'setup-base.txt': 'other', 'ignored-paths.json': '[]' })
+    await carryOut(at('tests', 1, WITH_SETUP), h.deps)
+    expect(JSON.parse(text(h, 'ignored-paths.json'))).toEqual(['node_modules/'])
+    expect(h.removedIgnored).toEqual(['builder/'])
+    expect(h.ignoredNow()).toEqual(['node_modules/'])
+  })
+
+  it('AC6: a failed setup’s new ignored paths are recorded before it blocks', async () => {
+    const h = withPlan(
+      harness({ setupCommand: SETUP, setupExits: [1], setupIgnores: [['partial/']] }),
+    )
+    seed(h, { 'setup-base.txt': 'other', 'ignored-paths.json': '[]' })
+    expect(await carryOut(at('tests', 1, WITH_SETUP), h.deps)).toBe('released')
+    expect(JSON.parse(text(h, 'ignored-paths.json'))).toEqual(['partial/'])
+  })
+
+  it('AC11, R9: with no ignored-paths.json, a test run’s ignored path survives a second tests stage', async () => {
+    const h = withPlan(
+      harness({
+        ignored: ['x/'],
+        testIgnores: [['made/']],
+        acts: { 'verify-1': ['paused', 'paused'] },
+      }),
+    )
+    seed(h, { 'excluded-paths.json': '[]' })
+    await carryOut(at('tests', 1), h.deps)
+    await carryOut(at('tests', 1), h.deps)
+    expect(has(h, 'ignored-paths.json')).toBe(false)
+    expect(h.removedIgnored).toEqual([])
+    expect(h.ignoredNow().sort()).toEqual(['made/', 'x/'])
+  })
+
+  it('AC7: the record survives the start of the tests stage', async () => {
+    const h = withPlan(harness({ acts: { 'verify-1': ['paused'] } }))
+    seed(h, { 'undone-paths.json': '["a.ts"]' })
+    await carryOut(at('tests', 1), h.deps)
+    expect(undone(h)).toEqual(['a.ts'])
+  })
+
+  it('AC7: the record is emptied when Build ends ok, before the stage becomes tests', async () => {
+    const h = withPlan(harness({ acts: { 'verify-1': ['paused'] } }))
+    seed(h, { 'undone-paths.json': '["a.ts"]' })
+    await carryOut(at('build', 1, RUN, 'p'), h.deps)
+    expect(undone(h)).toEqual([])
+  })
+
+  it('AC8: a restarted tests stage keeps what its first pass undid, and Verify and the next Build say so', async () => {
+    const h = withPlan(harness({ verdicts: ['fail'], acts: { 'build-2': ['paused'] } }))
+    h.artifacts.length = 0
+    withPlan(h)
+    seed(h, { 'undone-paths.json': '["src/retry.ts"]' })
+    await carryOut(at('tests', 1), h.deps)
+    expect(h.handoffs['verify-1']).toContain('src/retry.ts')
+    const paragraph =
+      'The runner undid these paths the build left uncommitted:\nsrc/retry.ts\nOnly committed work is tested, shown in the diff and pushed.'
+    expect(h.handoffs['build-2']).toContain(paragraph)
+    expect(h.handoffs['build-2']).toContain(`${paragraph}\n</verify_report>`)
+  })
+
+  interface VerifierRow {
+    name: string
+    verdicts: Verdict[]
+    acts?: Script['acts']
+    leaves: boolean
+  }
+  const LEFT = {
+    uncommitted: ['stray.txt', 'lock.json'],
+    ignored: ['cache/'],
+    files: { 'lock.json': 'verifier wrote' },
+  }
+  const VERIFIER_ROWS: VerifierRow[] = [
+    { name: 'the verifier ends ok', verdicts: ['pass'], leaves: true },
+    {
+      name: 'the verifier ends not ok',
+      verdicts: ['pass'],
+      acts: { 'verify-1': ['fails'] },
+      leaves: true,
+    },
+    { name: 'the report is missing', verdicts: ['no-report'], leaves: true },
+    { name: 'nothing is left', verdicts: ['pass'], leaves: false },
+  ]
+  it.each(VERIFIER_ROWS)('AC9: the verifier’s files are undone when $name', async (row) => {
+    const h = withPlan(
+      harness({
+        verdicts: row.verdicts,
+        acts: { ...row.acts },
+        ...(row.leaves ? { verifierLeaves: LEFT } : {}),
+        ignored: [],
+      }),
+    )
+    seed(h, { 'excluded-paths.json': '["lock.json"]', 'ignored-paths.json': '[]' })
+    await carryOut(at('tests', 1), h.deps)
+    const sent = events(h, 'undo_verifier_files')
+    if (!row.leaves) {
+      expect(sent).toEqual([])
+      return
+    }
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toMatchObject({
+      status: 'ok',
+      target: 'undid 3 paths the verifier left',
+      payload: { paths: ['cache/', 'lock.json', 'stray.txt'] },
+    })
+    expect(h.removedIgnored).toEqual(['cache/'])
+    expect(undone(h)).toEqual([])
+    expect(events(h, 'undo_uncommitted')).toEqual([])
+  })
+
+  it('AC10: what the verifier left is not the builder’s in the next tests stage or Build', async () => {
+    const h = withPlan(
+      harness({
+        verdicts: ['fail', 'pass'],
+        buildHeads: ['h2'],
+        verifierLeaves: LEFT,
+        ignored: [],
+      }),
+    )
+    seed(h, { 'excluded-paths.json': '["lock.json"]', 'ignored-paths.json': '[]' })
+    await carryOut(at('tests', 1), h.deps)
+    expect(events(h, 'undo_verifier_files')).toHaveLength(2)
+    expect(events(h, 'undo_uncommitted')).toEqual([])
+    for (const gate of events(h, 'files_gate'))
+      expect(gate.payload).toMatchObject({ violations: [] })
+    expect(h.handoffs['build-2']).not.toContain('stray.txt')
+    expect(h.handoffs['build-2']).not.toContain('cache/')
+    expect(h.handoffs['verify-2']).not.toContain('stray.txt')
+  })
+
+  it('AC11, R8: undoing never moves HEAD', async () => {
+    const h = withPlan(harness({ verifierLeaves: LEFT, ignored: ['cache/'] }))
+    seed(h, { 'excluded-paths.json': '["lock.json"]', 'ignored-paths.json': '[]' })
+    await carryOut(at('tests', 1), h.deps)
+    expect(h.order).not.toContain('rebase')
+    expect(h.gitCalls.filter((c) => c.startsWith('push'))).toEqual([`push ${BRANCH}`])
+  })
 
   const PARAGRAPH = (paths: string[]) =>
     `The runner undid these paths the build left uncommitted:\n${paths.join('\n')}\nOnly committed work is tested, shown in the diff and pushed.`

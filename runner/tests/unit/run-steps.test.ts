@@ -218,6 +218,7 @@ describe('setup bookkeeping', () => {
           uncommitted: o.uncommitted ?? [],
         }),
         branchExists: async () => true,
+        ignoredPaths: async () => [],
         prepareDetachedWorktree: async () => undefined,
         removeWorktree: async () => undefined,
         pruneWorktrees: async () => undefined,
