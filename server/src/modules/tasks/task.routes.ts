@@ -3,6 +3,7 @@ import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
 import { Type, type Static } from 'typebox'
 import { Compile } from 'typebox/compile'
 import { requesterOf } from '../auth/requester.js'
+import { attachPullRequest } from './attach-pull-request.service.js'
 import { HelpActionsService } from '../approvals/help-actions.service.js'
 import { ValidationError } from '../../shared/errors.js'
 import { Uuid } from '../../shared/schemas.js'
@@ -45,6 +46,26 @@ const SendBackBody = Type.Object(
   { additionalProperties: false },
 )
 const rerunBody = Compile(RerunBody)
+
+const AttachBody = Type.Object(
+  { pull_request: Type.Optional(Type.Union([Type.Integer({ minimum: 1 }), Type.String()])) },
+  { additionalProperties: false },
+)
+const attachBody = Compile(AttachBody)
+
+/** A body that may be left out: checked here, not by Fastify, so a missing one is valid. */
+function optionalBody(schema: ReturnType<typeof Compile>, body: unknown): unknown {
+  const given = body ?? {}
+  if (!schema.Check(given)) {
+    const first = schema.Errors(given)[0]
+    const extra = (first?.params as { additionalProperties?: string[] } | undefined)
+      ?.additionalProperties?.[0]
+    throw new ValidationError(first?.message ?? 'The body is not valid', {
+      field: extra ?? first?.instancePath.replace(/^\//, '') ?? 'body',
+    })
+  }
+  return given
+}
 
 export function registerTasks(instance: FastifyInstance): void {
   const app = instance.withTypeProvider<TypeBoxTypeProvider>()
@@ -109,17 +130,7 @@ export function registerTasks(instance: FastifyInstance): void {
 
   // Re-run takes an optional body: a missing one means "plan again" with no note.
   app.post('/api/tasks/:id/actions/rerun', { schema: { params: TaskParams } }, async (request) => {
-    // Checked against the schema here, not by Fastify: a missing body is valid.
-    const given = request.body ?? {}
-    if (!rerunBody.Check(given)) {
-      const first = rerunBody.Errors(given)[0]
-      const extra = (first?.params as { additionalProperties?: string[] } | undefined)
-        ?.additionalProperties?.[0]
-      throw new ValidationError(first?.message ?? 'The body is not valid', {
-        field: extra ?? first?.instancePath.replace(/^\//, '') ?? 'body',
-      })
-    }
-    const body = given as Static<typeof RerunBody>
+    const body = optionalBody(rerunBody, request.body) as Static<typeof RerunBody>
     await performAction(
       app.db,
       request.params.id,
@@ -130,6 +141,16 @@ export function registerTasks(instance: FastifyInstance): void {
     )
     return service.get(request.params.id)
   })
+
+  // A static path too: the body is optional, and it answers with the pull request, not the card.
+  app.post(
+    '/api/tasks/:id/actions/attach-pull-request',
+    { schema: { params: TaskParams } },
+    async (request) => {
+      const body = optionalBody(attachBody, request.body) as Static<typeof AttachBody>
+      return attachPullRequest(app.db, app.github, request.params.id, body.pull_request)
+    },
+  )
 
   // Send back: a static path, which wins over `:action`.
   const helpActions = new HelpActionsService(app.db, app.github, app.clock)
