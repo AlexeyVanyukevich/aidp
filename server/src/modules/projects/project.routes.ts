@@ -11,6 +11,7 @@ import { StartService } from './start.service.js'
 import {
   AddTestCommandBody,
   CreateProjectBody,
+  GithubTokenBody,
   LinkBody,
   LinkParams,
   MemberParams,
@@ -28,6 +29,7 @@ export function registerProjects(instance: FastifyInstance): void {
     app.repoInspector,
     app.repoKeeper,
     app.paths,
+    { github: app.github, secretsKey: app.config.secretsKey, log: app.log },
   )
 
   const actorOf = (request: FastifyRequest) => {
@@ -48,6 +50,24 @@ export function registerProjects(instance: FastifyInstance): void {
     '/api/projects/:key',
     { schema: { params: ProjectKeyParams, body: UpdateProjectBody } },
     async (request) => service.update(request.params.key, request.body),
+  )
+
+  app.put(
+    '/api/projects/:key/github-token',
+    { schema: { params: ProjectKeyParams, body: GithubTokenBody } },
+    async (request, reply) => {
+      await service.saveGithubToken(request.params.key, request.body.token, scope(request))
+      reply.status(204)
+    },
+  )
+
+  app.delete(
+    '/api/projects/:key/github-token',
+    { schema: { params: ProjectKeyParams } },
+    async (request, reply) => {
+      await service.removeGithubToken(request.params.key, scope(request))
+      reply.status(204)
+    },
   )
 
   app.post(

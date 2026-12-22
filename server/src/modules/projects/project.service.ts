@@ -4,6 +4,9 @@ import {
   NotFoundError,
   ValidationError,
 } from '../../shared/errors.js'
+import { GithubError } from '../github/client.js'
+import { GhFailedError, type Github } from '../github/resolver.js'
+import { encryptSecret } from '../github/secrets.js'
 import {
   isTakenName,
   isTakenPath,
@@ -24,13 +27,73 @@ import {
   type PathRules,
 } from './repo-path.js'
 
+/** What saving a project's GitHub token needs. */
+export interface TokenDeps {
+  github: Pick<Github, 'checkToken'>
+  /** Unset, no token can be saved. */
+  secretsKey: Buffer | undefined
+  log: { warn(obj: object, msg: string): void }
+}
+
 export class ProjectService {
   constructor(
     private readonly repository: ProjectRepository,
     private readonly inspector: RepoInspector,
     private readonly keeper: RepoKeeper,
     private readonly paths: PathRules = realPathRules,
+    private readonly tokens?: TokenDeps,
   ) {}
+
+  /**
+   * Saves the token, encrypted, once GitHub has answered for the project's repository with it.
+   * With `ownerOnly`, the actor's id in `hosted` mode, only the owner may.
+   */
+  async saveGithubToken(key: string, given: string, ownerOnly?: string): Promise<void> {
+    const project = await this.tokenProject(key, ownerOnly)
+    const token = given.trim()
+    if (token.length === 0 || token.length > 255) {
+      throw new ValidationError('The token must be 1 to 255 characters', { field: 'token' })
+    }
+    if (this.tokens?.secretsKey === undefined) {
+      throw new ConflictError('No token can be saved: SECRETS_KEY is not set', {
+        reason: 'no_secrets_key',
+      })
+    }
+    try {
+      await this.tokens.github.checkToken(project.github_repo, token)
+    } catch (error) {
+      if (!(error instanceof GithubError)) throw error
+      this.tokens.log.warn(
+        { command: error.command, stderr: error.message },
+        'a GitHub call failed',
+      )
+      if (error.status === 401 || error.status === 403 || error.status === 404) {
+        throw new ValidationError('GitHub refused the token for this repository', {
+          field: 'token',
+          reason: 'token_refused',
+        })
+      }
+      throw new GhFailedError('gh failed', { stderr: error.message, command: error.command })
+    }
+    await this.repository.setGithubToken(project.id, encryptSecret(token, this.tokens.secretsKey))
+  }
+
+  async removeGithubToken(key: string, ownerOnly?: string): Promise<void> {
+    const project = await this.tokenProject(key, ownerOnly)
+    await this.repository.setGithubToken(project.id, null)
+  }
+
+  private async tokenProject(key: string, ownerOnly?: string): Promise<ProjectView> {
+    const project = await this.repository.byKey(key)
+    if (project === undefined) throw new NotFoundError(`No project ${key}`)
+    if (
+      ownerOnly !== undefined &&
+      (await this.repository.memberRole(project.id, ownerOnly)) !== 'owner'
+    ) {
+      throw new ForbiddenError('Only the owner of a project manages its GitHub token')
+    }
+    return project
+  }
 
   /** With `memberOf`, only the projects that user belongs to. */
   list(memberOf?: string): Promise<ProjectWithLinks[]> {
