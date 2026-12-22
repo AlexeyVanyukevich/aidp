@@ -381,7 +381,8 @@ describe('Merge and Close with a saved token (AIDP-377)', () => {
   const TOKEN = 'ghp_saved_secret_value'
   const SECRETS_KEY = Buffer.alloc(32, 3)
   const sent: { method: string; url: string; body: unknown; authorization: string | null }[] = []
-  let refuse = false
+  /** What GitHub refuses: nothing, the calls that change something, or every call. */
+  let refuse: 'nothing' | 'changes' | 'all' = 'nothing'
   let api: FastifyInstance
   const logged: string[] = []
 
@@ -396,7 +397,7 @@ describe('Merge and Close with a saved token (AIDP-377)', () => {
           body: init.body === undefined ? undefined : JSON.parse(String(init.body)),
           authorization: new Headers(init.headers).get('authorization'),
         })
-        if (refuse && method !== 'GET')
+        if (refuse === 'all' || (refuse === 'changes' && method !== 'GET'))
           return new Response(JSON.stringify({ message: `Head branch was modified ${TOKEN}` }), {
             status: 409,
           })
@@ -418,7 +419,7 @@ describe('Merge and Close with a saved token (AIDP-377)', () => {
   beforeEach(() => {
     sent.length = 0
     logged.length = 0
-    refuse = false
+    refuse = 'nothing'
   })
   afterAll(() => api.close())
 
@@ -439,21 +440,25 @@ describe('Merge and Close with a saved token (AIDP-377)', () => {
     })
 
   it.each([
-    ['merge', 'merge'],
-    ['rerun_again', 'close-and-rerun'],
-  ])('a refused %s is gh_failed, moves nothing and shows no token', async (step, action) => {
-    const w = await saved(step)
-    refuse = true
-    const response = await press(w, action)
-    expect(response.statusCode).toBe(502)
-    expect(response.json()).toMatchObject({
-      error: 'gh_failed',
-      details: { stderr: expect.stringContaining('Head branch was modified') },
-    })
-    expect(await stateOf(w.taskId)).toBe('review')
-    expect(logged.join()).toContain('Head branch was modified')
-    expect(response.body + logged.join()).not.toContain(TOKEN)
-  })
+    ['merge', 'merge', 'changes', 'pr merge'],
+    ['merge', 'merge', 'all', 'pr merge'],
+    ['rerun_again', 'close-and-rerun', 'changes', 'pr close'],
+  ] as const)(
+    'a refused %s is gh_failed, moves nothing and shows no token (%s, refusing %s)',
+    async (step, action, refused, command) => {
+      const w = await saved(step)
+      refuse = refused
+      const response = await press(w, action)
+      expect(response.statusCode).toBe(502)
+      expect(response.json()).toMatchObject({
+        error: 'gh_failed',
+        details: { stderr: expect.stringContaining('Head branch was modified'), command },
+      })
+      expect(await stateOf(w.taskId)).toBe('review')
+      expect(logged).toEqual([expect.stringContaining('Head branch was modified')])
+      expect(response.body + logged.join()).not.toContain(TOKEN)
+    },
+  )
 
   it('merges by rebase at the reviewed commit, then deletes the branch', async () => {
     const w = await saved('merge')

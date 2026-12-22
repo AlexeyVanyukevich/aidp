@@ -25,16 +25,21 @@ const pull = (over: { state?: string; merged?: boolean; ref?: string; repo?: str
 
 /** What the fake GitHub holds: pull request 7, or none. */
 let held: Pull | null = pull()
+/** The credential git holds, and whether GitHub refuses it. */
+let token: string | null = 'ghp_test_token'
+let refused = false
 const asked: string[] = []
 
 let app: FastifyInstance
 const heard: BoardMessage[] = []
+const logged: string[] = []
 beforeAll(async () => {
   app = await buildTestApp({
-    credential: async () => 'ghp_test_token',
+    credential: async () => token,
     githubFetch: async (url) => {
       const path = url.replace('http://github.invalid/repos/owner/pay', '')
       asked.push(path)
+      if (refused) return Response.json({ message: `Bad credentials ${token}` }, { status: 401 })
       if (path.startsWith('/pulls?')) {
         const open = held !== null && path.endsWith(encodeURIComponent(held.head.ref))
         return Response.json(open && held?.state === 'open' ? [held] : [])
@@ -44,10 +49,16 @@ beforeAll(async () => {
     },
   })
   app.bus.subscribe((message) => heard.push(message))
+  vi.spyOn(app.log, 'warn').mockImplementation((...args: unknown[]) => {
+    logged.push(JSON.stringify(args))
+  })
 })
 beforeEach(async () => {
   await resetDb()
   held = pull()
+  token = 'ghp_test_token'
+  refused = false
+  logged.length = 0
   asked.length = 0
   heard.length = 0
 })
@@ -186,6 +197,41 @@ describe('POST /api/tasks/:id/actions/attach-pull-request', () => {
 
     expect(response.statusCode).toBe(status)
     if (reason !== undefined) expect(response.json()).toMatchObject({ details: { reason } })
+    expect(await written(seeded.runId)).toEqual({
+      run: { pr_number: null, pr_url: null },
+      artifacts: [],
+    })
+  })
+
+  it.each([
+    { name: 'finding, with a refused token', body: {}, held: 'ghp_bad', says: 'Bad credentials' },
+    {
+      name: 'a number, with a refused token',
+      body: { pull_request: 7 },
+      held: 'ghp_bad',
+      says: 'Bad credentials',
+    },
+    { name: 'finding, with no token', body: {}, held: null, says: 'no GitHub token' },
+    {
+      name: 'a number, with no token',
+      body: { pull_request: 7 },
+      held: null,
+      says: 'no GitHub token',
+    },
+  ])('is gh_failed, logged once, when GitHub cannot be asked: $name', async (row) => {
+    token = row.held
+    refused = true
+    const seeded = await card()
+
+    const response = await attach(seeded.taskId, row.body)
+
+    expect(response.statusCode).toBe(502)
+    expect(response.json()).toMatchObject({
+      error: 'gh_failed',
+      details: { stderr: expect.stringContaining(row.says) },
+    })
+    expect(logged).toEqual([expect.stringContaining(row.says)])
+    expect(response.body + logged.join()).not.toContain('ghp_bad')
     expect(await written(seeded.runId)).toEqual({
       run: { pr_number: null, pr_url: null },
       artifacts: [],
