@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import { PrTab } from '../../src/card/PrTab'
+import { ApiError } from '../../src/api'
+import { attachProblem, PrTab } from '../../src/card/PrTab'
 import { SendBack, sendBackHint, SEND_BACK_BLANK } from '../../src/card/SendBack'
 import { sendBackShown } from '../../src/card/blocks'
 import type { PrReviewResult } from '../../src/card/approvals'
@@ -484,5 +485,26 @@ describe('the PR tab of a card whose run opened no pull request', () => {
     const out = render(NONE, { state: 'done', has_pull_request: false })
     expect(out).toContain('Closed without a pull request.')
     expect(out).not.toContain('No pull request was opened')
+  })
+})
+
+describe('why an attach failed when GitHub could not be asked', () => {
+  it.each([
+    [
+      'a refused token',
+      { stderr: 'Bad credentials' },
+      'The pull request could not be read from GitHub: Bad credentials',
+    ],
+    [
+      'no token',
+      { stderr: 'the project has no GitHub token: save one in its settings' },
+      'The pull request could not be read from GitHub: the project has no GitHub token: save one in its settings',
+    ],
+    ['an empty reason', { stderr: '' }, 'GitHub did not answer.'],
+    ['no reason', undefined, 'GitHub did not answer.'],
+  ])('names the cause: %s', (_, details, expected) => {
+    const error = new ApiError(502, 'gh_failed', 'gh failed', details)
+    expect(attachProblem(error, 'board/PAY-1', false)).toBe(expected)
+    expect(attachProblem(error, 'board/PAY-1', true)).toBe(expected)
   })
 })
