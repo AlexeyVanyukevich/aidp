@@ -22,7 +22,11 @@ import {
 } from '../../src/delivery.js'
 import { REMINDER_TEXT, unchangedBuildReason } from '../../src/failure-reason.js'
 import { Git, GitError } from '../../src/git.js'
-import { StartFailure } from '../../src/phases/process.js'
+import {
+  StartFailure,
+  untestedVersionOutput,
+  VERSION_CHECK_COMMAND,
+} from '../../src/phases/process.js'
 import { RESUME_INTRO, type ProofRow } from '../../src/unsaved-proofs.js'
 import type { Refusal } from '../../src/refusal.js'
 import { LOG_FILE } from '../../src/worktree-log.js'
@@ -1498,6 +1502,22 @@ describe('a process that fails to start', () => {
     expect(h.sent.findIndex((e) => e.type === 'checkpoint')).toBeLessThan(
       h.sent.findIndex((e) => e.type === 'error'),
     )
+    expect(h.runEnd()).toBeUndefined()
+    expect(h.gitCalls).not.toContain('remove')
+  })
+
+  it('AC11: a process of an untested version blocks the run with the check’s command and output', async () => {
+    const failure = new StartFailure(VERSION_CHECK_COMMAND, untestedVersionOutput('2.2.0'))
+    const h = harness({ startThrows: failure })
+    expect(await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)).toBe('released')
+    expect(h.of('error').at(-1)).toMatchObject({
+      payload: {
+        blocks: true,
+        cause: 'step_failed',
+        command: VERSION_CHECK_COMMAND,
+        output: failure.output,
+      },
+    })
     expect(h.runEnd()).toBeUndefined()
     expect(h.gitCalls).not.toContain('remove')
   })
