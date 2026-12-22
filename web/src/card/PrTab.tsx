@@ -1,7 +1,7 @@
-import { useId } from 'react'
+import { useId, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Badge, Empty, Loading } from '@zellige/react'
-import { api } from '../api'
+import { Badge, Button, Empty, Field, Input, Loading } from '@zellige/react'
+import { api, ApiError } from '../api'
 import { Loaded } from '../Loaded'
 import { isConflict } from '../errors'
 import {
@@ -163,8 +163,8 @@ export function PrTab({
     <Loaded query={runs} failure="The runs could not be loaded.">
       {(list) => {
         const latest = latestDeliveryRun(list)
-        // A runner without the GitHub CLI ends on its pushed branch, with no pull request
-        // (AIDP-298): the tab names the branch and keeps the run's reports.
+        // A run that had neither a token nor gh ends on its pushed branch, with no pull request:
+        // the tab names the branch, attaches one opened outside, and keeps the run's reports.
         const branchOnly =
           latest !== undefined &&
           latest.pr_url === null &&
@@ -186,11 +186,13 @@ export function PrTab({
         return (
           <div className="pr-tab">
             {latest.pr_url === null ? (
-              <p>
-                No pull request was opened: the runner has no GitHub CLI. The branch{' '}
-                <code>{latest.branch}</code> is pushed; open a pull request from it, then mark the
-                card done.
-              </p>
+              <AttachPullRequest
+                branch={latest.branch!}
+                attach={(given) => api.attachPullRequest(task.id, given)}
+                onAttached={(number) => onMoved(`Attached pull request #${number} to ${task.key}.`)}
+                onAnnounce={onAnnounce}
+                onSettled={refreshAll}
+              />
             ) : (
               <p>
                 <a href={latest.pr_url} target="_blank" rel="noreferrer">
@@ -319,5 +321,106 @@ export function PrTab({
         )
       }}
     </Loaded>
+  )
+}
+
+/** Why an attach was refused, in words that name the cause. */
+export function attachProblem(error: unknown, branch: string, given: boolean): string {
+  if (!(error instanceof ApiError)) return 'That did not work. Try again.'
+  if (error.status === 404)
+    return given
+      ? 'There is no such pull request.'
+      : `There is no open pull request from ${branch}.`
+  if (error.code === 'validation_error')
+    return 'Enter a pull request number, or its URL on this project’s repository.'
+  if (error.code === 'gh_failed') return 'GitHub did not answer.'
+  if (error.details?.reason === 'not_open') return 'That pull request is not open.'
+  if (error.details?.reason === 'other_branch') return `That pull request is not from ${branch}.`
+  if (error.status === 409) return 'This card changed meanwhile; its latest state is shown.'
+  return 'That did not work. Try again.'
+}
+
+/** The pull request opened outside a run: found by the run's branch, or named by the owner. */
+function AttachPullRequest({
+  branch,
+  attach,
+  onAttached,
+  onAnnounce,
+  onSettled,
+}: {
+  branch: string
+  attach: (given?: number | string) => Promise<{ number: number }>
+  onAttached: (number: number) => void
+  onAnnounce: (text: string) => void
+  onSettled: () => Promise<unknown>
+}) {
+  const [value, setValue] = useState('')
+  const [findError, setFindError] = useState('')
+  const [fieldError, setFieldError] = useState<string>()
+  const field = useRef<HTMLInputElement>(null)
+  const clear = () => {
+    setFindError('')
+    setFieldError(undefined)
+  }
+  const send = useMutation({
+    mutationFn: (given: number | string | undefined) => attach(given),
+    onMutate: clear,
+    onSuccess: (made) => onAttached(made.number),
+    onError: (error, given) => {
+      const text = attachProblem(error, branch, given !== undefined)
+      if (given === undefined) setFindError(text)
+      else {
+        setFieldError(text)
+        field.current?.focus()
+      }
+      onAnnounce(text)
+    },
+    onSettled,
+  })
+  return (
+    <>
+      <p>
+        No pull request was opened for the branch <code>{branch}</code>. Once one is open, find it,
+        or give its number or URL.
+      </p>
+      <p>
+        <Button
+          type="button"
+          busy={send.isPending && send.variables === undefined}
+          onClick={() => send.mutate(undefined)}
+        >
+          Find pull request
+        </Button>
+      </p>
+      {findError !== '' && <p>{findError}</p>}
+      <form
+        className="register"
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault()
+          const given = value.trim()
+          if (given === '') {
+            const text = 'Enter a pull request number or URL.'
+            setFieldError(text)
+            onAnnounce(text)
+            field.current?.focus()
+            return
+          }
+          send.mutate(/^\d+$/.test(given) ? Number(given) : given)
+        }}
+      >
+        <Field label="Pull request number or URL" error={fieldError}>
+          <Input
+            ref={field}
+            value={value}
+            autoComplete="off"
+            onChange={(e) => setValue(e.target.value)}
+          />
+        </Field>
+        <Button type="submit" busy={send.isPending && send.variables !== undefined}>
+          Attach pull request
+        </Button>
+      </form>
+    </>
   )
 }
