@@ -7,12 +7,13 @@ import { test as base, expect } from '@playwright/test'
 import pg from 'pg'
 import { fakeClaude, fakeGh } from '../../runner/tests/fake/programs.js'
 import { testDatabaseName, withDatabase } from '../../server/tests/test-database.js'
+import { fakeGithub } from './fake-github.js'
 import {
   cloneBase,
   DATABASE_URL_VARIABLE,
   fixtureModels,
   freePort,
-  GIT_IDENTITY,
+  isolated,
   labelled,
   published,
   REPO,
@@ -26,9 +27,10 @@ import {
 
 export { expect }
 
-/** What a worker has made and must take away: processes first, then databases, then directories. */
+/** What a worker has made and must take away: processes, fake GitHubs, databases, then directories. */
 class Cleanup {
   private readonly processes: ChildProcess[] = []
+  private readonly fakes: { close(): Promise<void> }[] = []
   private readonly databases: string[] = []
   private readonly directories: string[] = []
 
@@ -45,6 +47,13 @@ class Cleanup {
     this.processes.push(
       labelled(spawn(file, args, { cwd: REPO, env, detached: !WINDOWS, windowsHide: true }), label),
     )
+  }
+
+  /** A fake GitHub of the stack's own; its address. */
+  async github(): Promise<string> {
+    const fake = await fakeGithub()
+    this.fakes.push(fake)
+    return fake.url
   }
 
   /** A database on the run's PostgreSQL, settings as the container's, dropped by `run`. */
@@ -69,6 +78,7 @@ class Cleanup {
         await endTree(child.pid, { platform: process.platform, host: nodeHost, graceMs: 5_000 })
       }),
     )
+    await Promise.all(this.fakes.map((fake) => fake.close()))
     if (this.databases.length > 0) {
       const admin = new pg.Client({ connectionString: this.adminUrl })
       await admin.connect()
@@ -105,6 +115,12 @@ async function migrate(env: NodeJS.ProcessEnv): Promise<void> {
   if (done.status !== 0) throw new Error(`Migrations failed:\n${done.stdout}\n${done.stderr}`)
 }
 
+/** What a server needs to save a project's token and check it, with the fake GitHub at `url`. */
+const githubSettings = (url: string) => ({
+  GITHUB_API_URL: url,
+  SECRETS_KEY: Buffer.alloc(32, 1).toString('base64'),
+})
+
 const serverArgs = ['--import', 'tsx', 'server/src/server.ts']
 
 async function startStack(cleanup: Cleanup): Promise<void> {
@@ -136,6 +152,10 @@ async function startStack(cleanup: Cleanup): Promise<void> {
   // The fake claude keeps its call counters beside this file: one per worker.
   const scriptPath = join(root, 'script.json')
   writeFileSync(scriptPath, JSON.stringify(SCRIPT))
+  // Each of these journeys saves a token, so each has a project no other journey reads.
+  const tokenPath = targetRepository(root, 'tokens')
+  const attachPath = targetRepository(root, 'attach')
+  const githubURL = await cleanup.github()
 
   const env = {
     ...process.env,
@@ -146,6 +166,7 @@ async function startStack(cleanup: Cleanup): Promise<void> {
     PR_POLL_MS: '3600000',
     GIT_CLONE_BASE: gitCloneBase,
     BOARD_HOME: serverHome,
+    ...githubSettings(githubURL),
   }
   await migrate(env)
   const client = new pg.Client({ connectionString: databaseUrl })
@@ -161,11 +182,11 @@ async function startStack(cleanup: Cleanup): Promise<void> {
     await client.end()
   }
 
-  cleanup.start('server', process.execPath, serverArgs, env)
+  cleanup.start('server', process.execPath, serverArgs, isolated(root, env))
   await waitForHealth(port)
   cleanup.start('runner', process.execPath, [join(REPO, 'runner/bin/board-cli.mjs'), 'daemon'], {
-    ...process.env,
-    ...GIT_IDENTITY,
+    ...isolated(root, process.env),
+    GITHUB_API_URL: githubURL,
     RUNNER_KEY,
     BOARD_URL: `http://127.0.0.1:${port}`,
     // Unique among the live workers: a retry's new worker has a new worker index.
@@ -187,6 +208,10 @@ async function startStack(cleanup: Cleanup): Promise<void> {
     flakyPath,
     stuckPath,
     draftPath,
+    tokenPath,
+    attachPath,
+    databaseUrl,
+    githubURL,
     keptHome: realpathSync.native(serverHome),
   }
 }
@@ -207,6 +232,7 @@ async function startHosted(cleanup: Cleanup): Promise<void> {
     GIT_CLONE_BASE: join(root, 'clones'),
     BOARD_HOME: home,
     AUTH_MODE: 'hosted',
+    ...githubSettings(await cleanup.github()),
   }
   await migrate(env)
   const addUser = async (email: string) => {
@@ -218,6 +244,8 @@ async function startHosted(cleanup: Cleanup): Promise<void> {
   }
   const first = await addUser('first@example.com')
   const second = await addUser('second@example.com')
+  // A plain member of the hosted project, whose password no journey changes.
+  const third = await addUser('third@example.com')
   const key = 'HOSTX'
   const hostedRepo = targetRepository(root, 'hosted')
   const db = new pg.Client({ connectionString: databaseUrl })
@@ -233,6 +261,12 @@ async function startHosted(cleanup: Cleanup): Promise<void> {
        values ($1, 'tests', 'npm test', true)`,
       [inserted.rows[0]!.id],
     )
+    await db.query(
+      `insert into project_members (project_id, user_id, role)
+       select $1, id, 'member' from users where email = $2`,
+      [inserted.rows[0]!.id, third.email],
+    )
+    await db.query('update users set must_change_password = false where email = $1', [third.email])
   } finally {
     await db.end()
   }
@@ -243,9 +277,9 @@ async function startHosted(cleanup: Cleanup): Promise<void> {
   )
   if (handOver.status !== 0)
     throw new Error(`project:hand-over failed:\n${handOver.stdout}\n${handOver.stderr}`)
-  cleanup.start('hosted', process.execPath, serverArgs, env)
+  cleanup.start('hosted', process.execPath, serverArgs, isolated(root, env))
   await waitForHealth(port)
-  published.hosted = { baseURL: `http://127.0.0.1:${port}`, key, first, second }
+  published.hosted = { baseURL: `http://127.0.0.1:${port}`, key, first, second, third }
 }
 
 interface WorkerFixtures {
