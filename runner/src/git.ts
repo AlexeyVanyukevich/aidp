@@ -1,5 +1,5 @@
 import { mkdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { absolutePath, canonicalPath, foldsCase, type PathDisk } from '@board/platform'
 import type { Exec } from './exec.js'
 
@@ -384,6 +384,40 @@ export class Git {
         { input: stdin(others) },
       )
       for (const p of others) rmSync(join(dir, p), { recursive: true, force: true })
+    }
+  }
+
+  /**
+   * The gitignored paths the worktree holds, root-relative: an ignored directory is one entry,
+   * with a trailing slash. Listed with `-z`, so a name comes back exactly as stored.
+   */
+  async ignoredPaths(dir: string): Promise<string[]> {
+    const root = (await this.run('git', ['-C', dir, 'rev-parse', '--show-toplevel'])).trim()
+    return (
+      await this.run('git', [
+        '-C',
+        root,
+        'ls-files',
+        '-z',
+        '--others',
+        '--ignored',
+        '--exclude-standard',
+        '--directory',
+      ])
+    )
+      .split('\0')
+      .filter((p) => p !== '')
+      .sort()
+  }
+
+  /** Removes ignored paths, recursively; a path that leads outside the worktree is skipped. */
+  async removeIgnored(dir: string, paths: string[]): Promise<void> {
+    const root = resolve(dir)
+    for (const p of paths) {
+      const target = resolve(root, p)
+      const inside = relative(root, target)
+      if (inside === '' || inside.startsWith('..') || isAbsolute(inside)) continue
+      rmSync(target, { recursive: true, force: true })
     }
   }
 
