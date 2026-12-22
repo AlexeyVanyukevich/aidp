@@ -23,6 +23,7 @@ import {
 import { REMINDER_TEXT, unchangedBuildReason } from '../../src/failure-reason.js'
 import { Git, GitError } from '../../src/git.js'
 import { StartFailure } from '../../src/phases/process.js'
+import { RESUME_INTRO, type ProofRow } from '../../src/unsaved-proofs.js'
 import type { Refusal } from '../../src/refusal.js'
 import { LOG_FILE } from '../../src/worktree-log.js'
 import type { PhaseRecord, StepResult } from '../../src/phases/phase.js'
@@ -4867,5 +4868,207 @@ describe('a Build that stops at its spec’s gate (AIDP-299)', () => {
     expect(handoff).toContain('<test name="a &gt; b"')
     expect(handoff).not.toContain(STOP.result)
     expect(handoff.match(/<build_report /g)).toHaveLength(1)
+  })
+})
+
+describe('a Build resumed for tests Verify found no entry for', () => {
+  const start = START as Extract<Work, { kind: 'start' }>
+  const none = (...tests: string[]): ProofRow[] =>
+    tests.map((test) => ({ criterion: 'AC1', test, proof: 'none' as const }))
+  const BASE = { buildHeads: [undefined, 'head-2', 'head-3', 'head-4'] }
+  const resumes = (h: ReturnType<typeof harness>, key: string) =>
+    h.calls.filter((c) => c.startsWith(`resume ${key}`))
+  const lines = (call: string) => call.split('\n')
+
+  it('AC3: names every unsaved test in one resume of the Build, before the tests stage and Verify', async () => {
+    const h = harness({ ...BASE, verdicts: ['fail', 'pass'], proofs: [none('T1', 'T2')] })
+    expect(await carryOut(start, h.deps)).toBe('review')
+    const at = h.calls.filter((c) => /^(start|end) build-2|^start verify-2|^resume build-2/.test(c))
+    expect(at).toHaveLength(4)
+    expect(at[0]).toBe('start build-2')
+    expect(at[1]).toMatch(/^resume build-2: /)
+    expect(at.slice(2)).toEqual(['end build-2 ok', 'start verify-2'])
+    const message = resumes(h, 'build-2')[0] ?? ''
+    expect(message).toContain(RESUME_INTRO)
+    expect(lines(message)).toEqual(expect.arrayContaining(['T1', 'T2']))
+    expect(resumes(h, 'build-2')).toHaveLength(1)
+  })
+
+  it('AC4: names only the tests the attempt has no entry for, and none when all are saved', async () => {
+    const part = harness({
+      ...BASE,
+      verdicts: ['fail', 'pass'],
+      proofs: [none('T1', 'T2')],
+      buildSaves: { 'build-2': [['T1']] },
+    })
+    await carryOut(start, part.deps)
+    const lined = lines(resumes(part, 'build-2')[0] ?? '')
+    expect(lined).toContain('T2')
+    expect(lined).not.toContain('T1')
+    const all = harness({
+      ...BASE,
+      verdicts: ['fail', 'pass'],
+      proofs: [none('T1', 'T2')],
+      buildSaves: { 'build-2': [['T1', 'T2']] },
+    })
+    expect(await carryOut(start, all.deps)).toBe('review')
+    expect(resumes(all, 'build-2')).toHaveLength(0)
+    expect(all.of('tool_call').filter((e) => e.tool === 'unsaved_proofs')).toHaveLength(0)
+  })
+
+  it('AC5: one resume, one unsaved_proofs event when a test stays unsaved, and Verify follows', async () => {
+    const h = harness({
+      ...BASE,
+      verdicts: ['fail', 'pass'],
+      proofs: [none('T1', 'T2')],
+      buildSaves: { 'build-2': [[], ['T1']] },
+    })
+    expect(await carryOut(start, h.deps)).toBe('review')
+    expect(resumes(h, 'build-2')).toHaveLength(1)
+    const events = h.sent.filter((e) => e.tool === 'unsaved_proofs')
+    expect(events).toHaveLength(1)
+    expect(JSON.stringify(events[0]?.payload)).toContain('T2')
+    expect(JSON.stringify(events[0]?.payload)).not.toContain('T1')
+    expect(h.calls).toContain('start verify-2')
+  })
+
+  it('AC5: no event when the resumed Build saves the test', async () => {
+    const h = harness({
+      ...BASE,
+      verdicts: ['fail', 'pass'],
+      proofs: [none('T1', 'T2')],
+      buildSaves: { 'build-2': [[], ['T1', 'T2']] },
+    })
+    expect(await carryOut(start, h.deps)).toBe('review')
+    expect(h.sent.filter((e) => e.tool === 'unsaved_proofs')).toHaveLength(0)
+  })
+
+  it('AC6: a run restarted after the mark was written sends no message, and records the event', async () => {
+    const h = withPlan(harness({ ...BASE }))
+    h.artifacts.push({
+      id: 'report-1',
+      kind: 'verify_report',
+      phase_id: 'verify-phase',
+      body_md: '| AC1 | fail |',
+      uri: null,
+      data: {
+        summary: 's',
+        criteria: [{ id: 'AC1', status: 'fail', evidence: 'e' }],
+        proofs: none('T1'),
+      },
+    })
+    mkdirSync(RUN_DIR(h.home), { recursive: true })
+    writeFileSync(join(RUN_DIR(h.home), 'resumed-proofs-2.txt'), '')
+    const cp = { ...checkpoint('build', 2, 'build-phase'), failing_report_id: 'report-1' }
+    expect(
+      await carryOut(resume(cp, INTERRUPTED) as Extract<Work, { kind: 'resume' }>, h.deps),
+    ).toBe('review')
+    expect(h.calls.some((c) => c.includes(RESUME_INTRO))).toBe(false)
+    expect(h.sent.filter((e) => e.tool === 'unsaved_proofs')).toHaveLength(1)
+  })
+
+  it("AC7: builds 2 and 3 each get one resume naming that report's tests", async () => {
+    const h = harness({
+      ...BASE,
+      verdicts: ['fail', 'fail', 'fail'],
+      proofs: [none('T0'), none('T1', 'T2'), none('T1', 'T3')],
+      buildSaves: { 'build-2': [['T1']] },
+    })
+    await carryOut(start, h.deps)
+    const text = (n: number) => lines(resumes(h, `build-${n}`)[0] ?? '')
+    for (const n of [2, 3]) expect(resumes(h, `build-${n}`)).toHaveLength(1)
+    expect(text(2)).toContain('T0')
+    expect(text(3)).toEqual(expect.arrayContaining(['T1', 'T2']))
+    expect(resumes(h, 'build-4')).toHaveLength(0)
+  })
+
+  const report = (proofs: ProofRow[] | undefined) => ({
+    id: 'report-1',
+    kind: 'verify_report',
+    phase_id: 'verify-phase',
+    body_md: '| AC1 | fail |',
+    uri: null,
+    data: {
+      summary: 's',
+      criteria: [{ id: 'AC1', status: 'fail', evidence: 'e' }],
+      ...(proofs === undefined ? {} : { proofs }),
+    },
+  })
+  interface NoResume {
+    name: string
+    failing: string
+    proofs: ProofRow[] | undefined
+    attempt?: number
+    stops?: boolean
+  }
+  const NO_RESUME: NoResume[] = [
+    { name: 'test_command', failing: 'test_command', proofs: none('T1') },
+    { name: 'files_gate', failing: 'files_gate', proofs: none('T1') },
+    { name: 'base_conflict', failing: 'base_conflict', proofs: none('T1') },
+    { name: 'no_commit', failing: 'no_commit', proofs: none('T1') },
+    { name: 'a failing report with no proofs', failing: 'report-1', proofs: undefined },
+    {
+      name: 'a failing report with only entry proofs',
+      failing: 'report-1',
+      proofs: [{ criterion: 'AC1', test: 'T1', proof: 'entry' }],
+    },
+    { name: 'a Build that saved a stop', failing: 'report-1', proofs: none('T1'), stops: true },
+  ]
+  it.each(NO_RESUME)('AC8: a Build 2 round $name is not resumed', async (row) => {
+    const h = withPlan(
+      harness({ ...BASE, ...(row.stops === true ? { buildStops: ['build-2'] } : {}) }),
+    )
+    h.artifacts.push(report(row.proofs) as ArtifactView)
+    const cp = { ...checkpoint('build', 2), failing_report_id: row.failing }
+    await carryOut(resume(cp, INTERRUPTED) as Extract<Work, { kind: 'resume' }>, h.deps)
+    expect(h.calls).toContain('start build-2')
+    expect(resumes(h, 'build-2')).toHaveLength(0)
+    expect(h.sent.filter((e) => e.tool === 'unsaved_proofs')).toHaveLength(0)
+  })
+
+  it('AC8: a Build 1 is not resumed whatever report is scripted', async () => {
+    const h = harness({ ...BASE, proofs: [none('T1')] })
+    expect(await carryOut(start, h.deps)).toBe('review')
+    expect(resumes(h, 'build-1')).toHaveLength(0)
+  })
+
+  it('a first process that ends not ok still fails the run, with no resume', async () => {
+    const h = harness({
+      ...BASE,
+      verdicts: ['fail', 'pass'],
+      proofs: [none('T1')],
+      acts: { 'build-2': ['fails'] },
+    })
+    expect(await carryOut(start, h.deps)).toBe('failed')
+    expect(resumes(h, 'build-2')).toHaveLength(0)
+  })
+
+  it('a resumed process that ends not ok goes on to Verify, with the event', async () => {
+    const h = harness({
+      ...BASE,
+      verdicts: ['fail', 'pass'],
+      proofs: [none('T1')],
+      acts: { 'build-2': ['ok', 'fails'] },
+    })
+    expect(await carryOut(start, h.deps)).toBe('review')
+    expect(h.calls).toContain('start verify-2')
+    expect(h.sent.filter((e) => e.tool === 'unsaved_proofs')).toHaveLength(1)
+  })
+
+  it('a pause during the resumed process releases, and the continued process records the event', async () => {
+    const h = harness({
+      ...BASE,
+      verdicts: ['fail', 'pass'],
+      proofs: [none('T1')],
+      acts: { 'build-2': ['ok', 'paused'] },
+    })
+    expect(await carryOut(start, h.deps)).toBe('released')
+    expect(h.sent.filter((e) => e.tool === 'unsaved_proofs')).toHaveLength(0)
+    const cp = h.checkpoints().at(-1) as Checkpoint
+    expect(
+      await carryOut(resume(cp, INTERRUPTED) as Extract<Work, { kind: 'resume' }>, h.deps),
+    ).toBe('review')
+    expect(resumes(h, 'build-2').filter((c) => c.includes(RESUME_INTRO))).toHaveLength(1)
+    expect(h.sent.filter((e) => e.tool === 'unsaved_proofs')).toHaveLength(1)
   })
 })
