@@ -3046,6 +3046,26 @@ wrapper returns 1 on a first start and retries every `BOARD_CLI_RETRY_SECONDS` (
 restart. A binary removed after start is not caught here: it is found at spawn and blocks the run
 as `step_failed`, as above.
 
+**The tested series.** `TESTED_CLAUDE_SERIES` (`runner/src/claude-version.ts`) is `2.1`: a version
+whose major and minor numbers are greater (2.2.0, 2.10.0, 3.0.0) is untested, and the start check
+refuses it in one line that names the version, the series and `CLAUDE_ALLOW_UNTESTED`, not
+`claude update`. `CLAUDE_ALLOW_UNTESTED=true` lets the daemon start on it and prints one
+`board-cli: ` line on stdout, before `claiming from`, saying so; it is `false` by default, and any
+other value is a configuration error. A version below the minimum is refused with the setting on.
+The series is raised only after the board has run on the new one. A binary changed after the
+start is caught per process: `runProcess` reads `claude_code_version` from each process's `init`
+line (`StreamNormalizer.version`), and with the setting off a process of an untested version is
+ended with its tree at once, none of its later lines are handled, and a `StartFailure` with
+command `claude version check` is thrown. It takes the paths a `StartFailure` has: a spec or
+delivery run blocks as `step_failed` (Resume continues it once the CLI is fixed), a title or
+rephrase run fails with the output in its reason, and a help or ideas run fails through the
+daemon's handlers. A missing or non-text version does not stop a process.
+
+Why: Claude Code's documentation says `--bare` will become the default for `-p` in a future
+release. Bare mode skips the settings hooks (which hold the guard), the sign-in and `CLAUDE.md`
+discovery, and the runner depends on all three. The runner passes no `--bare` and no opt-out; it
+refuses a CLI it has not been tried on instead.
+
 **The project's shell.** A project's setup and test commands run as `<shell> -c <command>`:
 `sh` on macOS and Ubuntu, and on Windows Git for Windows' bash (`projectShell` in
 `@board/platform`, `platform/src/index.ts`, which the server's command check uses too). That is the file `CLAUDE_CODE_GIT_BASH_PATH` names when it is set, the
