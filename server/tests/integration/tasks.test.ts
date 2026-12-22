@@ -1,9 +1,11 @@
 import { sql } from 'kysely'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
+import type { Response as LightMyRequestResponse } from 'light-my-request'
 import { buildTestApp, closeTestDb, getTestDb, resetDb } from './helpers.js'
 import { GOOD_SPEC, seedProject, seedTask, seedTitleRun } from './fixtures.js'
 import { moveTask } from '../../src/modules/tasks/task.moves.js'
+import { STAGE_MS, untilBlocked, untilLocked, within } from './lock-wait.js'
 
 let app: FastifyInstance
 let projectId: string
@@ -271,21 +273,29 @@ describe('PATCH state done under a concurrent move', () => {
         locked()
         await held
       })
-    await isLocked
-    let settled = false
-    const request = app
-      .inject({ method: 'PATCH', url: `/api/tasks/${id}`, payload: { state: 'done' } })
-      .then((response) => {
-        settled = true
-        return response
-      })
-    await new Promise((resolve) => setTimeout(resolve, 400))
-    expect(settled).toBe(false)
-    release()
-    await holder
-    const response = await request
-    expect(response.statusCode).toBe(409)
-    expect(response.json()).toMatchObject({ error: 'conflict' })
+    let request: Promise<LightMyRequestResponse> | undefined
+    try {
+      await untilLocked(isLocked, holder, STAGE_MS)
+      let settled = false
+      request = app
+        .inject({ method: 'PATCH', url: `/api/tasks/${id}`, payload: { state: 'done' } })
+        .then((response) => {
+          settled = true
+          return response
+        })
+      await untilBlocked(getTestDb(), STAGE_MS)
+      expect(settled).toBe(false)
+      release()
+      await within(holder, STAGE_MS, "the holder's commit")
+      const response = await within(request, STAGE_MS, "the request's response")
+      expect(response.statusCode).toBe(409)
+      expect(response.json()).toMatchObject({ error: 'conflict' })
+    } finally {
+      release()
+      await within(holder, STAGE_MS, "the holder's commit").catch(() => undefined)
+      if (request !== undefined)
+        await within(request, STAGE_MS, "the request's response").catch(() => undefined)
+    }
     const after = await getTestDb()
       .selectFrom('tasks')
       .select('state')
