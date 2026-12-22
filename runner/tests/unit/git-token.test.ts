@@ -10,6 +10,7 @@ const PARENT = {
   SSH_ASKPASS: '/editor/askpass',
   SSH_ASKPASS_REQUIRE: 'force',
   RUNNER_KEY: 'k',
+  SECRETS_KEY: 's',
 }
 
 interface Row {
@@ -107,7 +108,13 @@ describe('the runner’s way to GitHub', () => {
     expect(call?.input).toBe('protocol=https\nhost=github.com\nusername=o\n\n')
     expect(call?.timeoutMs).toBe(10_000)
     expect(call?.env).toMatchObject({ GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' })
-    for (const name of ['GIT_ASKPASS', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE', 'RUNNER_KEY'])
+    for (const name of [
+      'GIT_ASKPASS',
+      'SSH_ASKPASS',
+      'SSH_ASKPASS_REQUIRE',
+      'RUNNER_KEY',
+      'SECRETS_KEY',
+    ])
       expect(call?.env).not.toHaveProperty(name)
   })
 
