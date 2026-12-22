@@ -269,6 +269,14 @@ export interface ReportData {
     status: 'kept' | 'dropped' | 'ruled_out' | 'owner'
     evidence: string
   }[]
+  /** The tests the verifier wrote for each criterion and what proves them; absent from an older report. */
+  proofs?: {
+    criterion: string
+    test: string
+    proof: 'entry' | 'none'
+    build_attempt?: number
+    run?: number
+  }[]
 }
 
 export interface ArtifactView {

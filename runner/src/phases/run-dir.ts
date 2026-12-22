@@ -290,6 +290,16 @@ export function clearMark(dir: string, mark: BaseMark): void {
   rmSync(join(dir, markFile(mark)), { force: true })
 }
 
+const resumedFile = (attempt: number) => `resumed-proofs-${attempt}.txt`
+/** Whether the Build of `attempt` was already resumed for tests with no entry. */
+export function resumedForProofs(dir: string, attempt: number): boolean {
+  return existsSync(join(dir, resumedFile(attempt)))
+}
+/** Written before the resume starts, so a restarted run never sends the message again. */
+export function markResumedForProofs(dir: string, attempt: number): void {
+  writeFileSync(join(dir, resumedFile(attempt)), '')
+}
+
 /** What the tests stage found when the branch did not rebase onto the base; the next Build reads it. */
 export const BASE_CONFLICT_REPORT = 'base-conflict-report.md'
 /** What the runner wrote when the test command failed; the next Build reads it. */
