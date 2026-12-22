@@ -501,6 +501,41 @@ describe('a Start task marked done by hand (AC19)', () => {
     expect(await settingsNow(projectId)).toEqual(row.outcome === 'written' ? SPEC : BEFORE)
   })
 
+  it.each([
+    { name: 'a merged pull request', status: 200, merged: true, outcome: 'written' },
+    { name: 'an open one', status: 200, merged: false, outcome: 'not_merged' },
+    { name: 'a client that fails', status: 502, merged: false, outcome: 'unreadable' },
+  ])('with no gh, records $outcome for $name', async ({ status, merged, outcome }) => {
+    const sent: string[] = []
+    const api = await buildTestApp({
+      gh: null,
+      credential: async () => 'ghp_test_token',
+      githubFetch: async (url) => {
+        sent.push(new URL(url).pathname)
+        return Response.json(
+          { state: merged ? 'closed' : 'open', merged, head: {}, message: 'no answer' },
+          { status },
+        )
+      },
+    })
+    try {
+      const { taskId, projectId } = await inReview(BEFORE, SPEC)
+
+      const response = await api.inject({
+        method: 'PATCH',
+        url: `/api/tasks/${taskId}`,
+        payload: { state: 'done' },
+      })
+
+      expect(response.statusCode, response.body).toBe(200)
+      expect(sent).toEqual(['/repos/owner/pay/pulls/7'])
+      expect((await taskRow(taskId)).start_result).toEqual({ outcome, ...SPEC })
+      expect(await settingsNow(projectId)).toEqual(outcome === 'written' ? SPEC : BEFORE)
+    } finally {
+      await api.close()
+    }
+  })
+
   it('never uses the server’s gh on a hosted board with no saved token', async () => {
     const hosted = await buildTestApp({ gh, config: { authMode: 'hosted' } })
     try {

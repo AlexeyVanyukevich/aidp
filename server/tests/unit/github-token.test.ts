@@ -1,9 +1,14 @@
 import { randomBytes } from 'node:crypto'
+import type { Kysely } from 'kysely'
 import { describe, expect, it } from 'vitest'
+import { buildApp } from '../../src/app.js'
+import type { Database } from '../../src/db/schema.js'
 import { createGithubClient } from '../../src/modules/github/client.js'
 import { gitCredentialLookup } from '../../src/modules/github/credential.js'
 import { createGithub } from '../../src/modules/github/resolver.js'
 import { encryptSecret } from '../../src/modules/github/secrets.js'
+import type { Bus } from '../../src/shared/bus.js'
+import { testConfig } from '../integration/helpers.js'
 
 const KEY = randomBytes(32)
 const PARENT = {
@@ -181,5 +186,33 @@ describe('the token of a project', () => {
       run: () => Promise.reject(new Error('timed out')),
     })
     expect(await lookup('o')).toBeNull()
+  })
+
+  it('is what the app uses when a test injects its lookup and fetch', async () => {
+    const asked: string[] = []
+    const sent: (string | null)[] = []
+    // A saved token is not asked for, so neither the database nor the bus is reached.
+    const app = await buildApp({
+      config: testConfig(),
+      db: {} as Kysely<Database>,
+      bus: {} as Bus,
+      gh: null,
+      credential: async (owner) => {
+        asked.push(owner)
+        return 'injected'
+      },
+      githubFetch: async (_url, init) => {
+        sent.push(new Headers(init.headers).get('authorization'))
+        return new Response(JSON.stringify({ state: 'open', head: {} }))
+      },
+    })
+    try {
+      const pulls = app.github.forRepository({ github_repo: 'o/p', github_token_enc: null })
+      expect(await pulls.state(7)).toBe('OPEN')
+      expect(asked).toEqual(['o'])
+      expect(sent).toEqual(['Bearer injected'])
+    } finally {
+      await app.close()
+    }
   })
 })
