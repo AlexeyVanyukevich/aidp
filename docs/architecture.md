@@ -1398,7 +1398,7 @@ Playwright's `--workers` overrides it), and `tests/ui/fixtures.ts` gives each it
 auto, worker-scoped `stack` fixture: a database made on that PostgreSQL and migrated, a server on a
 port from `freePort()`, a runner with `RUNNER_ID` `ui-runner-<parallel index>-<worker index>`, the
 target repositories, the clone base, `BOARD_HOME` and a fake-claude script file of its own (so its own
-call counters), and the price rows. Servers start as `node --import tsx server/src/server.ts` and the
+call counters, which for a script chosen by title are kept per task as well as per title and agent), and the price rows. Servers start as `node --import tsx server/src/server.ts` and the
 runner with `fakeClaude()` and `fakeGh()` from `runner/tests/fake/programs.ts`, each leading its own
 process group on macOS and Ubuntu and with no console window on Windows. Each worker's server is
 given a `GH_BIN` that names no file, so it starts no `gh` of the machine's. A worker's teardown, and a

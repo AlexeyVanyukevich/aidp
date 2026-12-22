@@ -4,7 +4,10 @@
 //
 // The script maps each agent to its calls, each call a list of steps. `byTitle` maps a fragment
 // of the task's title to a script of its own, so one script file serves several tasks. A
-// session remembers its script, so `--resume` plays the same agent's next call.
+// session remembers its script and its task, so `--resume` plays the same agent's next call.
+// The call counter of a title script is per task (the key of the handoff's <task> tag, from `id`
+// or `key`) as well as per title and agent: a second task of one title starts at call 0. The
+// default script's counter is per agent across tasks.
 //
 // A call that asks the board for an answer and is told to stop does: it replays the recorded
 // paused process and exits. A `{ stubborn: true }` step after the question keeps calling tools
@@ -110,18 +113,27 @@ const statePath = `${scriptPath}.calls.json`
 const state = existsSync(statePath)
   ? (JSON.parse(readFileSync(statePath, 'utf8')) as {
       calls: Record<string, number>
-      sessions: Record<string, string>
+      sessions: Record<string, string | { chosen: string; task?: string }>
     })
   : { calls: {}, sessions: {} }
 
 // Which script: the session's own on a resume; else the title's, from the handoff's <task> tag.
 const title = /<task [^>]*>([^<]*)<\/task>/.exec(prompt)?.[1] ?? ''
-const chosen = resumed
-  ? (state.sessions[sessionId] ?? 'default')
-  : (Object.keys(script.byTitle ?? {}).find((fragment) => title.includes(fragment)) ?? 'default')
-state.sessions[sessionId] = chosen
+const task = /<task [^>]*\b(?:id|key)="([^"]*)"/.exec(prompt)?.[1] ?? ''
+// An older state file holds the script's name alone, with no task.
+const remembered = state.sessions[sessionId]
+const session = typeof remembered === 'string' ? { chosen: remembered, task: '' } : remembered
+const picked = resumed
+  ? { chosen: session?.chosen ?? 'default', task: session?.task ?? '' }
+  : {
+      chosen:
+        Object.keys(script.byTitle ?? {}).find((fragment) => title.includes(fragment)) ?? 'default',
+      task,
+    }
+const chosen = picked.chosen
+state.sessions[sessionId] = picked
 const scripts = chosen === 'default' ? script : (script.byTitle?.[chosen] ?? script)
-const key = `${chosen}/${agent}`
+const key = chosen === 'default' ? `default/${agent}` : `${chosen}/${picked.task}/${agent}`
 const call = state.calls[key] ?? 0
 state.calls[key] = call + 1
 writeFileSync(statePath, JSON.stringify(state))

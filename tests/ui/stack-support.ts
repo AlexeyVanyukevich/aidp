@@ -322,8 +322,6 @@ export const SCRIPT = {
     },
     'Help with a whole batch': {
       ...drafting,
-      // Twice: the fake counts calls per title, so a retry's new task needs its own batch to ask.
-      'spec-writer': [...drafting['spec-writer'], ...drafting['spec-writer']],
       // The sleep holds the help in flight long enough for the journey to see every button busy.
       helper: [
         [
