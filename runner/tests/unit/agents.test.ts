@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   AFFECTED_TESTS_SEARCH,
   AGENTS,
+  BASE_RESTORE_COMMAND,
   LIVE_CODE_CHECK,
   LONG_PROOF_FORM,
   PHASES,
@@ -636,8 +637,7 @@ const BUILDER_TEST_RULES: { rule: string; clause: string }[] = [
   },
   {
     rule: 'every file is restored before any further edit or commit',
-    clause:
-      'restore every file you put back, removed or edited in place with `git checkout HEAD -- <file>`, at once, before any further edit or commit',
+    clause: `restore every file you put back, removed or edited in place with \`${BASE_RESTORE_COMMAND}\`, at once, before any further edit or commit`,
   },
   {
     rule: 'a file may be kept at HEAD with only the tested code taken out, and is saved as partial',
@@ -668,8 +668,7 @@ const BUILDER_TEST_RULES: { rule: string; clause: string }[] = [
   },
   {
     rule: 'the base-run files are restored before any further edit or commit',
-    clause:
-      'restore every file with `git checkout HEAD -- <file>` at once, before any further edit or commit, as above.',
+    clause: `restore every file with \`${BASE_RESTORE_COMMAND}\` at once, before any further edit or commit, as above.`,
   },
   {
     rule: 'each base run is saved in base_runs with id, command, hash, counts and lines',
@@ -701,6 +700,25 @@ const BUILDER_TEST_RULES: { rule: string; clause: string }[] = [
 describe('the builder’s rules for seeing a test fail', () => {
   it.each(BUILDER_TEST_RULES)('says $rule', ({ clause }) => {
     expect(AGENTS.builder!.prompt).toContain(clause)
+  })
+
+  it('splices the exported restore command into both paragraphs, never git checkout HEAD', () => {
+    expect(BASE_RESTORE_COMMAND).toBe('git restore --source=HEAD --staged --worktree -- <file>')
+    const prompt = AGENTS.builder!.prompt
+    expect(prompt.split(BASE_RESTORE_COMMAND).length - 1).toBeGreaterThanOrEqual(2)
+    expect(prompt).not.toContain('git checkout HEAD -- <file>')
+  })
+
+  it('says the restore covers a file the branch deleted, put back with git checkout <base>', () => {
+    const prompt = AGENTS.builder!.prompt
+    expect(prompt).toContain(
+      'Put the base’s version of a file back with `git checkout <base> -- <path>`',
+    )
+    expect(prompt).toContain(
+      'a file the branch deleted included, so that no file HEAD lacks stays in the worktree or index',
+    )
+    expect(prompt).toContain('`git status --short` prints nothing for those paths')
+    expect(prompt).toContain('at once, before any further edit or commit')
   })
 
   it('uses the exported long-proof form', () => {
