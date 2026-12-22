@@ -140,7 +140,7 @@ Backlog → (Draft spec, or the owner saves a spec) → Spec draft → Spec revi
 - Running or Spec draft → Needs approval when an agent asks, or the plan gate stops a plan its
   planner was not confident of; Needs approval → Running, or Spec draft for a spec run, when the
   owner answers.
-- Running or Spec draft → Blocked when the runner is lost, a `git` or `gh` step fails, or the
+- Running or Spec draft → Blocked when the runner is lost, a `git` or pull-request step fails, or the
   daemon is stopped; Needs approval → Blocked when a question waits 48 hours. Blocked → Running,
   or Spec draft, on Resume, or — for an expired question — on its answer.
 - Running → Failed when a phase fails, a failed Verify ends the run (attempt 3, or 4 after a runner-started Build), or the owner cancels; Ready,
@@ -767,7 +767,7 @@ command (none clears it); the default entry takes the spec default's name and co
 its id, except that an entry already holding that name takes the command and becomes the default;
 every other spec test is added, or set on the entry of the same name; none is removed; and
 `project.updated` is published. Changed, it writes nothing. A move to Done by hand from Review
-reads the pull request of the latest delivery run once with `gh pr view`, before the move's
+reads the pull request of the latest delivery run once (see "GitHub"), before the move's
 transaction, and writes only when it is merged. `start_result` records `written`,
 `settings_changed`, `not_merged`, `no_pr` or `unreadable`, once, and the card lists the commands
 under a sentence for it. Mark done from Backlog, Spec review or Failed reads, writes and records
@@ -1048,11 +1048,11 @@ hooks, the MCP configuration, the event buffer and the files Build may change. A
 stages — `prepare`, `plan`, `build`, `tests`, `verify`, `push`, `pr` — with up to three Build →
 tests → Verify rounds, or four when a failed Verify on attempt 3 judged a Build the runner
 started. A report with no `fail` pushes the branch and opens the pull request, or takes one
-already open for the branch. On a runner without the GitHub CLI (see "The start check") the `pr`
-stage looks for no pull request and opens none: the run ends `review` with its branch and no
+already open for the branch. On a runner with neither a GitHub token nor `gh` (see "GitHub") the
+`pr` stage looks for no pull request and opens none: the run ends `review` with its branch and no
 `pr_number` or `pr_url`, which the board accepts (a `review` end with one of the two and not the
-other is refused), and the card waits in Review on its pushed branch until the owner marks it
-done. The worktree is removed when the run ends.
+other is refused), and the card waits in Review on its pushed branch until the owner attaches a
+pull request opened outside the run, or marks it done. The worktree is removed when the run ends.
 
 **The Build context ceiling.** A Build session that has grown long is ended and continued in a
 fresh one, so that every message does not read an ever larger context again. The runner reads
@@ -1895,10 +1895,8 @@ A `pull_request` help's subject is `{ pr_run_id }`, the latest delivery run's id
 It stands while the decision is offered and that run is still the latest, so a push to the branch
 outside the board does not retire it: the owner presses Review pull request again to review the new
 head. A review runs only when the owner asks. It is never posted to GitHub: helpers are read-only,
-and the board's `gh` commands are a short list: the server runs `pr view`, `pr list`, `pr merge`
-and `pr close`, and the runner runs `pr view`, `pr list`, `pr create` and `pr edit`. The server's
-`gh` (`makeGh`, see "`gh`") and the runner's `Git.run` check the first two arguments against their list before they
-spawn anything and refuse any other with "the board does not run gh <first> <second>".
+and what the board can ask of GitHub is a short list (see "GitHub"), which holds no call that
+posts a review or a comment.
 
 `get_decision` for a `spec_review` help in `review` mode (never `restate`) also returns `previous`,
 null for version 1 or when no version numbered one below exists. Otherwise it holds `version` (the
@@ -2061,20 +2059,21 @@ while the Approve spec radio is, every step while a rephrase runs, each describe
 reason. Use these findings stays for editing before sending.
 
 **The pull request step buttons.** On a Review card the PR tab puts one button under Why.
-Merge (`POST /api/tasks/:id/helps/:helpId/merge`) runs `gh pr merge <number> --repo <repo>
---rebase --delete-branch --match-head-commit <commit>`, then moves the card to Done with the
+Merge (`POST /api/tasks/:id/helps/:helpId/merge`) rebases the pull request in at the reviewed
+commit and deletes its branch (see "GitHub"), then moves the card to Done with the
 `merge` move and settles the helps in one transaction; a card the PR poller already moved to Done
 counts. Merge, then file (`…/merge-and-file`) first files, in one transaction, every outside
 finding with no task of its title in its target project, then merges as Merge does; a failed merge
-leaves the filed tasks. Close and re-run (`…/close-and-rerun`, body `{ note }`) runs `gh pr close
-<number> --repo <repo>`, then in one transaction moves the card Review to Failed ("pull request
+leaves the filed tasks. Close and re-run (`…/close-and-rerun`, body `{ note }`) closes the pull
+request, then in one transaction moves the card Review to Failed ("pull request
 closed without merging") and to Ready with the Re-run, taking the plan `keep` or `again` from the
 step; the client builds the note with `fillRerunNote` (blockers in, outside findings out), and a
-card the poller moved to Failed in between still gets the Re-run. Each refuses with `409` and runs
-no `gh` when the card is not in Review, when the help is not the newest succeeded `code_review`
+card the poller moved to Failed in between still gets the Re-run. Each refuses with `409` and asks
+GitHub nothing when the card is not in Review, when the help is not the newest succeeded `code_review`
 help that stands, when the step is another one, when the commit is null (Merge), or when there is
-no plan to keep (`rerun_keep`). A `gh` that exits non-zero moves nothing and answers `502
-gh_failed` with its stderr in `details`; the card's problem notice shows it. A result with a null
+no plan to keep (`rerun_keep`). A refusal or no answer from GitHub (a moved head, say) moves
+nothing and answers `502 gh_failed` with GitHub's message in `details.stderr` and the operation in
+`details.command`; the card's problem notice shows it. A result with a null
 commit shows no Merge button and says to merge on GitHub. `fix_by_hand` is labelled "Send back to
 fix on the branch" and has a button that sends the card back (see "Send back with changes"): one
 press builds the note as Close and re-run does and sends it with the help's id. A moving step's button is described by the line "N outside
@@ -2092,19 +2091,75 @@ answer names its key and state), when the help is not a succeeded help of the ta
 finding is not an outside one. A finding already on the board shows "On the board as <key>
 (<state>)" in place of File.
 
-**`gh`.** The server runs `pr view`, `pr list` and, on the owner's press, `pr merge` and `pr
-close`, every call through one `gh` (`app.gh`, which the PR poller uses too): `GH_BIN` (default
-`gh`) resolved once at start by `@board/platform`'s rules, as the runner resolves it, and started
-with no window of its own. When it cannot be resolved the server still starts, logs one line naming
-`GH_BIN` and "the server's PATH", and each `gh` call then fails as it would with no `gh`: the
-poller logs it, and a merge, close or pull request read from the card answers with the error those
-routes give for a failed `gh`. The runner runs `pr view`, `pr list`, `pr create` and, for a continuing run, `pr edit`
-(`--body-file -`, to rewrite the continued pull request's body). Any other is refused before it
-runs. A runner without the GitHub CLI runs none of them: its `Git` has no `gh`
-(`opensPullRequests` is false), and each of its pull-request steps is a `GitError` "gh is not
-installed on this runner" that starts nothing. Without `gh` the board opens, reads, merges and
-closes no pull request, a delivery run stops in Review on its pushed branch, and Send back with
-changes, which continues a pull request, is neither offered nor accepted.
+**GitHub.** The board and the runner call GitHub's REST API with a token, and run the GitHub CLI
+only when they find none. `GITHUB_API_URL` (default `https://api.github.com`, read by both) names
+the API. Every request sends `Authorization: Bearer <token>`, `Accept: application/vnd.github+json`
+and `X-GitHub-Api-Version`.
+
+The server makes these calls and refuses any other before sending it
+(`server/src/modules/github/client.ts`): read a pull request, list its files (every page of 100),
+list the open pull requests of a head branch, read the repository, merge (`merge_method: "rebase"`,
+`sha` the reviewed commit), delete the merged branch of the same repository (a failure of only that
+delete is logged and the merge stands) and close (`{"state":"closed"}` and nothing else). A pull
+request is `MERGED`, `CLOSED` (closed, not merged) or `OPEN`. The runner makes its own four
+(`runner/src/github-api.ts`): create, edit the body, read and list by head; it never merges or
+closes, and reports GitHub's `html_url`.
+
+Every server caller (the PR poller, Files changed, Merge, Close and re-run, the Start task's
+mark-done read, attach) goes through one resolver (`app.github`), which finds the token of a
+project's repository in this order:
+
+1. the project's saved token;
+2. in `local` mode only, git's credential for github.com, asked for the repository's owner as
+   username and then with none;
+3. in `local` mode only, the `gh` fallback, when `gh` resolved.
+
+A `hosted` board uses only the saved token: never the server machine's git credential or `gh`
+login. With none of them a call is `502 gh_failed` and `details.stderr` says the project has no
+GitHub token. The runner's order is `BOARD_GITHUB_TOKEN` from its own environment (a plain
+`GITHUB_TOKEN` is not read), then git's credential in the same way, then `gh`. The board never
+sends the runner a token. A credential is asked with `git -c core.askPass= -c
+credential.interactive=false credential fill`, `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never` and
+no askpass variable, with stdin closed after its input; after 10 seconds it counts as none, so it
+never waits for a person.
+
+`GH_BIN` (default `gh`) is resolved once at start by `@board/platform`'s rules, by the server and
+the runner alike, and `gh` is started with no window of its own. When the server cannot resolve it,
+it still starts and logs one line naming `GH_BIN` and "the server's PATH". The fallback runs a
+short list too: the server `pr view`, `pr list`, `pr merge` and `pr close`, the runner `pr view`,
+`pr list`, `pr create` and `pr edit`; `makeGh` and `Git.run` refuse any other with "the board does
+not run gh <first> <second>".
+
+A refusal or network failure is `502 gh_failed` to the person, with GitHub's message in
+`details.stderr`, and a warning in the log; the PR poller and Files changed take it as "could not
+read" and move nothing. No log line, event, error or response holds a token. On a runner with
+neither a token nor `gh` (decided for each run) a delivery run stops in Review on its pushed
+branch, and a continuing run blocks.
+
+**A project's saved token.** `PUT /api/projects/:key/github-token` takes `{ token }` (trimmed, 1 to
+255 characters, no other field). It reads the project's repository with the token first: GitHub's
+401, 403 or 404 is `400 validation_error` with `details.reason` `token_refused`, another failure
+`502 gh_failed`, and neither stores anything. A success stores it in `projects.github_token_enc`,
+encrypted with AES-256-GCM under a fresh nonce, and answers `204`. The key is `SECRETS_KEY` (32
+bytes in base64) from the server's environment: a set value of another shape stops the start with
+`Invalid configuration: SECRETS_KEY …`; unset, the server starts and saving answers `409 conflict`
+with `details.reason` `no_secrets_key`. A saved token that no longer decrypts is `502 gh_failed`
+naming `SECRETS_KEY`. `DELETE` on the same path clears it and answers `204`. In `hosted` mode both
+are for the project's owner (another member gets `403`). `GET /api/projects` says only
+`has_github_token`; no route returns a token. The project's Settings page has a "GitHub token"
+section: whether one is saved, a password field, Save token and Remove token; a member who is not
+the owner sees only the first. It carries no AI help, as it commits nothing GitHub does not check.
+
+**Attaching a pull request.** `POST /api/tasks/:id/actions/attach-pull-request` takes an optional
+`{ pull_request }`, a number or `https://github.com/<github_repo>/pull/<n>`, and acts on the card's
+latest delivery run. It answers `409` `not_offered` unless the card is in Review and that run has a
+branch and no pull request. A URL of another repository is `400`, a pull request that does not
+exist `404`, one that is not open `409` `not_open`, one from another head branch `409`
+`other_branch`; with no body it takes the open pull request of the run's branch, `404` when there
+is none. On success, in one transaction with the run row locked, it writes `pr_number` and `pr_url`
+and a `pr` artifact as a run's end does, publishes the task's update, leaves the card in Review and
+answers `{ number, url }`. From then on the card has its pull request as any other. It carries no
+AI help, for the same reason.
 
 **Send back with changes.** A card in Review can be sent back to a builder on the same branch and
 pull request. `POST /api/tasks/:id/actions/send-back` takes `{ note, help_id? }` (`note` required,
@@ -2121,12 +2176,12 @@ of runs whose work is on the branch) and, as `allowed_files` and `approved_migra
 files, every file allowed out of plan and every approved migration of the continued runs, through
 the chain.
 
-A continuing run's `prepare` first reads the pull request (`gh pr view <n> --repo <repo> --json
-state`). On a runner without the GitHub CLI it cannot, and the run blocks there as `step_failed`
-(`gh pr view`), before anything is made or sent, with the output "the GitHub CLI is not installed
-on this runner, and a continuing run needs it to check its pull request: install gh, then Resume;
-or Cancel, which returns the card to Review"; one resumed past `prepare` blocks the same way at its
-next pull-request step, the push (`gh pr view`) or the `pr` stage (`gh pr edit`), so nothing is
+A continuing run's `prepare` first reads the pull request. On a runner with neither a GitHub token
+nor `gh` it cannot, and the run blocks there as `step_failed` (`gh pr view`), before anything is
+made or sent, with the output "this runner has no GitHub token and no gh, and a continuing run
+needs one to check its pull request: give git a github.com credential or set BOARD_GITHUB_TOKEN, or
+install gh, then Resume; or Cancel, which returns the card to Review"; one resumed past `prepare`
+blocks the same way at its next pull-request step, the push or the `pr` stage, so nothing is
 sent. Otherwise it then fetches the branch and makes its worktree on the local branch set to origin's head,
 never cut from the base, and records that head as the start head. Its Build and Verify handoffs
 carry the owner's words in one escaped `<changes_note>` element (and no `<rerun_note>`), and the
@@ -2137,7 +2192,7 @@ its own. In the tests stage "no commit" means HEAD equals the start head. The se
 pull request again and, while it is open, runs `git push --force-with-lease=refs/heads/<branch>:<start
 head> -u origin <branch>`; a refused send blocks the run as `step_failed` at `push`. A first run's
 send stays plain, and only a continuing run's is forced. The pr stage never opens a pull request:
-it rewrites the body with `gh pr edit <n> --repo <repo> --body-file -`, from the one function
+it rewrites the body of the continued one, from the one function
 `createPr` also uses, and ends `review` with that pull request's number and URL. Verify judges the
 criteria as always; its summary also says, point by point, whether each requested change was made,
 and sets no verdict.
@@ -2963,7 +3018,8 @@ in-place retry adds no note.
 each name an executable, and from then on starts each by the absolute path the check found. The
 GitHub CLI is optional (`ghForRunner`): with `GH_BIN` unset or empty the daemon looks `gh` up on
 its `PATH` (`findExecutable`), and when there is none it starts without one and prints "board-cli:
-gh not found on the runner's PATH: delivery runs push their branch and open no pull request". A
+gh not found on the runner's PATH: pull requests need a github.com git credential or
+BOARD_GITHUB_TOKEN". A
 `gh` found that cannot be started is still refused: a `.cmd` shim, or on macOS and Ubuntu a file
 it may not execute when no later `PATH` entry holds one it may (it passes over the first, as a
 shell does). So is a `GH_BIN` the owner set that names nothing. On
@@ -3155,7 +3211,8 @@ non-member, with the body a missing record gives. Links: `POST /api/projects/:ke
 of answers 404 like a missing one. `GET /api/projects/:key/members` lists members for any member;
 `POST` (`email`) and `DELETE /api/projects/:key/members/:userId` are for the project's owner, and
 another member gets `403 forbidden`; a person already a member is `409`, an unknown email `404`, and
-the owner cannot be removed (`400 validation_error`). `/api/stream` sends a connection only the
+the owner cannot be removed (`400 validation_error`). The project's GitHub token is the owner's
+too (see "GitHub"). `/api/stream` sends a connection only the
 messages about its user's projects, decided as each arrives; `resync` goes to everyone. The MCP
 reading tools (`list_projects`, `list_tasks`, `read_task`) show only the projects the run's
 `started_by` user belongs to, and a project outside them is answered as an unknown project; a run
@@ -3183,8 +3240,11 @@ stops being a member.
 when any other call does), a change-password screen for a restricted session, and a Sign out control
 beside the user's email. While `me` reports `must_change_password` the app is not mounted: it calls no
 other route and opens no stream. Focus moves to the page's `h1` after sign-in and sign-out. The UI
-suite's opt-in `hostedServer` fixture starts a second server in `hosted` mode on a database of its own, with two
-users and one project, in a worker whose journey lists it (the sign-in journey); its teardown drops that database.
+suite's opt-in `hostedServer` fixture starts a second server in `hosted` mode on a database of its own, with three
+users and one project (the third a plain member of it), in a worker whose journey lists it (the sign-in and token
+journeys); its teardown drops that database. Each worker's stack, and the hosted server, has a fake GitHub of its own
+(`tests/ui/fake-github.ts`) that its server and runner are pointed at; they are spawned with no `BOARD_GITHUB_TOKEN`
+and no git or `gh` configuration (`isolated` in `tests/ui/stack-support.ts`).
 
 ## Agents on a hosted board
 
@@ -3211,8 +3271,8 @@ board's MCP server as the agent's tools (AIDP-305). The Agent SDK on a server an
 managed or cloud agents were considered and not chosen. No Claude Code is installed on a hosted
 server.
 
-**Keys.** The rules below are about Claude API keys; they do not decide how a hosted board gets a
-GitHub token, which AIDP-377 does.
+**Keys.** The rules below are about Claude API keys. A project's GitHub token is a separate secret
+that follows the first of them (see "GitHub").
 
 - Kept: encrypted at rest with a master key read from the server's environment. No route returns a
   key, whole or in part, and no log, event or error message holds one.
@@ -3234,10 +3294,10 @@ rephrase and a help on the board's own records. AIDP-306 names the rest.
 **Code access.** A spec or plan run on the web edition reads the code through a read-only
 code-reading tool of the board's MCP server, so that "only the board's MCP tools" holds. The tool is
 backed by the GitHub API or by the board-kept clone of a repository (AIDP-220) on the server's own
-machine. AIDP-305 (the MCP server) and AIDP-306 (the runner that uses it) build it. The GitHub API
-does not work today: the board reaches GitHub only through the `gh` CLI, and AIDP-377 gives a hosted
-board its GitHub access. Without a checkout the web edition's agents cannot run a command, run a
-test, edit a file or commit.
+machine. AIDP-305 (the MCP server) and AIDP-306 (the runner that uses it) build it. A hosted board
+reaches GitHub's API with the project's saved token (see "GitHub"), for pull requests only; reading
+code through it is not built. Without a checkout the web edition's agents cannot run a command, run
+a test, edit a file or commit.
 
 **Build and Verify.** They stay on the local install. A hosted board gets them through the owner's
 own runner connecting to it (AIDP-308). A hosted sandbox (AIDP-310) is not chosen. A web edition
@@ -3566,12 +3626,14 @@ request, then what follows; the result holds no control, and a refused request u
 problem notice through the tab's `onProblem`. The status region announces "Pull request review
 ready for <short commit>." or "No pull request review: <reason>." on any tab. The review shows only
 while the card is in Review. A card in Review whose latest delivery run opened no pull request
-(a runner without the GitHub CLI) shows on the PR tab, first, "No pull request was opened: the
-runner has no GitHub CLI. The branch <branch> is pushed; open a pull request from it, then mark the
-card done.", the branch in `code` and not a link, then the failure reason, the owner sentence, the
-Verify report, the owner's notes and Build proofs, as with a pull request, and no Files changed,
-review help or Send back; it adds no control, so the tab's focus order is what follows, and the
-card's status region announces its move to Review as for any card. Every help button is
+shows on the PR tab, first, "No pull request was opened for the branch <branch>. Once one is open,
+find it, or give its number or URL.", the branch in `code` and not a link, then Find pull request
+and the "Pull request number or URL" field with Attach pull request, which press the attach route
+(see "GitHub"). A refusal is said in words that name its cause, announced, and, for the field, tied
+to it with `aria-invalid`; a success announces "Attached pull request #<n> to <KEY>.". Below come the
+failure reason, the owner sentence, the Verify report, the owner's notes and Build proofs, as with a
+pull request, and no Files changed, review help or Send back; the card's status region announces its
+move to Review as for any card. Every help button is
 busy while its help runs and stays focusable, and focus stays on the button pressed. A refused or failed request shows the problem notice with
 focus moved to it: "This card changed meanwhile; its latest state is shown." for a 409, else "That
 did not work. Try again." The card's status region announces each decision help that ends,
