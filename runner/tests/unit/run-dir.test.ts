@@ -195,24 +195,29 @@ describe('prepareRunDir settings', () => {
       rule: 'Read(//home/u/.claude/projects/**/tool-results/**)',
     },
   ]
-  it.each(rows)('writes one rule: $name', ({ env, rule, platform, home }) => {
-    const dir = mkdtempSync(join(tmpdir(), 'run-dir-'))
-    try {
-      prepareRunDir(dir, env, home ?? '/home/u', platform ?? 'linux')
-      const settings = JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8'))
-      expect(settings.permissions).toEqual({ allow: [rule] })
-      expect(settings.attribution).toEqual({ commit: '', pr: '' })
-      expect(Object.keys(settings.hooks)).toEqual([
-        'PreToolUse',
-        'PostToolUse',
-        'PostToolUseFailure',
-        'SubagentStart',
-        'SubagentStop',
-      ])
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
+  it.each(rows)(
+    'writes the saved-results rule and the .claude/ rules: $name',
+    ({ env, rule, platform, home }) => {
+      const dir = mkdtempSync(join(tmpdir(), 'run-dir-'))
+      try {
+        prepareRunDir(dir, env, home ?? '/home/u', platform ?? 'linux')
+        const settings = JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8'))
+        expect(settings.permissions).toEqual({
+          allow: [rule, 'Edit(.claude/**)', 'Write(.claude/**)'],
+        })
+        expect(settings.attribution).toEqual({ commit: '', pr: '' })
+        expect(Object.keys(settings.hooks)).toEqual([
+          'PreToolUse',
+          'PostToolUse',
+          'PostToolUseFailure',
+          'SubagentStart',
+          'SubagentStop',
+        ])
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    },
+  )
 
   it('AC5: writes every hook in exec form, and only the guard fails closed', () => {
     const dir = mkdtempSync(join(tmpdir(), 'run-dir-'))

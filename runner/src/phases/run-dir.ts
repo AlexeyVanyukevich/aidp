@@ -37,7 +37,17 @@ export function prepareRunDir(
         attribution: { commit: '', pr: '' },
         // Claude Code saves a large tool result under the config directory and refuses a Read of
         // it unless allowed here; the guard narrows this to the session's own results.
-        permissions: { allow: [`Read(/${saved}/projects/**/tool-results/**)`] },
+        // `Edit(.claude/**)` and `Write(.claude/**)` lift Claude Code's refusal of `.claude/` writes;
+        // the guard still limits them to the plan. No leading slash: `//` is absolute and `/` is
+        // relative to this settings file (the run directory), while a bare pattern is relative to
+        // the working directory, which is the worktree.
+        permissions: {
+          allow: [
+            `Read(/${saved}/projects/**/tool-results/**)`,
+            'Edit(.claude/**)',
+            'Write(.claude/**)',
+          ],
+        },
         hooks: {
           PreToolUse: [{ matcher: '*', hooks: [hook(['guard'], true)] }],
           PostToolUse: [{ matcher: '*', hooks: [hook(['event', 'PostToolUse'])] }],
