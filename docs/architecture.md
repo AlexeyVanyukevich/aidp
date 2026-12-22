@@ -1400,7 +1400,8 @@ port from `freePort()`, a runner with `RUNNER_ID` `ui-runner-<parallel index>-<w
 target repositories, the clone base, `BOARD_HOME` and a fake-claude script file of its own (so its own
 call counters), and the price rows. Servers start as `node --import tsx server/src/server.ts` and the
 runner with `fakeClaude()` and `fakeGh()` from `runner/tests/fake/programs.ts`, each leading its own
-process group on macOS and Ubuntu and with no console window on Windows. A worker's teardown, and a
+process group on macOS and Ubuntu and with no console window on Windows. Each worker's server is
+given a `GH_BIN` that names no file, so it starts no `gh` of the machine's. A worker's teardown, and a
 failed start, end the processes with `endTree` and then drop the databases. `runtime()` and `appUrl()`
 in `tests/ui/helpers.ts` read what the worker's fixture published, not a file. Because a failed test sends the rest of its file to a new worker with an empty stack, every
 journey sets up its own state: `tests/unit/ui-independence.test.ts` fails a spec file that keeps a
