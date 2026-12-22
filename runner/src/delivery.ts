@@ -5,6 +5,7 @@ import type { PlanData, ReportData, Work } from './contract.js'
 import type { RunnerConfig } from './config.js'
 import { GitError, type Git } from './git.js'
 import { foldBuildReports } from './build-reports.js'
+import { resumeMessage, unsavedProofs } from './unsaved-proofs.js'
 import { isManagedProject } from './managed-project.js'
 import {
   buildHandoff,
@@ -43,8 +44,10 @@ import {
   growIgnored,
   readIgnored,
   writeIgnored,
+  markResumedForProofs,
   readMark,
   readPendingAnswer,
+  resumedForProofs,
   readUntested,
   writeAllowedFiles,
   writeApprovedMigrations,
@@ -970,7 +973,7 @@ export async function carryOut(
             writeMark(runDir, 'build', await deps.git.mergeBase(worktree, project.base_branch))
           const base = project.base_branch
           const originFile = join(runDir, BUILD_ORIGIN_FILE)
-          const result = await steps.phaseStep('build', handoffFor('build'), {
+          const buildOptions = {
             baseBranch: base,
             // A resumed Build is told when the base moved; its branch is not moved here.
             resumeNote: async () => {
@@ -988,15 +991,63 @@ export async function carryOut(
             },
             processBegins: async () =>
               writeFileSync(originFile, await deps.git.revParse(worktree, `origin/${base}`)),
-          })
-          if (!result.ok) await steps.failPhase('build')
+          }
+          let result = await steps.phaseStep('build', handoffFor('build'), buildOptions)
+          const stopOf = async (phaseId: string) =>
+            (await getRun()).artifacts
+              .filter((a) => a.kind === 'build_report' && a.phase_id === phaseId)
+              .map((a) => (a.data as { stop?: StopData } | null)?.stop)
+              .filter((v): v is StopData => v !== undefined)
+              .at(-1)
+          // A Build a failed Verify started is resumed once for the tests that report marks `none`
+          // and this attempt has no entry for. A process resumed for it that ends badly goes on.
+          const failingReport =
+            state.failingId !== null && !RUNNER_CAUSES.includes(state.failingId)
+              ? await artifact('verify_report', { id: state.failingId })
+              : undefined
+          const proofs = (failingReport?.data as ReportData | undefined)?.proofs
+          const unsaved = async () => {
+            const view = await getRun()
+            const ids = new Set(
+              view.phases
+                .filter((p) => p.name === 'build' && p.attempt === state.attempt)
+                .map((p) => p.id),
+            )
+            ids.add(result.record.phaseId)
+            return unsavedProofs(
+              proofs,
+              view.artifacts.flatMap((a) =>
+                a.kind === 'build_report' && a.phase_id !== null && ids.has(a.phase_id)
+                  ? ((a.data as { tests?: BuildEntry[] } | null)?.tests ?? [])
+                  : [],
+              ),
+            )
+          }
+          if (proofs !== undefined && (await stopOf(result.record.phaseId)) === undefined) {
+            if (!resumedForProofs(runDir, state.attempt) && result.ok) {
+              const missing = await unsaved()
+              if (missing.length > 0) {
+                markResumedForProofs(runDir, state.attempt)
+                state.message = resumeMessage(missing)
+                result = await steps.phaseStep('build', handoffFor('build'), buildOptions)
+              }
+            }
+          }
+          const resumedForTests = proofs !== undefined && resumedForProofs(runDir, state.attempt)
+          if (!result.ok && !resumedForTests) await steps.failPhase('build')
+          if (resumedForTests) {
+            const left = await unsaved()
+            if (left.length > 0)
+              await steps.runnerEvent({
+                tool: 'unsaved_proofs',
+                target: `${left.length} test${left.length === 1 ? '' : 's'} still without an entry after the resume`,
+                status: 'error',
+                payload: { tests: left, attempt: state.attempt },
+              })
+          }
           await steps.endPhase(true)
           // A Build that stopped at its spec's gate, with no change, blocks here, at stage build.
-          const stop = (await getRun()).artifacts
-            .filter((a) => a.kind === 'build_report' && a.phase_id === result.record.phaseId)
-            .map((a) => (a.data as { stop?: StopData } | null)?.stop)
-            .filter((v): v is StopData => v !== undefined)
-            .at(-1)
+          const stop = await stopOf(result.record.phaseId)
           if (stop !== undefined && (await stopStands())) {
             await steps.block('step_failed', stoppedBuildBlock(stop))
           }

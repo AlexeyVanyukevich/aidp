@@ -15,6 +15,7 @@ import type { DeliveryDeps, Phases } from '../../src/delivery.js'
 import { Git, GitError } from '../../src/git.js'
 import type { PhaseRecord, StepResult } from '../../src/phases/phase.js'
 import type { Refusal } from '../../src/refusal.js'
+import type { ProofRow } from '../../src/unsaved-proofs.js'
 import { EventSink } from '../../src/sink.js'
 import { LOG_FILE, type LogLine } from '../../src/worktree-log.js'
 
@@ -70,6 +71,15 @@ export interface Script {
   savesPlan?: boolean
   commits?: number[]
   verdicts?: Verdict[]
+  /** The `proofs` each verify report carries, per Verify in turn; none is a report without `proofs`. */
+  proofs?: (ProofRow[] | undefined)[]
+  /**
+   * Per build phase and attempt, the test names each of its processes saves with `save_build_report`,
+   * in turn: `{ 'build-2': [['T1'], ['T2']] }`. A process without a list saves nothing.
+   */
+  buildSaves?: Record<string, string[][]>
+  /** The build phases and attempts whose first process saves a stop. */
+  buildStops?: string[]
   /** What each push does, in turn. */
   push?: ('ok' | 'fails')[]
   prOpen?: boolean
@@ -302,6 +312,7 @@ export function harness(script: Script) {
       if (verifies === 0 && script.branchAfterVerify !== undefined)
         verifiedBranch = script.branchAfterVerify
       const verdict = script.verdicts?.[verifies++] ?? 'pass'
+      const proofs = script.proofs?.[verifies - 1]
       const saves = verdict === 'no-report' ? 0 : verdict === 'fail-twice' ? 2 : 1
       for (let save = 1; save <= saves; save++)
         artifacts.push({
@@ -312,6 +323,7 @@ export function harness(script: Script) {
           uri: null,
           data: {
             summary: 's',
+            ...(proofs === undefined ? {} : { proofs }),
             criteria:
               verdict === 'owner-pass'
                 ? [
@@ -336,6 +348,30 @@ export function harness(script: Script) {
                         },
                       ],
           },
+        })
+    }
+    if (record.phase === 'build') {
+      const names = script.buildSaves?.[key]?.[n]
+      if (names !== undefined && names.length > 0)
+        artifacts.push({
+          id: `saved-${key}-${n}`,
+          kind: 'build_report',
+          phase_id: record.phaseId,
+          body_md: '',
+          uri: null,
+          data: {
+            tests: names.map((name) => ({ name, reason: 'refactor', why: 'w' })),
+            base_runs: [],
+          },
+        })
+      if (n === 0 && script.buildStops?.includes(key) === true)
+        artifacts.push({
+          id: `stop-${key}`,
+          kind: 'build_report',
+          phase_id: record.phaseId,
+          body_md: '',
+          uri: null,
+          data: { tests: [], base_runs: [], stop: { check: 'c', result: 'r', why: 'w' } },
         })
     }
     if (what === 'ceiling') {
