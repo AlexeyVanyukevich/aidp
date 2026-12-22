@@ -6,7 +6,7 @@ import { realExec } from './exec.js'
 import { formatViolations, readApprovedCopies, violationsOf } from './files-gate.js'
 import { runnerCode } from './fingerprint.js'
 import { Git } from './git.js'
-import { decide, denyOutput } from './hooks/guard.js'
+import { allowOutput, decide, denyOutput } from './hooks/guard.js'
 import { hookToEvent, pausedBy, savedBy } from './hooks/hook-event.js'
 import { readLinkedStrict } from './linked.js'
 import { readMigrationSiblings } from './hooks/migration-siblings.js'
@@ -213,6 +213,7 @@ async function check(): Promise<void> {
     },
   )
   if (!verdict.allow) process.stdout.write(denyOutput(verdict.reason))
+  else if (verdict.send === true) process.stdout.write(allowOutput())
 }
 
 const [command, ...args] = process.argv.slice(2)

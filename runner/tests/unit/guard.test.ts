@@ -1,6 +1,6 @@
 import { canonicalPath, foldsCase } from '@board/platform'
 import { describe, expect, it } from 'vitest'
-import { HELP_TOOLS, decide, denyOutput } from '../../src/hooks/guard.js'
+import { HELP_TOOLS, allowOutput, decide, denyOutput } from '../../src/hooks/guard.js'
 import { PHASES } from '../../src/phases/agents.js'
 
 const CWD = '/work/run-1'
@@ -1493,5 +1493,128 @@ describe('the guard and tree deletions, on Linux', () => {
   )
   it.each(allowed)('allows `%s`', (command) => {
     expect(decide(bash(command), ctx('build', null))).toEqual({ allow: true })
+  })
+})
+
+describe('the guard and .claude/ in Build', () => {
+  const SKILL = '.claude/skills/x/SKILL.md'
+  const sent = { allow: true, send: true }
+  const outOfPlan = (path: string) => ({
+    allow: false,
+    reason: `\`${path}\` is not in the plan. If the work needs it, call request_approval with kind out_of_plan, the files, and why. Then end your turn.`,
+  })
+  const closed = (file: string) => ({
+    allow: false,
+    reason: `\`${file}\` is not written by a run; the owner edits it by hand.`,
+  })
+  const cases: {
+    name: string
+    phase: string
+    allowed: string[] | null
+    call: { tool_name: string; tool_input: Record<string, unknown> }
+    expected: unknown
+  }[] = [
+    ...['Edit', 'Write', 'MultiEdit'].map((tool) => ({
+      name: `${tool} on a listed skill file`,
+      phase: 'build',
+      allowed: [SKILL],
+      call: edit(`${CWD}/${SKILL}`, tool),
+      expected: sent,
+    })),
+    {
+      name: 'a directory entry lists a hook',
+      phase: 'build',
+      allowed: ['.claude/hooks/'],
+      call: edit(`${CWD}/.claude/hooks/gate-review-prompt.py`),
+      expected: sent,
+    },
+    {
+      name: 'a path outside .claude/',
+      phase: 'build',
+      allowed: ['src/a.ts', '.claude/hooks/'],
+      call: edit(`${CWD}/src/a.ts`),
+      expected: { allow: true },
+    },
+    {
+      name: 'Bash in build',
+      phase: 'build',
+      allowed: ['.claude/hooks/'],
+      call: bash('ls .claude'),
+      expected: { allow: true },
+    },
+    ...['spec', 'plan'].map((phase) => ({
+      name: `${phase} phase`,
+      phase,
+      allowed: ['.claude/hooks/'],
+      call: edit(`${CWD}/${SKILL}`),
+      expected: { allow: true },
+    })),
+    {
+      name: 'no plan yet',
+      phase: 'build',
+      allowed: null,
+      call: edit(`${CWD}/${SKILL}`),
+      expected: { allow: true },
+    },
+    {
+      name: 'an unlisted skill file',
+      phase: 'build',
+      allowed: [SKILL],
+      call: edit(`${CWD}/.claude/skills/y/SKILL.md`),
+      expected: outOfPlan('.claude/skills/y/SKILL.md'),
+    },
+    ...['.claude/settings.json', '.claude/settings.local.json'].flatMap((file) =>
+      ['Edit', 'Write'].map((tool) => ({
+        name: `${tool} on listed ${file}`,
+        phase: 'build',
+        allowed: [file, '.claude/'],
+        call: edit(`${CWD}/${file}`, tool),
+        expected: closed(file),
+      })),
+    ),
+    {
+      name: 'a settings.json in a subdirectory',
+      phase: 'build',
+      allowed: ['.claude/hooks/settings.json'],
+      call: edit(`${CWD}/.claude/hooks/settings.json`),
+      expected: sent,
+    },
+  ]
+  it.each(cases)('$name', ({ phase, allowed, call, expected }) => {
+    expect(decide(call, ctx(phase, allowed))).toEqual(expected)
+  })
+
+  it('writes an allow output only for a marked allow', () => {
+    expect(JSON.parse(allowOutput())).toEqual({
+      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow' },
+    })
+  })
+
+  // AC6: on a platform that folds case, with a canonical form that follows a symlink.
+  const folding = (links: Record<string, string>) => ({
+    ...ctx('build', ['.claude/', '.claude/skills/x.md']),
+    platform: 'darwin' as const,
+    canonical: (path: string) => links[path] ?? path.replace(/\/\.CLAUDE\//i, '/.claude/'),
+  })
+  it.each([
+    { name: 'a differently cased settings.json', path: `${CWD}/.CLAUDE/Settings.json`, links: {} },
+    {
+      name: 'a symlink to settings.json',
+      path: `${CWD}/link.md`,
+      links: { [`${CWD}/link.md`]: `${CWD}/.claude/settings.json` },
+    },
+  ])('refuses $name', ({ path, links }) => {
+    expect(decide(edit(path), folding(links))).toEqual(closed('.claude/settings.json'))
+  })
+  it('refuses a symlink out of the worktree', () => {
+    expect(
+      decide(edit(`${CWD}/.claude/out.md`), folding({ [`${CWD}/.claude/out.md`]: '/etc/passwd' })),
+    ).toEqual({ allow: false, reason: 'this path is outside the worktree' })
+  })
+  it('allows a symlink to a listed file under .claude/', () => {
+    expect(
+      decide(edit(`${CWD}/note.md`), folding({ [`${CWD}/note.md`]: `${CWD}/.claude/skills/x.md` })),
+    ).toEqual(sent)
+    expect(decide(edit(`${CWD}/.CLAUDE/skills/x.md`), folding({}))).toEqual(sent)
   })
 })
