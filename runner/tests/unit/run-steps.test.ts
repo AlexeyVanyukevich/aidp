@@ -12,6 +12,12 @@ import { describe, expect, it } from 'vitest'
 import type { Checkpoint, RunWork, Work } from '../../src/contract.js'
 import type { Git } from '../../src/git.js'
 import { carryOut } from '../../src/delivery.js'
+import {
+  StartFailure,
+  untestedVersionOutput,
+  VERSION_CHECK_COMMAND,
+} from '../../src/phases/process.js'
+import { rephraseDescription } from '../../src/rephrase.js'
 import { readUndone } from '../../src/phases/run-dir.js'
 import { RUN as HARNESS_RUN, START, checkpoint, harness, resume, withPlan } from './run-harness.js'
 import {
@@ -464,5 +470,20 @@ describe('phaseStep and the context ceiling', () => {
         reason: expect.stringContaining('session is gone'),
       })
     }
+  })
+})
+
+describe('a process of an untested Claude Code version in a rephrase run', () => {
+  it('AC11: ends the run failed, with the output in its reason, and blocks nothing', async () => {
+    const failure = new StartFailure(VERSION_CHECK_COMMAND, untestedVersionOutput('2.2.0'))
+    const h = harness({ startThrows: failure })
+    const work: Extract<Work, { kind: 'start' }> = {
+      kind: 'start',
+      run: { ...HARNESS_RUN, kind: 'rephrase', spec_version: null, spec: null, base_md: 'x' },
+    }
+    expect(await rephraseDescription(work, h.deps)).toBe('failed')
+    expect(h.runEnd()?.payload).toMatchObject({ outcome: 'failed' })
+    expect(String(h.runEnd()?.payload.reason)).toContain('CLAUDE_ALLOW_UNTESTED')
+    expect(h.of('error').some((e) => e.payload.blocks === true)).toBe(false)
   })
 })
