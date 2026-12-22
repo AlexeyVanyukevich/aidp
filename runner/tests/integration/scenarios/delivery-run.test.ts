@@ -14,6 +14,8 @@ import {
   clock,
   daemon,
   db,
+  github,
+  isolatedEnv,
   report,
   runs,
   state,
@@ -47,6 +49,9 @@ describe('a delivery run end to end', () => {
     const savedLog = process.env.FAKE_GH_LOG
     process.env.PATH = `${dir}${delimiter}${savedPath ?? ''}`
     process.env.FAKE_GH_LOG = log
+    // Nor may the daemon read a token from this machine's own environment.
+    const savedToken = process.env.BOARD_GITHUB_TOKEN
+    process.env.BOARD_GITHUB_TOKEN = 'ghp_of_this_machine'
     try {
       const ran = await daemon(
         {
@@ -77,11 +82,56 @@ describe('a delivery run end to end', () => {
         }),
       ).toContain('[1, 2, 4]')
       expect(existsSync(log) ? readFileSync(log, 'utf8') : '').toBe('')
+      expect(github.sent).toEqual([])
     } finally {
+      if (savedToken === undefined) delete process.env.BOARD_GITHUB_TOKEN
+      else process.env.BOARD_GITHUB_TOKEN = savedToken
       process.env.PATH = savedPath
       if (savedLog === undefined) delete process.env.FAKE_GH_LOG
       else process.env.FAKE_GH_LOG = savedLog
     }
+  })
+
+  const delivers = () => ({
+    planner: [[{ tool: 'save_plan', args: PLAN }]],
+    builder: [builds('export const delays = [1, 2, 4]\n')],
+    verifier: [[report('pass')]],
+  })
+
+  it('with BOARD_GITHUB_TOKEN and no gh, opens the pull request over the REST API', async () => {
+    const taskId = await approvedTask()
+    const env = { ...isolatedEnv(), BOARD_GITHUB_TOKEN: 'ghp_of_the_runner' }
+    expect(await daemon(delivers(), { env }, false).runOnce()).toBe('review')
+    expect(await state(taskId)).toBe('review')
+    const [run] = await runs(taskId)
+    expect(run).toMatchObject({ status: 'succeeded', pr_number: 7 })
+    expect(await db.selectFrom('runs').select('pr_url').executeTakeFirst()).toEqual({
+      pr_url: 'https://github.com/owner/pay/pull/7',
+    })
+    const created = github.sent.find((call) => call.method === 'POST')
+    expect(created).toMatchObject({
+      path: '/repos/owner/pay/pulls',
+      authorization: 'Bearer ghp_of_the_runner',
+      body: { head: 'board/PAY-1-r1', base: 'main' },
+    })
+  })
+
+  it('with neither a token nor gh, blocks a continuing run naming both fixes', async () => {
+    const taskId = await approvedTask()
+    expect(await daemon(delivers()).runOnce()).toBe('review')
+    await api('POST', `/api/tasks/${taskId}/actions/send-back`, { note: 'back off longer' })
+
+    expect(await daemon(delivers(), {}, false).runOnce()).toBe('released')
+
+    const blocked = await db
+      .selectFrom('events')
+      .select('payload')
+      .where('type', '=', 'error')
+      .executeTakeFirstOrThrow()
+    expect(blocked.payload).toMatchObject({ cause: 'step_failed', command: 'gh pr view' })
+    const { output } = blocked.payload as { output: string }
+    expect(output).toContain('BOARD_GITHUB_TOKEN')
+    expect(output).toContain('install gh')
   })
 
   it('goes from an approved spec to a pull request, with every step on the card', async () => {

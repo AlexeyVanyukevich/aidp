@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { loadRunnerConfig } from '../../src/config.js'
+import { Daemon } from '../../src/daemon.js'
 import { gitCredentialLookup, githubSource, type CredentialRun } from '../../src/git-token.js'
 
 const PARENT = {
@@ -115,6 +117,19 @@ describe('the runner’s way to GitHub', () => {
       run: () => Promise.reject(new Error('timed out')),
     })
     expect(await credential('o')).toBeNull()
+  })
+
+  it('is what a daemon uses when a test injects its environment and lookup', async () => {
+    const asked: string[] = []
+    const daemon = new Daemon(loadRunnerConfig({ RUNNER_KEY: 'r'.repeat(40) }), {
+      env: {},
+      credential: async (owner) => {
+        asked.push(owner)
+        return null
+      },
+    })
+    expect(await daemon['git'].opensPullRequests('o/p')).toBe(false)
+    expect(asked).toEqual(['o'])
   })
 
   it('is never handed a token by the board: no claim or event has a field for one', () => {
