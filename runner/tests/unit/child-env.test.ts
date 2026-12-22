@@ -10,6 +10,7 @@ const ROWS: Row[] = [
   { key: 'RUNNER_KEY', removed: true },
   { key: 'DATABASE_URL', removed: true },
   { key: 'PORT', removed: true },
+  { key: 'SECRETS_KEY', removed: true },
   { key: 'BOARD_URL', removed: true },
   { key: 'BOARD_HOME', removed: true },
   { key: 'BOARD_RUN_TOKEN', removed: true },

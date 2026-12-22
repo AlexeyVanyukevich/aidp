@@ -1594,7 +1594,7 @@ session's review" is still given by that paragraph. A criterion on the build's c
 summaries.
 
 **The environment of commands and sessions.** The setup command, the test command, the agents'
-`claude` sessions, and the runner's own `git` and `gh` do not receive `RUNNER_KEY`,
+`claude` sessions, and the runner's own `git` and `gh` do not receive `RUNNER_KEY`, `SECRETS_KEY`,
 `DATABASE_URL`, `PORT`, any variable starting with `BOARD_`, or what `npm run` adds (`childEnv`;
 below). Their `PATH` (found whatever its case, as Windows spells
 it `Path`, and split on the OS's delimiter) loses every absolute entry inside the board's own

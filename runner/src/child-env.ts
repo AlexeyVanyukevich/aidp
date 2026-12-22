@@ -1,7 +1,7 @@
 import { dirname, posix, win32 } from 'node:path'
 import { CLI_PATH } from './self.js'
 
-const REMOVED = new Set(['RUNNER_KEY', 'DATABASE_URL', 'PORT', 'INIT_CWD'])
+const REMOVED = new Set(['RUNNER_KEY', 'SECRETS_KEY', 'DATABASE_URL', 'PORT', 'INIT_CWD'])
 
 /** The board's own checkout: `runner/bin/<cli>` is two levels below it. */
 export const BOARD_CHECKOUT = dirname(dirname(dirname(CLI_PATH)))
@@ -38,7 +38,7 @@ function withoutNpmPath(entries: string[]): string[] {
 
 /**
  * The environment a child of the runner inherits: the runner's own, without the variables that
- * belong to the board (its key, its database, its port and every `BOARD_*`), without what
+ * belong to the board (its keys, its database, its port and every `BOARD_*`), without what
  * `npm run` added (lowercase `npm_*`, `INIT_CWD`, and, when `npm_lifecycle_event` is set, its
  * leading PATH entries), and without any `PATH` entry inside the board's own checkout: a
  * project's command finds its own tools, not the board's. An uppercase `NPM_*` is the owner's
