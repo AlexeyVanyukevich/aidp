@@ -7,7 +7,12 @@ import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { BoardApi } from '../../src/api.js'
 import { PHASES } from '../../src/phases/agents.js'
-import { runProcess, StartFailure, type ProcessInput } from '../../src/phases/process.js'
+import {
+  runProcess,
+  StartFailure,
+  VERSION_CHECK_COMMAND,
+  type ProcessInput,
+} from '../../src/phases/process.js'
 import { CODE_MOVED_MARKER, prepareRunDir, writeExcluded } from '../../src/phases/run-dir.js'
 import { realExec, type Exec } from '../../src/exec.js'
 import { targetRepository, useTestGitIdentity } from './target-repo.js'
@@ -73,6 +78,7 @@ function setUp(body: string) {
     claudeBin: standIn(body),
     boardUrl: 'http://127.0.0.1:1',
     runnerCode: 'start-code',
+    allowUntested: false,
     ...TIMING,
   }
   return { runDir, input, deps, pidFile: join(runDir, 'build-1.pid') }
@@ -337,6 +343,75 @@ describe('runProcess', () => {
     expect(alive(unrelated.pid!)).toBe(true)
     unrelated.kill('SIGKILL')
   })
+})
+
+interface VersionRow {
+  name: string
+  /** The init line's `claude_code_version`, as JSON; undefined leaves the field out. */
+  version: string | undefined
+  allowUntested: boolean
+  stopped: boolean
+}
+const VERSION_ROWS: VersionRow[] = [
+  { name: 'untested 2.2.0', version: '"2.2.0"', allowUntested: false, stopped: true },
+  { name: 'tested 2.1.332', version: '"2.1.332"', allowUntested: false, stopped: false },
+  { name: 'no version', version: undefined, allowUntested: false, stopped: false },
+  { name: 'a numeric version', version: '2', allowUntested: false, stopped: false },
+  { name: '2.2.0 with untested allowed', version: '"2.2.0"', allowUntested: true, stopped: false },
+]
+
+describe('runProcess, the version check', () => {
+  it.each(VERSION_ROWS)(
+    'AC8/AC9: $name',
+    async ({ version, allowUntested, stopped }) => {
+      const init = `{ type: 'system', subtype: 'init', session_id: 's'${version === undefined ? '' : `, claude_code_version: ${version}`} }`
+      const message =
+        "{ type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_start', message: { id: 'm', model: 'm', usage: { input_tokens: 1, output_tokens: 1 } } } }, " +
+        "{ type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_delta', usage: { input_tokens: 1, output_tokens: 2 } } }"
+      const result =
+        "{ type: 'result', subtype: 'success', is_error: false, result: 'done', total_cost_usd: 0, modelUsage: {} }"
+      // An untested process would, left alone, sleep 30 s and then print its result.
+      const body = [
+        "writeFileSync(dir + '/pid.txt', String(process.pid))",
+        `const lines = [${init}, ${message}]`,
+        "for (const l of lines) process.stdout.write(JSON.stringify(l) + '\\n')",
+        stopped
+          ? `setTimeout(() => process.stdout.write(JSON.stringify(${result}) + '\\n'), 30_000)`
+          : `process.stdout.write(JSON.stringify(${result}) + '\\n')`,
+      ].join('\n')
+      const { input, deps, runDir, pidFile } = setUp(body)
+      const sent: unknown[] = []
+      const api = {
+        sendEvents: async (_token: string, events: unknown[]) => {
+          sent.push(...events)
+          return 0
+        },
+      } as unknown as BoardApi
+      const checked = {
+        ...deps,
+        allowUntested,
+        sink: new EventSink(api, join(runDir, 'events.ndjson'), () => 't'),
+      }
+      if (!stopped) {
+        const done = await runProcess(input, checked)
+        expect(done.normalizer.result).not.toBeNull()
+        expect(sent.length).toBeGreaterThan(0)
+        return
+      }
+      const failure = await runProcess(input, checked).then(
+        () => undefined,
+        (e: unknown) => e,
+      )
+      expect(failure).toBeInstanceOf(StartFailure)
+      const { command, output } = failure as StartFailure
+      expect(command).toBe(VERSION_CHECK_COMMAND)
+      for (const text of ['2.2.0', '2.1', 'CLAUDE_ALLOW_UNTESTED']) expect(output).toContain(text)
+      expect(alive(Number(readFileSync(join(runDir, 'pid.txt'), 'utf8')))).toBe(false)
+      expect(sent).toEqual([])
+      expect(existsSync(pidFile)).toBe(false)
+    },
+    15_000,
+  )
 })
 
 const RESULT = JSON.stringify({

@@ -35,6 +35,8 @@ export interface PhaseDeps {
   sink: EventSink
   claudeBin: string
   boardUrl: string
+  /** `CLAUDE_ALLOW_UNTESTED`: passed to every process. */
+  allowUntested: boolean
   /** The runner's code fingerprint at its start. */
   runnerCode: string
   /** The fingerprint now; the real one when absent. */
@@ -137,6 +139,7 @@ async function step(
         sink: deps.sink,
         claudeBin: deps.claudeBin,
         boardUrl: deps.boardUrl,
+        allowUntested: deps.allowUntested,
         runnerCode: deps.runnerCode,
         ...(deps.signal === undefined ? {} : { signal: deps.signal }),
         ...(deps.shutdown === undefined ? {} : { shutdown: deps.shutdown }),

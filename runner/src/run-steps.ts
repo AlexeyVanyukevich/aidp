@@ -234,6 +234,7 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
     sink: deps.sink,
     claudeBin: deps.config.claudeBin,
     boardUrl: deps.config.boardUrl,
+    allowUntested: deps.config.allowUntested,
     runnerCode: deps.runnerCode,
     ...(deps.currentCode === undefined ? {} : { currentCode: deps.currentCode }),
     signal: deps.signal,

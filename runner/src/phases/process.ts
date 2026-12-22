@@ -8,6 +8,7 @@ import { describeProcess, endTree, isAlive, nodeHost, pathOf } from '@board/plat
 import { newEvent, type EventSink } from '../sink.js'
 import { StreamNormalizer } from '../stream/normalize.js'
 import { childEnv } from '../child-env.js'
+import { isUntestedClaudeVersion, TESTED_CLAUDE_SERIES } from '../claude-version.js'
 import { PHASES, helpModel, type HelpMode } from './agents.js'
 import { addDirsOf, buildClaudeArgs } from './claude-args.js'
 import { CODE_MOVED_MARKER, PAUSED_MARKER, readExcluded } from './run-dir.js'
@@ -45,6 +46,11 @@ export interface ProcessDeps extends ProcessTiming {
   sink: EventSink
   claudeBin: string
   boardUrl: string
+  /**
+   * `CLAUDE_ALLOW_UNTESTED`: when false, a process whose `init` line reports a Claude Code newer
+   * than the tested series is ended and the step fails with a `StartFailure`.
+   */
+  allowUntested: boolean
   /** The runner's code fingerprint at its start: the guard compares it with its own. */
   runnerCode: string
   /** The owner cancelled the run. */
@@ -146,6 +152,17 @@ export const CODE_CHECK_OUTPUT = [
   'The runner restarts itself once it has no run in hand.',
   'Resume then continues the run.',
 ].join('\n')
+
+/** The command of the failure the per-process version check makes. */
+export const VERSION_CHECK_COMMAND = 'claude version check'
+
+/** The output of that failure: what was found, what was tested, and what the owner does. */
+export function untestedVersionOutput(version: string): string {
+  return [
+    `Claude Code ${version} is newer than the tested series ${TESTED_CLAUDE_SERIES}, so its process was ended.`,
+    `Install a ${TESTED_CLAUDE_SERIES} version, or set CLAUDE_ALLOW_UNTESTED=true and restart the runner, then Resume.`,
+  ].join('\n')
+}
 
 /** The Claude Code process could not be started: the binary as the command, the hint as output. */
 export class StartFailure extends Error {
@@ -389,6 +406,8 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
     }
   }
 
+  let untested: StartFailure | null = null
+  let treeEnded: Promise<unknown> = Promise.resolve()
   // Lines are handled in order; a slow send never reorders two events.
   let pending = Promise.resolve()
   createInterface({ input: child.stdout }).on('line', (line) => {
@@ -399,7 +418,19 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
       appendFileSync(join(input.runDir, `${label}.stdout-noise.log`), `${line}\n`)
       return
     }
+    // Once a process of an untested version is found, nothing it says is handled.
+    if (untested !== null) return
     const events = normalizer.push(parsed)
+    if (
+      !deps.allowUntested &&
+      normalizer.version !== null &&
+      isUntestedClaudeVersion(normalizer.version)
+    ) {
+      untested = new StartFailure(VERSION_CHECK_COMMAND, untestedVersionOutput(normalizer.version))
+      if (child.pid !== undefined)
+        treeEnded = endTree(child.pid, { platform: process.platform, host: nodeHost, graceMs: 0 })
+      return
+    }
     if (events.length > 0) pending = pending.then(() => deps.sink.send(events))
     const message = normalizer.lastMessage
     if (message !== null && message !== lastSeen) {
@@ -420,6 +451,11 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
   deps.shutdown?.removeEventListener('abort', onShutdown)
   rmSync(pidFile(input), { force: true })
   if ('failure' in settled) throw settled.failure
+  if (untested !== null) {
+    await treeEnded
+    await pending
+    throw untested
+  }
   const exitCode = settled.code
   // A marker that went down as the process ended still means it paused.
   if ((stopped === 'no' || stopped === 'ceiling') && existsSync(join(input.runDir, PAUSED_MARKER)))
