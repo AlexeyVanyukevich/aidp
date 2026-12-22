@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { endTree, nodeHost } from '@board/platform'
 import { CLI_PATH } from '../../src/self.js'
-import { fakeClaude, fakeGh } from '../fake/programs.js'
+import { fakeClaude, fakeGh, scriptProgram } from '../fake/programs.js'
 
 const FAKE_GH = fakeGh()
 const FAKE_CLAUDE = fakeClaude()
@@ -19,9 +19,16 @@ const MISSING =
     : '/nonexistent/claude'
 const escape = (text: string) => text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')
 
+/** A stand-in `claude` whose `--version` answers 2.2.0, past the tested series. */
+const NEWER_CLAUDE = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), 'start-check-newer-'))
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
+  return scriptProgram(dir, 'claude', "process.stdout.write('2.2.0 (Claude Code)\\n')\n")
+}
+
 interface Row {
   name: string
-  env: Record<string, string | undefined>
+  env: Record<string, string | undefined> | (() => Record<string, string | undefined>)
   expect: RegExp
   handoff?: boolean
 }
@@ -30,6 +37,11 @@ const ROWS: Row[] = [
     name: 'AC4 claude missing',
     env: { CLAUDE_BIN: MISSING },
     expect: new RegExp(`^board-cli: CLAUDE_BIN=${escape(MISSING)}: does not exist; `),
+  },
+  {
+    name: 'AC5 claude newer than the tested series',
+    env: () => ({ CLAUDE_BIN: NEWER_CLAUDE() }),
+    expect: /^board-cli: CLAUDE_BIN=.*: Claude Code 2\.2\.0 is newer than the tested series 2\.1;/,
   },
   {
     name: 'AC5 gh not on PATH',
@@ -81,7 +93,7 @@ describe('the start check', () => {
         BOARD_HOME: home,
         GH_BIN: FAKE_GH,
         CLAUDE_BIN: FAKE_CLAUDE,
-        ...row.env,
+        ...(typeof row.env === 'function' ? row.env() : row.env),
       }
       for (const key of Object.keys(env)) if (env[key] === undefined) delete env[key]
       const result = await new Promise<{ status: number | null; stdout: string; stderr: string }>(

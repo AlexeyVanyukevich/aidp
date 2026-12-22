@@ -23,7 +23,29 @@ describe('loadRunnerConfig', () => {
       contextCeilingTokens: 150_000,
       runSlots: 1,
       boardProjectKey: 'AIDP',
+      allowUntested: false,
     })
+  })
+
+  const UNTESTED_ROWS: { name: string; value: string | undefined; allowed: boolean | 'refused' }[] =
+    [
+      { name: 'unset', value: undefined, allowed: false },
+      { name: 'empty', value: '', allowed: false },
+      { name: 'false', value: 'false', allowed: false },
+      { name: 'true', value: 'true', allowed: true },
+      { name: 'padded true', value: ' true ', allowed: true },
+      { name: 'yes', value: 'yes', allowed: 'refused' },
+      { name: '1', value: '1', allowed: 'refused' },
+      { name: 'TRUE', value: 'TRUE', allowed: 'refused' },
+    ]
+  it.each(UNTESTED_ROWS)('reads CLAUDE_ALLOW_UNTESTED $name', ({ value, allowed }) => {
+    const env = value === undefined ? BASE : { ...BASE, CLAUDE_ALLOW_UNTESTED: value }
+    if (allowed === 'refused') {
+      expect(() => loadRunnerConfig(env)).toThrow(ConfigurationError)
+      expect(() => loadRunnerConfig(env)).toThrow(
+        'Invalid configuration: CLAUDE_ALLOW_UNTESTED must be true or false',
+      )
+    } else expect(loadRunnerConfig(env).allowUntested).toBe(allowed)
   })
 
   it.each([
