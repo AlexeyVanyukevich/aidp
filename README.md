@@ -152,7 +152,7 @@ pauses and blocks have defaults, and can be set in `.env`:
 
     ./run check          # types, lint, formatting, every suite, each run whatever the earlier ones returned (needs Docker, unless TEST_DATABASE_URL is set)
     ./run check:all      # check, then, whatever it returned, the browser journeys with one retry (needs Chromium too); a failure ends with a Failed steps block
-    ./run test:ui        # the browser journeys, with a fake claude
+    ./run test:ui        # the browser journeys, with a fake claude, on three workers each with its own database, server and runner
     ./run smoke          # one real task against a throwaway repository; spends tokens
     ./run smoke --draft  # the same, its spec drafted: you answer and approve on the board
 

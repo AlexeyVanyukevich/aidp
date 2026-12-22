@@ -127,7 +127,7 @@ when the change is repository-wide.
 `./run check` — types, formatting, the web app's lint, the root's suite and every workspace's. It needs
 Docker running, unless `TEST_DATABASE_URL` is set (see "Checks in CI"), which it checks first. `./run` starts the same way from bash, Git Bash and PowerShell;
 from cmd it is `.\run check`, and `node run check` works from any shell. Every step runs whatever the earlier ones returned, and a failed run ends with a `Failed steps:` block and the first failed step's exit code. A change to the web app also runs `./run test:ui`, the browser journeys; `./run check:all`
-runs both, the journeys whatever the check returned, and is what `npm test` runs.
+runs both, the journeys whatever the check returned, and is what `npm test` runs. The journeys run on three workers, each with its own database, server, runner and repositories, so each journey sets up its own state: import `test` from `./fixtures`, and register the project a journey names.
 
 A workspace's own commands, for a change that touches one workspace:
 

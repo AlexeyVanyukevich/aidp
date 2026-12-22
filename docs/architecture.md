@@ -1390,13 +1390,24 @@ no retry, and `playwright.config.ts` keeps `retries: 0`. The config adds a `json
 `list`, writing `test-results/report.json`. The script reads it and prints `Flaky journeys:`,
 then one `- <file>:<line> › <title path>` line per test whose outcome is `flaky`, or `No journey
 was flaky.`, or `No journey report was written.` when the report is missing or not JSON; it
-always exits zero. The journeys' global setup asks the OS for a free port (it listens on port 0
-and closes) and uses it for the server, the runner's `BOARD_URL`, the health check and the
-`baseURL` in `tests/ui/.runtime.json`, so a process holding a fixed port no longer breaks a run.
-It runs the migrations and the web build through charter's `startOf`, as `./run` starts `npx` and
-`npm`, starts the server as `node --import tsx server/src/server.ts` and the runner with
-`fakeClaude()` and `fakeGh()` from `runner/tests/fake/programs.ts`, each leading its own process
-group on macOS and Ubuntu and with no console window on Windows, and ends both with `endTree`.
+always exits zero. The journeys' global setup runs once: it builds the web app through charter's
+`startOf`, as `./run` starts `npm`, and starts one PostgreSQL through `startTestDatabase()`, whose URL
+it hands to the workers in `UI_TEST_DATABASE_URL`; its teardown stops it after every worker has ended.
+It starts no server, runner or repository. `playwright.config.ts` runs three workers (`workers: 3`;
+Playwright's `--workers` overrides it), and `tests/ui/fixtures.ts` gives each its own stack through an
+auto, worker-scoped `stack` fixture: a database made on that PostgreSQL and migrated, a server on a
+port from `freePort()`, a runner with `RUNNER_ID` `ui-runner-<parallel index>-<worker index>`, the
+target repositories, the clone base, `BOARD_HOME` and a fake-claude script file of its own (so its own
+call counters), and the price rows. Servers start as `node --import tsx server/src/server.ts` and the
+runner with `fakeClaude()` and `fakeGh()` from `runner/tests/fake/programs.ts`, each leading its own
+process group on macOS and Ubuntu and with no console window on Windows. A worker's teardown, and a
+failed start, end the processes with `endTree` and then drop the databases. `runtime()` and `appUrl()`
+in `tests/ui/helpers.ts` read what the worker's fixture published, not a file. Because a failed test sends the rest of its file to a new worker with an empty stack, every
+journey sets up its own state: `tests/unit/ui-independence.test.ts` fails a spec file that keeps a
+module-level `let` (one allow-listed), imports `test` from `@playwright/test` instead of
+`./fixtures`, or names a literal project key in a path with no registration in the test or the
+same-file functions it calls (one allow-listed). A journey may share a project key with other files, so
+it finds its own cards by the title or key its setup made, never by count or position.
 The runner's test timeout, `TEST_TIMEOUT_MS`, defaults to 1,800,000 ms; a project with a slower
 suite sets it in `.env`. On 2026-11-13, on the commit "test(runner): tidy the flaky block
 handoff test", `./run check` took 315 s and `./run test:ui` 238 s: 553 s together, below the
@@ -3172,8 +3183,8 @@ stops being a member.
 when any other call does), a change-password screen for a restricted session, and a Sign out control
 beside the user's email. While `me` reports `must_change_password` the app is not mounted: it calls no
 other route and opens no stream. Focus moves to the page's `h1` after sign-in and sign-out. The UI
-suite's global setup also starts a second server in `hosted` mode on a database of its own, with two
-users and one project, for the sign-in journey; its teardown drops that database.
+suite's opt-in `hostedServer` fixture starts a second server in `hosted` mode on a database of its own, with two
+users and one project, in a worker whose journey lists it (the sign-in journey); its teardown drops that database.
 
 ## Agents on a hosted board
 
