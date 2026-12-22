@@ -333,7 +333,12 @@ export function attachProblem(error: unknown, branch: string, given: boolean): s
       : `There is no open pull request from ${branch}.`
   if (error.code === 'validation_error')
     return 'Enter a pull request number, or its URL on this project’s repository.'
-  if (error.code === 'gh_failed') return 'GitHub did not answer.'
+  if (error.code === 'gh_failed') {
+    const reason = error.details?.stderr
+    return typeof reason === 'string' && reason !== ''
+      ? `The pull request could not be read from GitHub: ${reason}`
+      : 'GitHub did not answer.'
+  }
   if (error.details?.reason === 'not_open') return 'That pull request is not open.'
   if (error.details?.reason === 'other_branch') return `That pull request is not from ${branch}.`
   if (error.status === 409) return 'This card changed meanwhile; its latest state is shown.'
