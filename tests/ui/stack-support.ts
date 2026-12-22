@@ -512,6 +512,30 @@ export const SCRIPT = {
   ],
 }
 
+/**
+ * The environment of a spawned board process, reaching no real GitHub credential: no token, a git
+ * with no system or user configuration to name a helper, and a gh with no login.
+ */
+export function isolated(root: string, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const copy: NodeJS.ProcessEnv = { ...env }
+  const tokens = ['BOARD_GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN']
+  for (const name of Object.keys(copy)) if (tokens.includes(name.toUpperCase())) delete copy[name]
+  const home = join(root, 'git-home')
+  mkdirSync(home, { recursive: true })
+  const gitconfig = join(home, 'gitconfig')
+  writeFileSync(gitconfig, '')
+  return {
+    ...copy,
+    ...GIT_IDENTITY,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: gitconfig,
+    GH_CONFIG_DIR: home,
+    HOME: home,
+    USERPROFILE: home,
+    XDG_CONFIG_HOME: home,
+  }
+}
+
 const git = (args: string[], cwd?: string) =>
   execFileSync('git', args, { cwd, env: { ...process.env, ...GIT_IDENTITY } })
 
@@ -619,6 +643,14 @@ export interface Runtime {
   /** A target whose remote refuses every push. */
   stuckPath: string
   draftPath: string
+  /** The repository of the token journey's project. */
+  tokenPath: string
+  /** The repository of the attach journey's project. */
+  attachPath: string
+  /** The server's database, for a journey that seeds a card. */
+  databaseUrl: string
+  /** The fake GitHub the server and the runner are pointed at. */
+  githubURL: string
   /** The server's board home, where a kept clone is made under `repos/<KEY>`. */
   keptHome: string
   /** The second server, in `hosted` mode on a database of its own. */
@@ -630,6 +662,8 @@ export interface HostedRuntime {
   key: string
   first: { email: string; password: string }
   second: { email: string; password: string }
+  /** A plain member of the hosted project, with no password to change. */
+  third: { email: string; password: string }
 }
 
 /** What the worker's fixtures have started, set by `fixtures.ts` and read by `runtime()`. */
