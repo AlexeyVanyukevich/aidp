@@ -61,6 +61,15 @@ const state = async (taskId: string) =>
       .executeTakeFirstOrThrow()
   ).state
 
+const failureReason = async (runId: string) =>
+  (
+    await getTestDb()
+      .selectFrom('runs')
+      .select('failure_reason')
+      .where('id', '=', runId)
+      .executeTakeFirstOrThrow()
+  ).failure_reason
+
 describe('PrPoller', () => {
   it.each([
     ['MERGED', 'done'],
@@ -79,11 +88,11 @@ describe('PrPoller', () => {
   })
 
   it.each([
-    [{ state: 'closed', merged: true }, 'done'],
-    [{ state: 'closed', merged: false }, 'failed'],
-    [{ state: 'open', merged: false }, 'review'],
-  ])('reads %o through the API and moves the card to %s', async (pull, expected) => {
-    const { taskId } = await inReview(7)
+    [{ state: 'closed', merged: true }, 'done', null],
+    [{ state: 'closed', merged: false }, 'failed', 'pull request closed without merging'],
+    [{ state: 'open', merged: false }, 'review', null],
+  ])('reads %o through the API and moves the card to %s', async (pull, expected, reason) => {
+    const { taskId, runId } = await inReview(7)
     const urls: string[] = []
     const github = githubOf(null, async (url) => {
       urls.push(url)
@@ -92,6 +101,7 @@ describe('PrPoller', () => {
     await new PrPoller(getTestDb(), github, quiet).tick()
     expect(urls).toEqual(['http://github.invalid/repos/owner/pay/pulls/7'])
     expect(await state(taskId)).toBe(expected)
+    expect(await failureReason(runId)).toBe(reason)
   })
 
   it('leaves a card alone when gh fails, and says so', async () => {
