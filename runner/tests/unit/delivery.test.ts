@@ -4142,7 +4142,7 @@ describe('a continuing run (AIDP-59)', () => {
   // A continuing run needs the pull request it continues; a runner without the GitHub CLI blocks
   // it, saying how to go on (AIDP-298).
   const NO_GH =
-    'the GitHub CLI is not installed on this runner, and a continuing run needs it to check its pull request: install gh, then Resume; or Cancel, which returns the card to Review'
+    'this runner has no GitHub token and no gh, and a continuing run needs one to check its pull request: give git a github.com credential or set BOARD_GITHUB_TOKEN, or install gh, then Resume; or Cancel, which returns the card to Review'
 
   it('without gh, blocks at prepare naming gh, and starts and sends nothing', async () => {
     const { h, seen } = continuing({ noGh: true, buildHeads: [NEW] })
