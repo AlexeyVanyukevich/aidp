@@ -88,6 +88,7 @@ async function phase(extra = '') {
       claudeBin: fakeClaude(extra),
       boardUrl: 'http://127.0.0.1:1',
       runnerCode: runnerCode(),
+      allowUntested: false,
     },
   )
   return { result, events, runDir }
@@ -206,6 +207,7 @@ describe('the sink’s token', () => {
         claudeBin: claude,
         boardUrl: 'http://127.0.0.1:1',
         runnerCode: runnerCode(),
+        allowUntested: false,
       },
       { worktree: tmpdir(), runDir, budgetUsd: null },
     )
@@ -279,6 +281,7 @@ describe('the base commits of a phase_start', () => {
         claudeBin: fakeClaude(''),
         boardUrl: 'http://127.0.0.1:1',
         runnerCode: runnerCode(),
+        allowUntested: false,
       },
       { worktree: tmpdir(), runDir, budgetUsd: null },
       commits,
@@ -351,6 +354,7 @@ describe('the worktree path of a spec phase_start', () => {
         claudeBin: fakeClaude(''),
         boardUrl: 'http://127.0.0.1:1',
         runnerCode: runnerCode(),
+        allowUntested: false,
       },
       { worktree, runDir, budgetUsd: null },
     )
@@ -406,6 +410,7 @@ createInterface({ input: process.stdin })
         claudeBin: claude,
         boardUrl: 'http://127.0.0.1:1',
         runnerCode: runnerCode(),
+        allowUntested: false,
         [key]: controller.signal,
         timing: { pauseGraceMs: 200, stopGraceMs: 2_000, markerPollMs: 20 },
       },
@@ -443,6 +448,7 @@ describe('startPhase with a binary that does not exist', () => {
           claudeBin: missing,
           boardUrl: 'http://127.0.0.1:1',
           runnerCode: runnerCode(),
+          allowUntested: false,
         },
       ),
     ).rejects.toBeInstanceOf(StartFailure)
@@ -473,6 +479,7 @@ describe('a phase when the runner code moves', () => {
       claudeBin: claude,
       boardUrl: 'http://127.0.0.1:1',
       runnerCode: 'start',
+      allowUntested: false,
       currentCode: () => {
         const value = reads.shift() ?? reads.at(-1) ?? 'start'
         if (value === UNREADABLE) throw new Error('ENOENT: no such file or directory')
