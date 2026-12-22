@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { StreamNormalizer } from '../../src/stream/normalize.js'
 
@@ -115,6 +116,29 @@ describe('StreamNormalizer', () => {
   it('reads the session id from the init line', () => {
     const { n } = run([{ type: 'system', subtype: 'init', session_id: 's-1', model: 'm' }])
     expect(n.sessionId).toBe('s-1')
+  })
+
+  const CHAIN_INIT = JSON.parse(
+    readFileSync(new URL('../fixtures/stream/chain-1.ndjson', import.meta.url), 'utf8').split(
+      '\n',
+    )[0] ?? '',
+  ) as object
+  const VERSION_ROWS: { name: string; lines: object[]; version: string | null }[] = [
+    { name: 'before any line', lines: [], version: null },
+    { name: 'the recorded init line', lines: [CHAIN_INIT], version: '2.1.287' },
+    {
+      name: 'an init line with a numeric version',
+      lines: [{ type: 'system', subtype: 'init', claude_code_version: 2 }],
+      version: null,
+    },
+    {
+      name: 'an init line with no version',
+      lines: [{ type: 'system', subtype: 'init', session_id: 's' }],
+      version: null,
+    },
+  ]
+  it.each(VERSION_ROWS)('reads the Claude Code version: $name', ({ lines, version }) => {
+    expect(run(lines).n.version).toBe(version)
   })
 
   it('ignores stream events that belong to a subagent', () => {
