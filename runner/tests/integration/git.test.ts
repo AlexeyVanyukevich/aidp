@@ -29,7 +29,11 @@ beforeAll(useTestGitIdentity)
 describe('Git', () => {
   it('takes a run from a fresh worktree to a pushed branch and a pull request', async () => {
     const { remote, repo } = targetRepository()
-    const subject = new Git(realExec, FAKE_GH)
+    // No token either: neither the machine's environment nor its git credential is read.
+    const subject = new Git(realExec, FAKE_GH, undefined, undefined, {
+      env: {},
+      credential: async () => null,
+    })
     const worktree = join(mkdtempSync(join(tmpdir(), 'wt-')), 'run')
 
     await subject.prepareWorktree(repo, 'main', 'board/PAY-1-r1', worktree)
