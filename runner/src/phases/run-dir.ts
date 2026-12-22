@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -163,8 +164,65 @@ export function clearUndone(dir: string): void {
   writeFileSync(join(dir, UNDONE), '[]')
 }
 
-export function writeExcluded(dir: string, paths: string[]): void {
+/**
+ * The runner's own record of excluded paths. With the worktree, it also fingerprints each listed
+ * path (`excluded-fingerprints.json`), so a later change to one by the builder or the verifier
+ * is told from the runner's own write.
+ */
+export function writeExcluded(dir: string, paths: string[], worktree?: string): void {
   writeFileSync(join(dir, EXCLUDED), JSON.stringify(paths))
+  if (worktree === undefined) return
+  const prints: Record<string, string> = {}
+  for (const path of paths) prints[path] = fingerprintOf(worktree, path)
+  writeFileSync(join(dir, FINGERPRINTS), JSON.stringify(prints))
+}
+
+/** The fingerprint of a path that is not in the worktree. */
+export const ABSENT = 'absent'
+const FINGERPRINTS = 'excluded-fingerprints.json'
+const IGNORED = 'ignored-paths.json'
+
+function fingerprintOf(worktree: string, path: string): string {
+  try {
+    return createHash('sha256')
+      .update(readFileSync(join(worktree, path)))
+      .digest('hex')
+  } catch {
+    return ABSENT
+  }
+}
+
+/** Null when the run has no fingerprints (a run started before they were kept). */
+export function readFingerprints(dir: string): Record<string, string> | null {
+  if (!existsSync(join(dir, FINGERPRINTS))) return null
+  const value = readJson(dir, FINGERPRINTS)
+  if (typeof value !== 'object' || value === null || Array.isArray(value))
+    throw new Error(`${FINGERPRINTS} is not an object`)
+  return value as Record<string, string>
+}
+
+/**
+ * The excluded paths whose content is no longer what the runner last wrote. A path with no
+ * fingerprint, or any path of a run with no fingerprint file, is not listed.
+ */
+export function changedExcluded(dir: string, worktree: string): string[] {
+  const prints = readFingerprints(dir)
+  if (prints === null) return []
+  return readExcluded(dir).filter((path) => {
+    const known = prints[path]
+    return known !== undefined && fingerprintOf(worktree, path) !== known
+  })
+}
+
+/** Null when no ignored path is known: then none is undone. */
+export const readIgnored = (dir: string): string[] | null => readListOr(dir, IGNORED, null)
+export function writeIgnored(dir: string, paths: string[]): void {
+  writeFileSync(join(dir, IGNORED), JSON.stringify([...new Set(paths)].sort()))
+}
+/** Adds to the record only when it exists, so a run older than the record never gains a partial one. */
+export function growIgnored(dir: string, added: string[]): void {
+  const known = readIgnored(dir)
+  if (known !== null) writeIgnored(dir, [...known, ...added])
 }
 
 /** A present file's JSON; a file that cannot be read or parsed throws, naming it. */
