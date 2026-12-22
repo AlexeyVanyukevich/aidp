@@ -19,7 +19,11 @@ import {
   readRollover,
   writeRollover,
   addUndone,
+  changedExcluded,
+  growIgnored,
   readExcluded,
+  readIgnored,
+  writeIgnored,
   readMark,
   readPendingAnswer,
   writeBase,
@@ -350,10 +354,14 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
 
   /** Runs the setup command and sends its event; what a failure means is the caller's. */
   const execSetup = async (command: string): Promise<TestRun> => {
+    // What setup writes under gitignored paths is the runner's doing, so it joins the record.
+    const recorded = readIgnored(io.runDir) !== null
+    const before = recorded ? await deps.git.ignoredPaths(io.worktree) : []
     const result = await (deps.runTests ?? runTestCommand)(command, io.worktree, {
       timeoutMs: deps.config.testTimeoutMs,
       ...(deps.shutdown === undefined ? {} : { signal: deps.shutdown }),
     })
+    if (recorded) growIgnored(io.runDir, newPaths(before, await deps.git.ignoredPaths(io.worktree)))
     // A command the daemon's stop ended, or that ended while it stopped, is never judged: the
     // run is blocked `runner_stopped`, with no setup event and no `step_failed` (AIDP-265).
     await stopIfShuttingDown()
@@ -403,26 +411,66 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
     readMark(io.runDir, 'setup') !== (await deps.git.mergeBase(io.worktree, base))
 
   /**
+   * What the runner undoes before the test command, and at the end of Verify: the uncommitted
+   * paths the builder (or verifier) left, those not in `excluded-paths.json` or whose content is
+   * no longer what the runner wrote there; and, when `ignored-paths.json` exists, the ignored
+   * paths it does not hold. Both lists are sorted.
+   */
+  const strayPaths = async (
+    base: string,
+    withIgnored: boolean,
+  ): Promise<{ paths: string[]; ignored: string[] }> => {
+    const excluded = new Set(readExcluded(io.runDir))
+    const changed = new Set(withIgnored ? changedExcluded(io.runDir, io.worktree) : [])
+    const { uncommitted } = await deps.git.changedPaths(io.worktree, base)
+    const paths = uncommitted.filter((p) => !excluded.has(p) || changed.has(p)).sort()
+    const known = withIgnored ? readIgnored(io.runDir) : null
+    const ignored =
+      known === null
+        ? []
+        : (await deps.git.ignoredPaths(io.worktree)).filter((p) => !known.includes(p)).sort()
+    return { paths, ignored }
+  }
+
+  /**
    * Undoes the uncommitted paths of the tests stage: every one, or with `builders` only the
-   * builder's, keeping the runner's own. The builder's are those not in `excluded-paths.json`:
-   * they are recorded in `undone-paths.json` and named in an event.
+   * builder's, keeping the runner's own, and removing the new ignored paths. The builder's are
+   * recorded in `undone-paths.json` and named in an event.
    */
   const undoUncommitted = async (
     base: string,
     scope: 'all' | 'builders' = 'all',
   ): Promise<void> => {
-    const excluded = new Set(readExcluded(io.runDir))
-    const { uncommitted } = await deps.git.changedPaths(io.worktree, base)
-    const builders = uncommitted.filter((p) => !excluded.has(p)).sort()
+    const { paths, ignored } = await strayPaths(base, scope === 'builders')
     if (scope === 'all') await deps.git.undoUncommitted(io.worktree, base)
-    else if (builders.length > 0) await deps.git.undoUncommitted(io.worktree, base, builders)
-    if (builders.length > 0) addUndone(io.runDir, builders)
-    if (builders.length > 0)
+    else if (paths.length > 0) await deps.git.undoUncommitted(io.worktree, base, paths)
+    if (ignored.length > 0) await deps.git.removeIgnored(io.worktree, ignored)
+    const undone = [...paths, ...ignored].sort()
+    if (undone.length > 0) addUndone(io.runDir, undone)
+    if (undone.length > 0)
       await runnerEvent({
         tool: 'undo_uncommitted',
-        target: `undid ${builders.length} paths the build left uncommitted`,
+        target: `undid ${undone.length} paths the build left uncommitted`,
         status: 'ok',
-        payload: { paths: builders },
+        payload: { paths: undone },
+      })
+  }
+
+  /**
+   * What the verifier left in the worktree is undone when its phase ends, selected as before the
+   * test command. It is not recorded in `undone-paths.json`: the build did not leave it.
+   */
+  const undoVerifierFiles = async (base: string): Promise<void> => {
+    const { paths, ignored } = await strayPaths(base, true)
+    if (paths.length > 0) await deps.git.undoUncommitted(io.worktree, base, paths)
+    if (ignored.length > 0) await deps.git.removeIgnored(io.worktree, ignored)
+    const undone = [...paths, ...ignored].sort()
+    if (undone.length > 0)
+      await runnerEvent({
+        tool: 'undo_verifier_files',
+        target: `undid ${undone.length} paths the verifier left`,
+        status: 'ok',
+        payload: { paths: undone },
       })
   }
 
@@ -490,6 +538,8 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
     }
     const head = await deps.git.head(io.worktree).catch(() => undefined)
     await report('recreated', head === undefined ? {} : { head })
+    // A worktree made afresh holds no ignored path of the builder's: what it holds starts the record.
+    writeIgnored(io.runDir, await deps.git.ignoredPaths(io.worktree))
     if (o.setup !== undefined) {
       await runSetup(o.setup.command, clear, o.setup.base)
       await o.setup.after()
@@ -527,6 +577,7 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
     writeExcluded(
       io.runDir,
       setupCommand === null ? [] : (await deps.git.changedPaths(io.worktree, base)).uncommitted,
+      io.worktree,
     )
     const from = readBase(io.runDir, phase)
     const to = await deps.git.head(io.worktree)
@@ -891,6 +942,7 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
     runSetup,
     setupOwed,
     undoUncommitted,
+    undoVerifierFiles,
     runnerEvent,
     prepareLinkedCheckouts,
     restoreLinkedCheckouts,
@@ -905,6 +957,12 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
     removeWorktree,
     recreate,
   }
+}
+
+/** The paths of `after` that `before` did not hold. */
+export const newPaths = (before: string[], after: string[]): string[] => {
+  const had = new Set(before)
+  return after.filter((p) => !had.has(p))
 }
 
 /** The run's directories, by the runner's own convention. */

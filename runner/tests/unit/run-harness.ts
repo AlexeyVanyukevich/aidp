@@ -87,6 +87,16 @@ export interface Script {
   testWrites?: string[][]
   /** The 1-based calls of `changedPaths` that fail with a GitError. */
   changedFails?: number[]
+  /** The gitignored paths the worktree holds as the run starts (an ignored directory ends in `/`). */
+  ignored?: string[]
+  /** Ignored paths each run of the setup command adds, in turn. */
+  setupIgnores?: string[][]
+  /** Ignored paths each run of the test command adds, in turn. */
+  testIgnores?: string[][]
+  /** What every Verify process leaves in the worktree, however it ends. */
+  verifierLeaves?: { uncommitted?: string[]; ignored?: string[]; files?: Record<string, string> }
+  /** Paths of the worktree that git does not track: an undo deletes their file. */
+  untracked?: string[]
   /** Paths the worktree holds once setup has run. */
   afterSetup?: string[]
   /** The worktree's HEAD once each Verify that ends ok has run, in turn. */
@@ -216,6 +226,11 @@ export function harness(script: Script) {
   }
 
   const ended: RunView['phases'] = []
+  let ignoredNow = [...(script.ignored ?? [])]
+  /** The ignored paths the runner removed, in order. */
+  const removedIgnored: string[] = []
+  /** The untracked paths an undo deleted. */
+  const deleted: string[] = []
 
   const api = {
     issueToken: async () => 'token',
@@ -239,6 +254,12 @@ export function harness(script: Script) {
   } as unknown as BoardApi
 
   const act = (record: PhaseRecord): StepResult => {
+    if (record.phase === 'verify') {
+      tree.uncommitted = [...tree.uncommitted, ...(script.verifierLeaves?.uncommitted ?? [])]
+      ignoredNow = [...ignoredNow, ...(script.verifierLeaves?.ignored ?? [])]
+      for (const [path, text] of Object.entries(script.verifierLeaves?.files ?? {}))
+        writeFileSync(join(home, 'worktrees', RUN.id, path), text)
+    }
     const key = `${record.phase}-${record.attempt}`
     const n = used[key] ?? 0
     used[key] = n + 1
@@ -513,8 +534,19 @@ export function harness(script: Script) {
       origin = script.fetchTo?.[fetches++] ?? origin
       if (script.fails === 'fetch') throw new GitError('git fetch origin main', 'no network')
     },
-    undoUncommitted: async (_dir: string, _base: string, only?: string[]) => {
+    ignoredPaths: async () => [...ignoredNow].sort(),
+    removeIgnored: async (_dir: string, paths: string[]) => {
+      order.push('remove-ignored')
+      removedIgnored.push(...paths)
+      ignoredNow = ignoredNow.filter((p) => !paths.includes(p))
+    },
+    undoUncommitted: async (dir: string, _base: string, only?: string[]) => {
       order.push('undo')
+      for (const p of tree.uncommitted)
+        if (script.untracked?.includes(p) === true && (only === undefined || only.includes(p))) {
+          rmSync(join(dir, p), { force: true })
+          deleted.push(p)
+        }
       tree.uncommitted = only === undefined ? [] : tree.uncommitted.filter((p) => !only.includes(p))
     },
     fastForward: async () => {
@@ -565,9 +597,11 @@ export function harness(script: Script) {
         order.push('setup')
         setupRan = true
         tree.uncommitted = [...(script.afterSetup ?? [])]
+        ignoredNow = [...ignoredNow, ...(script.setupIgnores?.[setups] ?? [])]
         return { ...runResult, exitCode: script.setupExits?.[setups++] ?? 0 }
       } else {
         testSaw.push([...tree.uncommitted])
+        ignoredNow = [...ignoredNow, ...(script.testIgnores?.[tests] ?? [])]
         tree.uncommitted = [...tree.uncommitted, ...(script.testWrites?.[tests] ?? [])]
         const own = script.testResults?.[tests]
         tests += 1
@@ -617,6 +651,10 @@ export function harness(script: Script) {
     calls,
     order,
     testSaw,
+    removedIgnored,
+    deleted,
+    ignoredNow: () => [...ignoredNow],
+    worktree: join(home, 'worktrees', RUN.id),
     gitCalls,
     prBodies,
     prTitles,
