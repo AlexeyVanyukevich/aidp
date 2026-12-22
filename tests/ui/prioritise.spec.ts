@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test'
+import { expect, test } from './fixtures'
+import type { APIRequestContext, Locator, Page } from '@playwright/test'
 import { appUrl, expectAccessible, registerProject } from './helpers'
 
 const repositories = new Map<string, string>()

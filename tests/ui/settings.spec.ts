@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, test, type APIRequestContext } from '@playwright/test'
+import { expect, test } from './fixtures'
+import type { APIRequestContext } from '@playwright/test'
 import { appUrl, expectAccessible } from './helpers'
 
 /** A project of its own, so no other journey sees the commands this one adds. */

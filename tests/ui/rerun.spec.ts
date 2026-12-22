@@ -1,4 +1,5 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
+import { expect, test } from './fixtures'
+import type { APIRequestContext, Page } from '@playwright/test'
 import { appUrl, approvedTask, expectAccessible, focusedText, runtime, tabTo } from './helpers'
 
 // A run takes a few seconds with the fake claude; three failed attempts take longer.

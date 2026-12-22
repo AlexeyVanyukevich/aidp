@@ -1,7 +1,8 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from './fixtures'
+import type { Page } from '@playwright/test'
 import { expectAccessible, runtime, tabTo } from './helpers'
 
-// Runs against the hosted server of the global setup, on a database of its own.
+// Runs against the worker's hosted server (the `hostedServer` fixture), on a database of its own.
 const hosted = () => runtime().hosted
 
 const heading = (page: Page, name: string) => page.getByRole('heading', { level: 1, name })
@@ -25,7 +26,9 @@ async function signInWithKeyboard(page: Page, email: string, password: string) {
 
 test('a person signs in, changes the one-time password, sees only their projects and signs out', async ({
   page,
+  hostedServer,
 }) => {
+  void hostedServer
   const { baseURL, key, first, second } = hosted()
   await page.goto(`${baseURL}/`)
 

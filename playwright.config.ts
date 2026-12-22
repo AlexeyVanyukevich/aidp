@@ -4,8 +4,8 @@ export default defineConfig({
   testDir: './tests/ui',
   testMatch: '**/*.spec.ts',
   globalSetup: './tests/ui/global-setup.ts',
-  // One database, one server, one runner: the journeys share them.
-  workers: 1,
+  // Each worker has its own database, server, runner and repositories (tests/ui/fixtures.ts).
+  workers: 3,
   fullyParallel: false,
   retries: 0,
   timeout: 120_000,

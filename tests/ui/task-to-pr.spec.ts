@@ -1,5 +1,13 @@
-import { expect, test } from '@playwright/test'
-import { appUrl, chooseOwnClone, expectAccessible, focusedText, runtime, SPEC } from './helpers'
+import { expect, test } from './fixtures'
+import {
+  appUrl,
+  chooseOwnClone,
+  expectAccessible,
+  focusedText,
+  registerProject,
+  runtime,
+  SPEC,
+} from './helpers'
 
 test('a task goes from the board to a pull request, with its steps and costs on the card', async ({
   page,
@@ -105,11 +113,21 @@ test('a task goes from the board to a pull request, with its steps and costs on 
 
 test('a drag the table does not allow is refused with a reason, and nothing moves', async ({
   page,
+  request,
 }) => {
+  await registerProject(request, {
+    key: 'PAY',
+    name: 'Payments',
+    path: runtime().repoPath,
+    repo: 'owner/pay',
+  })
   await page.goto(appUrl('/p/PAY'))
-  await page.getByRole('textbox', { name: 'New task title' }).fill('Something else')
+  const title = 'Something else'
+  await page.getByRole('textbox', { name: 'New task title' }).fill(title)
   await page.getByRole('button', { name: 'Add task' }).click()
-  const card = page.getByRole('region', { name: 'Backlog' }).getByRole('link', { name: /^PAY-2 / })
+  const card = page
+    .getByRole('region', { name: 'Backlog' })
+    .getByRole('link', { name: new RegExp(`^PAY-\\d+ ${title}`) })
   await card.dragTo(page.getByRole('region', { name: 'Ready' }))
   await expect(
     page.getByRole('status').filter({ hasText: 'Only a card in Review can be dragged' }),

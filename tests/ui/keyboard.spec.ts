@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures'
 import { appUrl, expectAccessible, focusInDialog, runtime, SPEC, tabTo } from './helpers'
 
 const CLEAN_SPEC = `${SPEC.replace(
