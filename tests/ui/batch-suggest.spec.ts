@@ -1,4 +1,5 @@
-import { expect, test, type APIRequestContext } from '@playwright/test'
+import { expect, test } from './fixtures'
+import type { APIRequestContext } from '@playwright/test'
 import { appUrl, expectAccessible, registerProject, runtime, tabTo } from './helpers'
 
 // With the project on whole batch, one press of any question's Suggest an answer asks one helper

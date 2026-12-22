@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures'
 import { appUrl, expectAccessible, registerProject, runtime, SPEC } from './helpers'
 
 // A run takes a few seconds with the fake claude.

@@ -1,35 +1,19 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, type APIRequestContext, type Locator, type Page } from '@playwright/test'
-
-interface Runtime {
-  baseURL: string
-  repoPath: string
-  opsPath: string
-  askPath: string
-  flakyPath: string
-  /** A target whose remote refuses every push. */
-  stuckPath: string
-  draftPath: string
-  /** The server's board home, where a kept clone is made under `repos/<KEY>`. */
-  keptHome: string
-  /** The second server, in `hosted` mode on a database of its own. */
-  hosted: {
-    baseURL: string
-    key: string
-    first: { email: string; password: string }
-    second: { email: string; password: string }
-  }
-}
-
-let cached: Runtime | undefined
+import { published, type HostedRuntime, type Runtime } from './stack-support.js'
 
 export function runtime(): Runtime {
-  cached ??= JSON.parse(
-    readFileSync(resolve(import.meta.dirname, '.runtime.json'), 'utf8'),
-  ) as Runtime
-  return cached
+  const stack = published.stack
+  if (stack === undefined) throw new Error('No stack was started: import `test` from ./fixtures')
+  return {
+    ...stack,
+    get hosted(): HostedRuntime {
+      const hosted = published.hosted
+      if (hosted === undefined)
+        throw new Error('The hosted fixture was not requested: list `hostedServer` in the test')
+      return hosted
+    },
+  }
 }
 
 export const appUrl = (path: string) => `${runtime().baseURL}${path}`

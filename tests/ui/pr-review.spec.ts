@@ -1,4 +1,5 @@
-import { expect, test, type APIRequestContext, type Page, type Route } from '@playwright/test'
+import { expect, test } from './fixtures'
+import type { APIRequestContext, Page, Route } from '@playwright/test'
 import { appUrl, approvedTask, expectAccessible, registerProject, runtime } from './helpers'
 
 // Review pull request on the PR tab. A card in Review with a pull request comes from the fake

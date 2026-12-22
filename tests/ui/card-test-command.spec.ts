@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, test, type APIRequestContext } from '@playwright/test'
+import { expect, test } from './fixtures'
+import type { APIRequestContext } from '@playwright/test'
 import { appUrl } from './helpers'
 
 /** A project with `unit` beside its default, and a Backlog card the runner leaves alone. */

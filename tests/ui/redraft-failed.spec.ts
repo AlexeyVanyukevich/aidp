@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures'
 import { appUrl, approvedTask, expectAccessible, focusedText, runtime, tabTo } from './helpers'
 
 const RUN = { timeout: 90_000 }

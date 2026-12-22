@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
+import { expect, test } from './fixtures'
+import type { APIRequestContext, Page } from '@playwright/test'
 import { appUrl, expectAccessible, tabTo } from './helpers'
 
 /** A project with one unmarked Backlog card, which the runner leaves alone. */

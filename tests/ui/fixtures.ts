@@ -1,0 +1,285 @@
+import { spawn, type ChildProcess } from 'node:child_process'
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { endTree, nodeHost } from '@board/platform'
+import { test as base, expect } from '@playwright/test'
+import pg from 'pg'
+import { fakeClaude, fakeGh } from '../../runner/tests/fake/programs.js'
+import { testDatabaseName, withDatabase } from '../../server/tests/test-database.js'
+import {
+  cloneBase,
+  DATABASE_URL_VARIABLE,
+  fixtureModels,
+  freePort,
+  GIT_IDENTITY,
+  labelled,
+  published,
+  REPO,
+  RUNNER_KEY,
+  runTool,
+  SCRIPT,
+  targetRepository,
+  waitForHealth,
+  WINDOWS,
+} from './stack-support.js'
+
+export { expect }
+
+/** What a worker has made and must take away: processes first, then databases, then directories. */
+class Cleanup {
+  private readonly processes: ChildProcess[] = []
+  private readonly databases: string[] = []
+  private readonly directories: string[] = []
+
+  constructor(private readonly adminUrl: string) {}
+
+  directory(prefix: string): string {
+    const dir = mkdtempSync(join(tmpdir(), prefix))
+    this.directories.push(dir)
+    return dir
+  }
+
+  /** Each leads its own process group off Windows, so that `endTree` ends it with all it started. */
+  start(label: string, file: string, args: string[], env: NodeJS.ProcessEnv): void {
+    this.processes.push(
+      labelled(spawn(file, args, { cwd: REPO, env, detached: !WINDOWS, windowsHide: true }), label),
+    )
+  }
+
+  /** A database on the run's PostgreSQL, settings as the container's, dropped by `run`. */
+  async database(): Promise<string> {
+    const name = testDatabaseName()
+    this.databases.push(name)
+    const admin = new pg.Client({ connectionString: this.adminUrl })
+    await admin.connect()
+    try {
+      await admin.query(`create database "${name}" template template0 encoding 'UTF8' locale 'C'`)
+    } finally {
+      await admin.end()
+    }
+    return withDatabase(this.adminUrl, name)
+  }
+
+  /** The processes end before the databases they hold are dropped. */
+  async run(): Promise<void> {
+    await Promise.all(
+      this.processes.map(async (child) => {
+        if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) return
+        await endTree(child.pid, { platform: process.platform, host: nodeHost, graceMs: 5_000 })
+      }),
+    )
+    if (this.databases.length > 0) {
+      const admin = new pg.Client({ connectionString: this.adminUrl })
+      await admin.connect()
+      try {
+        for (const name of this.databases)
+          await admin.query(`drop database if exists "${name}" with (force)`)
+      } finally {
+        await admin.end()
+      }
+    }
+    for (const dir of this.directories) rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+function adminUrl(): string {
+  const url = process.env[DATABASE_URL_VARIABLE]
+  if (url === undefined)
+    throw new Error(`${DATABASE_URL_VARIABLE} is not set: the global setup did not run`)
+  return url
+}
+
+/** Runs `start`; when it throws, takes away what it made before rethrowing. */
+async function started(cleanup: Cleanup, start: () => Promise<void>): Promise<void> {
+  try {
+    await start()
+  } catch (error) {
+    await cleanup.run().catch(() => undefined)
+    throw error
+  }
+}
+
+async function migrate(env: NodeJS.ProcessEnv): Promise<void> {
+  const done = await runTool('npx', ['tsx', 'server/src/db/migrate.ts'], env)
+  if (done.status !== 0) throw new Error(`Migrations failed:\n${done.stdout}\n${done.stderr}`)
+}
+
+const serverArgs = ['--import', 'tsx', 'server/src/server.ts']
+
+async function startStack(cleanup: Cleanup): Promise<void> {
+  const index = process.env.TEST_PARALLEL_INDEX ?? '0'
+  const worker = process.env.TEST_WORKER_INDEX ?? '0'
+  const root = cleanup.directory('board-ui-')
+  const port = await freePort()
+  const databaseUrl = await cleanup.database()
+  const repoPath = targetRepository(root, 'pay')
+  const opsPath = targetRepository(root, 'ops')
+  const gitCloneBase = cloneBase(root)
+  const serverHome = join(root, 'server-home')
+  mkdirSync(serverHome)
+  const askPath = targetRepository(root, 'ask')
+  const flakyPath = targetRepository(root, 'flaky')
+  const draftPath = targetRepository(root, 'draft')
+  // This remote refuses the first push it receives, so a run blocks on it and resumes.
+  const refuseOnce = join(root, 'flaky.git', 'hooks', 'pre-receive')
+  writeFileSync(
+    refuseOnce,
+    '#!/bin/sh\n[ -f pushed-once ] && exit 0\ntouch pushed-once\necho "refused once" >&2\nexit 1\n',
+  )
+  chmodSync(refuseOnce, 0o755)
+  // This one refuses every push, so a run stays Blocked whichever journey reaches it first.
+  const stuckPath = targetRepository(root, 'stuck')
+  const refuseAll = join(root, 'stuck.git', 'hooks', 'pre-receive')
+  writeFileSync(refuseAll, '#!/bin/sh\necho "refused" >&2\nexit 1\n')
+  chmodSync(refuseAll, 0o755)
+  // The fake claude keeps its call counters beside this file: one per worker.
+  const scriptPath = join(root, 'script.json')
+  writeFileSync(scriptPath, JSON.stringify(SCRIPT))
+
+  const env = {
+    ...process.env,
+    DATABASE_URL: databaseUrl,
+    RUNNER_KEY,
+    PORT: String(port),
+    LOG_LEVEL: 'warn',
+    PR_POLL_MS: '3600000',
+    GIT_CLONE_BASE: gitCloneBase,
+    BOARD_HOME: serverHome,
+  }
+  await migrate(env)
+  const client = new pg.Client({ connectionString: databaseUrl })
+  await client.connect()
+  try {
+    for (const model of fixtureModels()) {
+      await client.query(
+        'insert into prices (model, effective_from, input, output, cache_read, cache_write) values ($1, $2, 1, 5, 0.1, 2)',
+        [model, '2026-01-01'],
+      )
+    }
+  } finally {
+    await client.end()
+  }
+
+  cleanup.start('server', process.execPath, serverArgs, env)
+  await waitForHealth(port)
+  cleanup.start('runner', process.execPath, [join(REPO, 'runner/bin/board-cli.mjs'), 'daemon'], {
+    ...process.env,
+    ...GIT_IDENTITY,
+    RUNNER_KEY,
+    BOARD_URL: `http://127.0.0.1:${port}`,
+    // Unique among the live workers: a retry's new worker has a new worker index.
+    RUNNER_ID: `ui-runner-${index}-${worker}`,
+    CLAUDE_BIN: fakeClaude(),
+    GH_BIN: fakeGh(),
+    BOARD_HOME: join(root, 'home'),
+    GIT_CLONE_BASE: gitCloneBase,
+    CLAIM_WAIT_MS: '1000',
+    HEARTBEAT_MS: '1000',
+    FAKE_CLAUDE_SCRIPT: scriptPath,
+  })
+
+  published.stack = {
+    baseURL: `http://127.0.0.1:${port}`,
+    repoPath,
+    opsPath,
+    askPath,
+    flakyPath,
+    stuckPath,
+    draftPath,
+    keptHome: realpathSync.native(serverHome),
+  }
+}
+
+async function startHosted(cleanup: Cleanup): Promise<void> {
+  const root = cleanup.directory('board-ui-hosted-')
+  const port = await freePort()
+  const databaseUrl = await cleanup.database()
+  const home = join(root, 'server-home')
+  mkdirSync(home)
+  const env = {
+    ...process.env,
+    DATABASE_URL: databaseUrl,
+    RUNNER_KEY,
+    PORT: String(port),
+    LOG_LEVEL: 'warn',
+    PR_POLL_MS: '3600000',
+    GIT_CLONE_BASE: join(root, 'clones'),
+    BOARD_HOME: home,
+    AUTH_MODE: 'hosted',
+  }
+  await migrate(env)
+  const addUser = async (email: string) => {
+    const made = await runTool('npx', ['tsx', 'server/scripts/user-add.ts', email], env)
+    const password = /password (\S+)/.exec(made.stdout)?.[1]
+    if (made.status !== 0 || password === undefined)
+      throw new Error(`user:add failed:\n${made.stdout}\n${made.stderr}`)
+    return { email, password }
+  }
+  const first = await addUser('first@example.com')
+  const second = await addUser('second@example.com')
+  const key = 'HOSTX'
+  const hostedRepo = targetRepository(root, 'hosted')
+  const db = new pg.Client({ connectionString: databaseUrl })
+  await db.connect()
+  try {
+    const inserted = await db.query<{ id: string }>(
+      `insert into projects (key, name, repo_path, github_repo, base_branch)
+       values ($1, 'Hosted project', $2, 'owner/hosted', 'main') returning id`,
+      [key, hostedRepo],
+    )
+    await db.query(
+      `insert into project_test_commands (project_id, name, command, is_default)
+       values ($1, 'tests', 'npm test', true)`,
+      [inserted.rows[0]!.id],
+    )
+  } finally {
+    await db.end()
+  }
+  const handOver = await runTool(
+    'npx',
+    ['tsx', 'server/scripts/project-hand-over.ts', first.email, key],
+    env,
+  )
+  if (handOver.status !== 0)
+    throw new Error(`project:hand-over failed:\n${handOver.stdout}\n${handOver.stderr}`)
+  cleanup.start('hosted', process.execPath, serverArgs, env)
+  await waitForHealth(port)
+  published.hosted = { baseURL: `http://127.0.0.1:${port}`, key, first, second }
+}
+
+interface WorkerFixtures {
+  /** The worker's own database, server, runner and repositories; started for every worker. */
+  stack: undefined
+  /** A server in `hosted` mode on a database of its own; started only in a worker whose test lists it. */
+  hostedServer: undefined
+}
+
+export const test = base.extend<object, WorkerFixtures>({
+  stack: [
+    async ({}, use) => {
+      const cleanup = new Cleanup(adminUrl())
+      await started(cleanup, () => startStack(cleanup))
+      try {
+        await use(undefined)
+      } finally {
+        published.stack = undefined
+        await cleanup.run()
+      }
+    },
+    { scope: 'worker', auto: true, timeout: 240_000 },
+  ],
+  hostedServer: [
+    async ({ stack: _stack }, use) => {
+      const cleanup = new Cleanup(adminUrl())
+      await started(cleanup, () => startHosted(cleanup))
+      try {
+        await use(undefined)
+      } finally {
+        published.hosted = undefined
+        await cleanup.run()
+      }
+    },
+    { scope: 'worker', timeout: 240_000 },
+  ],
+})

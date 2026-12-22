@@ -1,4 +1,5 @@
-import { expect, test, type APIRequestContext, type Page, type Route } from '@playwright/test'
+import { expect, test } from './fixtures'
+import type { APIRequestContext, Page, Route } from '@playwright/test'
 import { appUrl, approvedTask, expectAccessible, runtime, tabTo } from './helpers'
 
 // Allow files on a card blocked at the tests stage. The stuck project's card is blocked at push;

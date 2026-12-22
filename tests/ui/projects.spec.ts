@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from './fixtures'
+import type { Page } from '@playwright/test'
 import { appUrl, chooseOwnClone, expectAccessible, runtime, tabTo } from './helpers'
 
 /** A repository of its own, so this journey registers a project no other journey uses. */
