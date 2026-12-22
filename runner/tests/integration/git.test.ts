@@ -482,6 +482,37 @@ describe('Git', () => {
       expect(existsSync(join(worktree, 'node_modules/keep.js'))).toBe(true)
     })
 
+    const ignoredTree = async () => {
+      const { worktree } = await fresh()
+      writeFileSync(join(worktree, '.gitignore'), 'node_modules/\n.env\n')
+      git(['add', '.gitignore'], worktree)
+      git(['commit', '-q', '-m', 'ignore'], worktree)
+      mkdirSync(join(worktree, 'node_modules'))
+      writeFileSync(join(worktree, 'node_modules/keep.js'), 'x')
+      writeFileSync(join(worktree, '.env'), 'SECRET=1\n')
+      writeFileSync(join(worktree, 'plain.txt'), 'x')
+      return worktree
+    }
+
+    it('AC4: lists an ignored directory as one entry and an ignored file, and nothing else', async () => {
+      const worktree = await ignoredTree()
+      expect((await subject.ignoredPaths(worktree)).sort()).toEqual(['.env', 'node_modules/'])
+    })
+
+    it('AC5: removes the listed ignored paths, never one outside the worktree', async () => {
+      const worktree = await ignoredTree()
+      const outside = join(mkdtempSync(join(tmpdir(), 'out-')), 'victim.txt')
+      writeFileSync(outside, 'keep')
+      await subject.removeIgnored(worktree, ['node_modules/', '../' + outside, outside])
+      expect(existsSync(join(worktree, 'node_modules'))).toBe(false)
+      expect(existsSync(join(worktree, '.env'))).toBe(true)
+      expect(existsSync(join(worktree, 'plain.txt'))).toBe(true)
+      expect(existsSync(outside)).toBe(true)
+      await subject.removeIgnored(worktree, ['.env'])
+      expect(existsSync(join(worktree, '.env'))).toBe(false)
+      expect(await subject.ignoredPaths(worktree)).toEqual([])
+    })
+
     it('AC6: a fast-forward fails when the branch holds a commit of its own', async () => {
       const { repo, worktree } = await fresh()
       writeFileSync(join(worktree, 'own.txt'), 'x')
