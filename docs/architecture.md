@@ -384,8 +384,8 @@ for a malformed key, an unknown project, and a number the project has no task fo
 `read_task`, to a file under `<config dir>/projects/.../<session id>/tool-results/` and answers
 with the file's path. `<config dir>` is `CLAUDE_CONFIG_DIR` when it is set and not empty, and
 `~/.claude` otherwise (`runner/src/phases/config-dir.ts`, used by both rules below). The run
-directory's `settings.json` carries one `permissions.allow` rule for it,
-`Read(//<config dir>/projects/**/tool-results/**)`; on Windows the directory is written in the
+directory's `settings.json` carries a `permissions.allow` rule for it,
+`Read(//<config dir>/projects/**/tool-results/**)` (and the `.claude/` rules of the Build lift, below); on Windows the directory is written in the
 POSIX form Claude Code matches rules in, with a lowercase drive, so `C:\Users\u\.claude` gives
 `Read(//c/Users/u/.claude/projects/**/tool-results/**)` (`rulePath`). The guard narrows the rule in every phase to
 the calling session's own results: the directory comes from the hook input's `transcript_path`
@@ -2403,6 +2403,18 @@ which a run holding a copied plan leaves empty. Out-of-plan allowances and migra
 belong to the run that got them: a new run asks again. The kept plan is used as written and is
 not checked against changes to the base branch since it was written; the new worktree is cut
 from the current `origin/<base>`, and Build and Verify meet any drift as in any run.
+
+**Writing `.claude/` in Build.** Claude Code refuses a write under `.claude/` as a sensitive file,
+even in `acceptEdits`. Build lifts this for a path the plan or an `out_of_plan` answer lists, in
+two ways: the run directory's `settings.json` allows `Edit(.claude/**)` and `Write(.claude/**)`
+(no leading slash: `//` is absolute and `/` is relative to the settings file, while a bare pattern
+is relative to the worktree), and the guard answers a listed `.claude/` path with a PreToolUse
+output whose `permissionDecision` is `allow` (`Verdict` `send`, written by `board-cli guard`). The
+path is judged by its canonical path relative to the worktree, case folded where the disk folds
+it. No other call gets that output. `.claude/settings.json` and `.claude/settings.local.json` at the
+worktree root are refused to the file tools whatever the plan lists, with a reason saying the
+owner edits them by hand, because the run's own Claude Code loads them; a `Bash` write to them is
+checked only against the plan's list, as before.
 
 **Out-of-plan edits.** In Build the guard refuses a file outside the run's allowed list and tells
 the builder to ask with `request_approval` kind `out_of_plan`. Allowing the change adds the files
