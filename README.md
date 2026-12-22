@@ -2,8 +2,8 @@
 
 A Jira-style board where Claude carries out each task through Spec → Plan → Build → Verify. The
 owner approves every spec, answers the questions a run cannot settle itself, and sees every step
-and token a run spent. Every run ends in a pull request a person reviews, or, on a machine without
-the GitHub CLI, in a pushed branch a person opens one from.
+and token a run spent. Every run ends in a pull request a person reviews, or, on a machine with
+neither a GitHub token nor the GitHub CLI, in a pushed branch a person opens one from.
 
 It runs on the owner's machine: a web app and API server over PostgreSQL, and a runner daemon
 that drives Claude Code in git worktrees of the owner's repositories.
@@ -32,13 +32,23 @@ engine on WSL 2 (or Hyper-V). Every one of them needs:
 - Docker with Compose v2: Docker Desktop on Windows and macOS, Docker Engine with the Compose
   plugin on Ubuntu, usable without `sudo`;
 - Claude Code 2.1.295 or later, signed in (`claude update` brings an older one up to date);
-- optionally, the GitHub CLI, signed in (`gh auth login`).
+- for pull requests, a github.com credential that git holds, a GitHub token, or, optionally, the
+  GitHub CLI, signed in (`gh auth login`).
 
-Without the GitHub CLI the board still drafts specs and builds tasks, and a delivery run still
-pushes its branch, but the board opens, reads, merges and closes no pull request: a run stops in
-Review with its branch pushed, you open the pull request yourself and then mark the card done, and
-Send back with changes, which continues a pull request, cannot be used. The runner says so in one
-line when it starts. Setting `GH_BIN` to a program that is not there is still an error. The first
+The board and the runner reach GitHub through its REST API. The runner takes `BOARD_GITHUB_TOKEN`
+(a personal or fine-grained token) from `.env` or its environment, else git's credential for
+github.com, else `gh`. The server takes the token saved on the project's Settings page, else, in
+`local` mode, git's credential, else `gh`. Saving a token there needs `SECRETS_KEY` in `.env`, the
+key it is encrypted with; make one with
+
+    node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
+
+With neither a token nor `gh` the board still drafts specs and builds tasks, and a delivery run
+still pushes its branch, but no pull request is opened: the run stops in Review, you open the pull
+request yourself and then attach it on the card's PR tab or mark the card done. A runner without
+`gh` says in one line when it starts that pull requests need a credential or
+`BOARD_GITHUB_TOKEN`. Setting the runner's `GH_BIN` to a program that is not there is still an
+error. `GITHUB_API_URL` names another compatible API, and is for tests. The first
 `./run` installs the `charter` and `@zellige/*` packages from GitHub, which are public, through
 `git+ssh` URLs: git needs to reach GitHub for them, with an SSH key or with
 `git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"`.
@@ -181,6 +191,9 @@ belong to. Nobody can sign up: the operator makes every account from the server'
    which cannot sign in, so nobody sees it until `./run project:hand-over <email> [key...]` makes
    a user its owner (with no key, of every project the built-in owner holds). The owner then adds
    other people on the project's Settings page, under Members; each needs an account first.
+
+A hosted board reaches GitHub only with the token each project's owner saves on its Settings page,
+never with the server machine's git credential or `gh` login, so set `SECRETS_KEY` (above).
 
 The three commands run on the board's local database, like `price:set`:
 
