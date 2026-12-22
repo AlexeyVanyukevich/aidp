@@ -166,6 +166,8 @@ async function startStack(cleanup: Cleanup): Promise<void> {
     PR_POLL_MS: '3600000',
     GIT_CLONE_BASE: gitCloneBase,
     BOARD_HOME: serverHome,
+    // Names no file, so the server starts no `gh` of the machine's.
+    GH_BIN: join(root, 'no-gh'),
     ...githubSettings(githubURL),
   }
   await migrate(env)
