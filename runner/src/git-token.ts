@@ -4,8 +4,8 @@ import { childEnv } from './child-env.js'
 
 const TIMEOUT_MS = 10_000
 const ARGS = ['-c', 'core.askPass=', '-c', 'credential.interactive=false', 'credential', 'fill']
-/** A prompt an editor's terminal would open, and a secret `childEnv` leaves: git needs neither. */
-const DROPPED = ['GIT_ASKPASS', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE', 'SECRETS_KEY']
+/** What would open a prompt in an editor's terminal; `childEnv` removes the board's secrets. */
+const DROPPED = ['GIT_ASKPASS', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE']
 
 export type CredentialRun = (
   args: string[],
