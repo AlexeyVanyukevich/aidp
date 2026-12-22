@@ -69,6 +69,8 @@ const ZERO: Usage = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
  */
 export class StreamNormalizer {
   sessionId: string | null = null
+  /** The Claude Code version the `init` line reports; null before it, or when it is not text. */
+  version: string | null = null
   result: ResultInfo | null = null
   rejected: RejectedLimit | null = null
   /** The main session's synthetic message, while no ordinary message has followed it. */
@@ -126,8 +128,11 @@ export class StreamNormalizer {
     if (line === undefined) return []
     switch (line.type) {
       case 'system':
-        if (line.subtype === 'init' && typeof line.session_id === 'string')
-          this.sessionId = line.session_id
+        if (line.subtype === 'init') {
+          if (typeof line.session_id === 'string') this.sessionId = line.session_id
+          this.version =
+            typeof line.claude_code_version === 'string' ? line.claude_code_version : null
+        }
         return []
       case 'stream_event': {
         if (line.parent_tool_use_id !== null && line.parent_tool_use_id !== undefined) return []
