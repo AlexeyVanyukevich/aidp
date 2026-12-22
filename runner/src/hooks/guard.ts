@@ -12,7 +12,16 @@ import { fenceMigration, sameMigrationContent } from '../migration-content.js'
 import { PHASES } from '../phases/agents.js'
 import { migrationOrder } from './migration-order.js'
 
-export type Verdict = { allow: true } | { allow: false; reason: string }
+/** `send` marks an allow that is written out to Claude Code, which otherwise refuses a `.claude/` write. */
+export type Verdict = { allow: true; send?: true } | { allow: false; reason: string }
+
+/** The two settings files at the worktree root load into a run's own Claude Code: a run never writes them. */
+const CLOSED_SETTINGS = ['.claude/settings.json', '.claude/settings.local.json']
+
+function underClaude(relativePath: string, platform: NodeJS.Platform): boolean {
+  const [first, ...rest] = relativePath.split('/')
+  return rest.length > 0 && samePath('.claude', first ?? '', platform)
+}
 
 const RM_RF = 'rm -rf is not allowed in a run'
 const PUSH = 'agents never push; the runner pushes when Verify passes'
@@ -512,6 +521,12 @@ export function decide(
       )
     }
   }
+  const closedFile =
+    ctx.phase === 'build'
+      ? CLOSED_SETTINGS.find((file) => samePath(file, relativePath, platform))
+      : undefined
+  if (closedFile !== undefined)
+    return deny(`\`${closedFile}\` is not written by a run; the owner edits it by hand.`)
   if (
     ctx.phase === 'build' &&
     ctx.allowedFiles !== null &&
@@ -522,7 +537,20 @@ export function decide(
       `\`${relativePath}\` is not in the plan. If the work needs it, call request_approval with kind out_of_plan, the files, and why. Then end your turn.`,
     )
   }
+  // Claude Code refuses a `.claude/` write on its own; a path the plan or the owner lists is told to be allowed.
+  if (
+    ctx.phase === 'build' &&
+    underClaude(relativePath, platform) &&
+    (approved || (ctx.allowedFiles !== null && isAllowed(relativePath, ctx.allowedFiles)))
+  )
+    return { allow: true, send: true }
   return { allow: true }
+}
+
+export function allowOutput(): string {
+  return JSON.stringify({
+    hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow' },
+  })
 }
 
 export function denyOutput(reason: string): string {
