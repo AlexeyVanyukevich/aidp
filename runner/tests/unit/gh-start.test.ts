@@ -12,7 +12,7 @@ const stat = (file: string): FileKind | null => FILES[file.toLowerCase()] ?? nul
 const where = (path: string) => ({ platform: 'win32' as const, env: { PATH: path }, stat })
 
 const LINE =
-  "board-cli: gh not found on the runner's PATH: delivery runs push their branch and open no pull request"
+  "board-cli: gh not found on the runner's PATH: pull requests need a github.com git credential or BOARD_GITHUB_TOKEN"
 
 interface Row {
   name: string

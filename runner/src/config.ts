@@ -11,6 +11,8 @@ export interface RunnerConfig {
    * GitHub CLI (AIDP-298). After the start check, the program found, or null when there is none.
    */
   ghBin: string | null
+  /** `GITHUB_API_URL` when set: GitHub's REST API, or one compatible with it. */
+  githubApiUrl?: string
   /**
    * The shell that runs a project's setup and test commands, found once at start: `sh`, or Git
    * for Windows' bash on Windows. Absent, each command finds it when it runs.
@@ -60,6 +62,7 @@ export function loadRunnerConfig(env: NodeJS.ProcessEnv): RunnerConfig {
     runnerId: env.RUNNER_ID?.trim() || hostname(),
     claudeBin: env.CLAUDE_BIN?.trim() || 'claude',
     ghBin: env.GH_BIN?.trim() || null,
+    ...(env.GITHUB_API_URL?.trim() ? { githubApiUrl: env.GITHUB_API_URL.trim() } : {}),
     home: boardHome(env, homedir()),
     testTimeoutMs: positiveInt(env, 'TEST_TIMEOUT_MS', 1_800_000),
     claimWaitMs: positiveInt(env, 'CLAIM_WAIT_MS', 30_000),
