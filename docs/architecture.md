@@ -2537,12 +2537,13 @@ runner:
    test command, and writes neither `gate-head.txt` nor `tested-base.txt`; it runs the files gate
    on the worktree as it stands (a violation sends Build round with `files_gate`, as always), and
    otherwise sends Build round with `no_commit`, the builder's uncommitted edits still in place.
-   Known limit: when setup is owed and an earlier setup failed and left files behind, the gate
-   can report those files as violations, since no undo runs on this path. Otherwise a rebase is
-   owed when `origin/<base>` is not an ancestor of HEAD.
+   A failed setup writes its leftovers to `excluded-paths.json` before it blocks, so the gate on
+   this path does not report them. Otherwise a rebase is owed when `origin/<base>` is not an
+   ancestor of HEAD.
 4. When setup is owed, undoes every uncommitted path; unless a rebase is owed, it then runs the
    setup command (a `setup_command` event), rewrites `excluded-paths.json` to the uncommitted list
-   and writes `setup-base.txt`. A failed setup blocks the run as `step_failed` at `tests`.
+   and writes `setup-base.txt`. A failed setup first writes `excluded-paths.json` (with the
+   fingerprints) as the uncommitted list, then blocks the run as `step_failed` at `tests`.
 5. Runs the files gate.
 6. When a rebase is owed: undoes every uncommitted path, runs `git rebase origin/<base>`, and on
    success runs setup, rewrites `excluded-paths.json` and writes `setup-base.txt`.
@@ -2670,16 +2671,44 @@ whose test command already fails on the base, or fails at random, and whose Buil
 committing, uses up the Build attempts and then blocks, at the tests or at the files gate
 when a Build changed a path outside the plan.
 
-Before every run of the test command, in this stage and in a Verify resumed with no test output,
-the runner undoes the builder's uncommitted paths (those not in `excluded-paths.json`) and keeps
-the excluded ones; it runs no setup and leaves `excluded-paths.json` as it is. Only committed work
-is tested, verified and pushed. Known limits: a builder edit to a path already in
-`excluded-paths.json` is not undone, and a file written under a gitignored path is not undone,
-since the uncommitted list leaves ignored files out.
+`excluded-fingerprints.json` in the run directory maps each path in `excluded-paths.json` to the
+SHA-256 of its content in the worktree when the runner last wrote it, or to `absent` when the
+path is not there. It is written wherever `excluded-paths.json` is, and refreshed for every listed
+path after each setup run and after the test command in this stage. `ignored-paths.json` lists the
+gitignored paths the runner's own commands produced, as `git ls-files -z --others --ignored
+--exclude-standard --directory` gives them (an ignored directory is one entry, with a trailing
+slash). It starts as the listing taken once the worktree is prepared (or made again on resume) and
+grows by the paths new in the listing after each setup run (a failed one included) and the test
+command; it only grows when it exists, so a run started before it never gains a partial record.
 
-`undone-paths.json` in the run directory lists, sorted and once each, the builder's paths the
-runner undid. The tests stage empties it at its top; the setup-owed and rebase-owed undos, the
-base-conflict undo and the undo before the test command add to it. When it is not empty, the
+Before every run of the test command, in this stage and in a Verify resumed with no test output,
+the runner undoes the builder's uncommitted paths: those not in `excluded-paths.json`, and those
+in it whose content now differs from their fingerprint (restored to `HEAD`, or deleted when `HEAD`
+does not track them; the runner's own earlier change is not restored). It also removes every
+ignored path in the current listing that `ignored-paths.json` does not hold, recursively and never
+outside the worktree. It keeps the other excluded paths and setup's own output (for example
+`node_modules/`), runs no setup and leaves `excluded-paths.json` as it is. A run without a
+fingerprint file keeps every excluded path, and one without `ignored-paths.json` removes no
+ignored path. No undo touches a commit: `HEAD` and the pushed branch do not move. Only committed
+work is tested, verified and pushed. Known limits: a file the builder writes inside an ignored
+directory already in `ignored-paths.json` is not seen; and a new ignored entry the builder's own
+install made (a workspace-local `node_modules/` where none existed, one entry in the listing) is
+removed before the test command and not rebuilt, since setup runs again only when the merge-base
+moved, so the test command can fail on it.
+
+When the Verify phase ends, in every way it returns (ok, not ok, or with no report), the runner
+undoes what the verifier left, chosen the same way: uncommitted paths not in `excluded-paths.json`,
+excluded paths whose content differs from their fingerprint, and ignored paths not in
+`ignored-paths.json`. When it undoes any it sends a runner `tool_call` event `undo_verifier_files`
+(status `ok`, target `undid <n> paths the verifier left`, payload `paths`, sorted); with none, no
+event. They are not added to `undone-paths.json`. Known limit: files left by a runner stop in the
+middle of Verify are undone at the next test run, as the builder's.
+
+`undone-paths.json` in the run directory lists, sorted and once each, the paths the runner undid
+as the builder's (an ignored path included). It is emptied once, when the Build phase ends ok,
+before the stage becomes `tests`, so a tests stage the runner restarts keeps what its first pass
+undid; the setup-owed and rebase-owed undos, the base-conflict undo and the undo before the test
+command add to it. When it is not empty, the
 Verify handoff's `<note>` says which paths were undone before the test command ran (after the
 base-moved note, separated by a blank line), and the next Build's `<verify_report>` ends with a
 paragraph naming them, whatever the failing report (never `no_commit`). A missing file reads as
@@ -2693,7 +2722,8 @@ branch the builder or the owner rebased gets setup again, and a run started befo
 existed gets it once.
 
 Each time the runner undoes uncommitted paths in this stage it first takes the ones not in
-`excluded-paths.json`, which are the builder's; when there are any it sends a runner `tool_call`
+`excluded-paths.json`, which are the builder's (before the test command, also the changed excluded
+paths and the new ignored paths, named alike); when there are any it sends a runner `tool_call`
 event `undo_uncommitted` (status `ok`, target `undid <n> paths the build left uncommitted`,
 payload `paths`).
 
