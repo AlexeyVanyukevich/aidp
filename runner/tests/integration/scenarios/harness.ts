@@ -14,6 +14,7 @@ import { loadRunnerConfig } from '../../../src/config.js'
 import { pushToMain, targetRepository, useTestGitIdentity } from '../target-repo.js'
 import { endTree, nodeHost, STOP_REQUEST } from '@board/platform'
 import { fakeClaude, fakeGh } from '../../fake/programs.js'
+import { fakeGithub, type FakeGithub } from '../../fake/fake-github.js'
 
 /** The server's clock runs ahead of real time by this much; a test moves it, then resets it. */
 export const clock = { offsetMs: 0 }
@@ -22,6 +23,8 @@ export let db: Kysely<Database>
 export let app: FastifyInstance
 export let base: string
 export let target: { remote: string; repo: string }
+/** Every daemon's GitHub; only one with a token reaches it. */
+export let github: FakeGithub
 
 /** The tables a scenario fills, emptied before each one. */
 const TABLES =
@@ -38,6 +41,7 @@ export function useScenarioBoard(file: string): void {
 
   beforeAll(async () => {
     useTestGitIdentity()
+    github = await fakeGithub()
     const maintenanceUrl = inject('scenarioMaintenanceUrl')
     const template = inject('scenarioTemplate')
     // Unique within the run, and on a shared server: the template's name, cut to keep within
@@ -67,7 +71,10 @@ export function useScenarioBoard(file: string): void {
         ghBin: 'gh',
         home: join(tmpdir(), 'scenario-board-home'),
         cloneBase: 'https://github.com',
+        githubApiUrl: github.url,
       },
+      // Never the machine's own git credential.
+      credential: async () => null,
     })
     await app.listen({ port: 0, host: '127.0.0.1' })
     const address = app.server.address()
@@ -77,6 +84,7 @@ export function useScenarioBoard(file: string): void {
 
   afterAll(async () => {
     await app?.close()
+    await github?.close()
     await db?.destroy()
     if (maintenance !== undefined) {
       await sql.raw(`drop database if exists ${name} with (force)`).execute(maintenance)
@@ -86,6 +94,7 @@ export function useScenarioBoard(file: string): void {
 
   beforeEach(async () => {
     await sql`truncate table ${sql.raw(TABLES)} restart identity cascade`.execute(db)
+    github.reset()
     target = targetRepository()
     // The setup scenarios write a marker the fake builder's `git add -A` would otherwise commit.
     pushToMain(target.repo, { '.gitignore': 'setup.marker\n' }, 'ignore the setup marker')
@@ -136,6 +145,30 @@ export const RUNNER_KEY = 'r'.repeat(40)
 export const FAKE_CLAUDE = fakeClaude()
 
 export const FAKE_GH = fakeGh()
+
+/**
+ * A copy of this process's environment that reaches no real GitHub credential: no
+ * `BOARD_GITHUB_TOKEN`, and a git with no system or user configuration to name a helper.
+ */
+export function isolatedEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env }
+  for (const name of Object.keys(env))
+    if (name.toUpperCase() === 'BOARD_GITHUB_TOKEN') delete env[name]
+  const home = mkdtempSync(join(tmpdir(), 'scenario-git-home-'))
+  const gitconfig = join(home, 'gitconfig')
+  writeFileSync(gitconfig, '')
+  return {
+    ...env,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: gitconfig,
+    HOME: home,
+    USERPROFILE: home,
+    XDG_CONFIG_HOME: home,
+  }
+}
+
+/** What an in-process daemon is given in place of this machine's environment and git credential. */
+const noCredential = () => ({ env: isolatedEnv(), credential: async () => null })
 
 export const SPEC = `## Requirements
 1. R1 – Retries back off
@@ -216,8 +249,9 @@ export function daemon(
       HEARTBEAT_MS: '200',
       TEST_TIMEOUT_MS: '60000',
       BOARD_PROJECT_KEY: 'PAY',
+      GITHUB_API_URL: github.url,
     }),
-    { keepAwake: NO_HOLD, ...overrides },
+    { keepAwake: NO_HOLD, ...noCredential(), ...overrides },
   )
 }
 
@@ -268,6 +302,7 @@ export function fleet(script: object, env: Record<string, string> = {}) {
     PAUSE_GRACE_MS: '400',
     STOP_GRACE_MS: '400',
     MARKER_POLL_MS: '50',
+    GITHUB_API_URL: github.url,
     ...env,
   }
   process.env.FAKE_CLAUDE_SCRIPT = scriptPath
@@ -275,15 +310,19 @@ export function fleet(script: object, env: Record<string, string> = {}) {
   const children: ChildProcess[] = []
   return {
     home: join(dir, 'home'),
-    daemon: () => new Daemon(loadRunnerConfig(vars), { keepAwake: NO_HOLD }),
+    daemon: () => new Daemon(loadRunnerConfig(vars), { keepAwake: NO_HOLD, ...noCredential() }),
     daemonWith: (env: Record<string, string>, overrides: ConstructorParameters<typeof Daemon>[1]) =>
-      new Daemon(loadRunnerConfig({ ...vars, ...env }), { keepAwake: NO_HOLD, ...overrides }),
+      new Daemon(loadRunnerConfig({ ...vars, ...env }), {
+        keepAwake: NO_HOLD,
+        ...noCredential(),
+        ...overrides,
+      }),
     child: () => {
       // Its own process group off Windows: board-cli runs the daemon under tsx, as a child
       // process, and a runner dies only when the whole group does. Windows has no groups, and a
       // detached child there gets a console of its own.
       const child = spawn(process.execPath, [BOARD_CLI, 'daemon'], {
-        env: { ...process.env, ...vars, CLAIM_WAIT_MS: '200' },
+        env: { ...isolatedEnv(), ...vars, CLAIM_WAIT_MS: '200' },
         stdio: process.env.SCENARIO_DEBUG ? 'inherit' : 'ignore',
         detached: !WINDOWS,
         windowsHide: true,
