@@ -18,8 +18,12 @@ export class GhFailedError extends AppError {
   readonly code = 'gh_failed'
 }
 
-const NO_TOKEN =
-  'the project has no GitHub token: save one in its settings, or give this machine a github.com git credential or gh'
+/** A hosted board never uses its machine's own credential or `gh`, so it does not suggest them. */
+const NO_TOKEN = {
+  local:
+    'the project has no GitHub token: save one in its settings, or give this machine a github.com git credential or gh',
+  hosted: 'the project has no GitHub token: its owner can save one in its settings',
+}
 
 /** The pull-request operations of one project's repository. Each failure is `gh_failed`. */
 export interface PullRequests {
@@ -60,7 +64,7 @@ type Source = { token: string } | { gh: Gh }
 
 export function createGithub(deps: GithubDeps): Github {
   const failed = (command: string, stderr: string): GhFailedError => {
-    // A read says its own warning where it is made; a press has nowhere else to.
+    // A read is warned of where it is made; a merge or a close has nowhere else to say it.
     if (command === 'pr merge' || command === 'pr close')
       deps.log.warn({ command, stderr }, 'a GitHub call failed')
     return new GhFailedError('gh failed', { stderr, command })
@@ -84,7 +88,7 @@ export function createGithub(deps: GithubDeps): Github {
       if (held !== null) return { token: held }
       if (deps.gh !== null) return { gh: deps.gh }
     }
-    throw failed(command, NO_TOKEN)
+    throw failed(command, NO_TOKEN[deps.authMode])
   }
 
   function forRepository(project: ProjectRepo): PullRequests {
@@ -100,7 +104,8 @@ export function createGithub(deps: GithubDeps): Github {
       try {
         return await api(from.token)
       } catch (error) {
-        if (error instanceof GithubError) throw failed(error.command, error.message)
+        // Named by the operation asked for: a merge that fails on its first read is a failed merge.
+        if (error instanceof GithubError) throw failed(command, error.message)
         throw error
       }
     }

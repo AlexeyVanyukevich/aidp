@@ -161,6 +161,17 @@ describe('the token of a project', () => {
     expect(asked.map((a) => /^username=(.*)$/m.exec(a.input)?.[1] ?? '')).toEqual(row.asked)
   })
 
+  it.each([
+    { mode: 'local' as const, offersThisMachine: true },
+    // A hosted board never uses the machine's own, so it must not send anyone to set one up.
+    { mode: 'hosted' as const, offersThisMachine: false },
+  ])('says how to give a $mode board a token', async ({ mode, offersThisMachine }) => {
+    const { pulls } = world({ mode, saved: null, held: {}, gh: false })
+    const error = (await pulls.state(7).catch((e: unknown) => e)) as { details: { stderr: string } }
+    expect(error.details.stderr).toContain('save one in its settings')
+    expect(/git credential|\bgh\b/.test(error.details.stderr)).toBe(offersThisMachine)
+  })
+
   it('asks git without ever waiting for a person', async () => {
     const { pulls, asked } = world({ mode: 'local', saved: null, held: { o: 'x' }, gh: false })
     await pulls.state(7)

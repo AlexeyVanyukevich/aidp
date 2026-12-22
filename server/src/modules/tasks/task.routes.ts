@@ -148,7 +148,7 @@ export function registerTasks(instance: FastifyInstance): void {
     { schema: { params: TaskParams } },
     async (request) => {
       const body = optionalBody(attachBody, request.body) as Static<typeof AttachBody>
-      return attachPullRequest(app.db, app.github, request.params.id, body.pull_request)
+      return attachPullRequest(app.db, app.github, app.log, request.params.id, body.pull_request)
     },
   )
 

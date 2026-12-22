@@ -2,7 +2,7 @@ import type { Kysely, Transaction } from 'kysely'
 import type { Database } from '../../db/schema.js'
 import { publish } from '../../shared/bus.js'
 import { ConflictError, NotFoundError, ValidationError } from '../../shared/errors.js'
-import type { Github, PullRequests } from '../github/resolver.js'
+import { GhFailedError, type Github, type PullRequests } from '../github/resolver.js'
 
 export interface Attached {
   number: number
@@ -78,6 +78,7 @@ async function offered(
 export async function attachPullRequest(
   db: Kysely<Database>,
   github: Github,
+  log: { warn(obj: object, msg: string): void },
   taskId: string,
   given: number | string | undefined,
 ): Promise<Attached> {
@@ -89,7 +90,13 @@ export async function attachPullRequest(
     .where('tasks.id', '=', taskId)
     .executeTakeFirstOrThrow()
   // GitHub is asked before the rows are locked: it can take seconds.
-  const pull = await found(github.forRepository(project), project.github_repo, branch, given)
+  const pull = await found(github.forRepository(project), project.github_repo, branch, given).catch(
+    (error: unknown) => {
+      if (error instanceof GhFailedError)
+        log.warn({ taskId, ...error.details }, 'could not read a pull request to attach')
+      throw error
+    },
+  )
 
   await db.transaction().execute(async (trx) => {
     const run = await offered(trx, taskId, true)
