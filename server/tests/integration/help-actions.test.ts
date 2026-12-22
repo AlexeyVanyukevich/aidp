@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { encryptSecret } from '../../src/modules/github/secrets.js'
 import { seedProject, seedQueuedRun, seedTask } from './fixtures.js'
 import { buildTestApp, closeTestDb, getTestDb, resetDb } from './helpers.js'
 
@@ -372,6 +373,116 @@ describe('Merge, then file (AC11)', () => {
     const w = await inReview('merge', [])
     expect((await mergeAndFile(w)).statusCode).toBe(409)
     expect(ghCalls).toEqual([])
+  })
+})
+
+/** The same presses through the REST API, with the token saved on the project. */
+describe('Merge and Close with a saved token (AIDP-377)', () => {
+  const TOKEN = 'ghp_saved_secret_value'
+  const SECRETS_KEY = Buffer.alloc(32, 3)
+  const sent: { method: string; url: string; body: unknown; authorization: string | null }[] = []
+  let refuse = false
+  let api: FastifyInstance
+  const logged: string[] = []
+
+  beforeAll(async () => {
+    api = await buildTestApp({
+      config: { secretsKey: SECRETS_KEY },
+      githubFetch: async (url, init) => {
+        const method = init.method ?? 'GET'
+        sent.push({
+          method,
+          url: url.replace('http://github.invalid', ''),
+          body: init.body === undefined ? undefined : JSON.parse(String(init.body)),
+          authorization: new Headers(init.headers).get('authorization'),
+        })
+        if (refuse && method !== 'GET')
+          return new Response(JSON.stringify({ message: `Head branch was modified ${TOKEN}` }), {
+            status: 409,
+          })
+        return new Response(
+          method === 'DELETE'
+            ? null
+            : JSON.stringify({
+                state: 'open',
+                head: { ref: 'board/A-1', repo: { full_name: 'owner/aidp' } },
+              }),
+          { status: method === 'DELETE' ? 204 : 200 },
+        )
+      },
+    })
+    vi.spyOn(api.log, 'warn').mockImplementation((...args: unknown[]) => {
+      logged.push(JSON.stringify(args))
+    })
+  })
+  beforeEach(() => {
+    sent.length = 0
+    logged.length = 0
+    refuse = false
+  })
+  afterAll(() => api.close())
+
+  async function saved(step: string) {
+    const w = await inReview(step, step === 'merge' ? [] : [bug])
+    await db()
+      .updateTable('projects')
+      .set({ github_token_enc: encryptSecret(TOKEN, SECRETS_KEY) })
+      .where('id', '=', w.own.id)
+      .execute()
+    return w
+  }
+  const press = (w: { taskId: string; helpId: string }, action: string) =>
+    api.inject({
+      method: 'POST',
+      url: `/api/tasks/${w.taskId}/helps/${w.helpId}/${action}`,
+      payload: action === 'merge' ? {} : { note: 'n' },
+    })
+
+  it.each([
+    ['merge', 'merge'],
+    ['rerun_again', 'close-and-rerun'],
+  ])('a refused %s is gh_failed, moves nothing and shows no token', async (step, action) => {
+    const w = await saved(step)
+    refuse = true
+    const response = await press(w, action)
+    expect(response.statusCode).toBe(502)
+    expect(response.json()).toMatchObject({
+      error: 'gh_failed',
+      details: { stderr: expect.stringContaining('Head branch was modified') },
+    })
+    expect(await stateOf(w.taskId)).toBe('review')
+    expect(logged.join()).toContain('Head branch was modified')
+    expect(response.body + logged.join()).not.toContain(TOKEN)
+  })
+
+  it('merges by rebase at the reviewed commit, then deletes the branch', async () => {
+    const w = await saved('merge')
+    expect((await press(w, 'merge')).statusCode).toBe(200)
+    expect(sent.filter((call) => call.method !== 'GET')).toEqual([
+      {
+        method: 'PUT',
+        url: '/repos/owner/aidp/pulls/7/merge',
+        body: { merge_method: 'rebase', sha: COMMIT },
+        authorization: `Bearer ${TOKEN}`,
+      },
+      {
+        method: 'DELETE',
+        url: '/repos/owner/aidp/git/refs/heads/board/A-1',
+        body: undefined,
+        authorization: `Bearer ${TOKEN}`,
+      },
+    ])
+    expect(await stateOf(w.taskId)).toBe('done')
+    expect(ghCalls).toEqual([])
+  })
+
+  it('closes with one request and queues the Re-run', async () => {
+    const w = await saved('rerun_again')
+    expect((await press(w, 'close-and-rerun')).statusCode).toBe(200)
+    expect(sent.map((call) => [call.method, call.url, call.body])).toEqual([
+      ['PATCH', '/repos/owner/aidp/pulls/7', { state: 'closed' }],
+    ])
+    expect(await stateOf(w.taskId)).toBe('ready')
   })
 })
 

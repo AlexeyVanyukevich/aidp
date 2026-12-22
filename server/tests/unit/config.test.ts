@@ -22,10 +22,26 @@ describe('loadConfig', () => {
       sweepMs: 60_000,
       resumeAtReset: false,
       ghBin: 'gh',
+      githubApiUrl: 'https://api.github.com',
       authMode: 'local',
       home: boardHome({}, homedir()),
       cloneBase: 'https://github.com',
     })
+  })
+
+  it('takes a 32-byte SECRETS_KEY, and starts without one', () => {
+    const key = Buffer.alloc(32, 7)
+    expect(loadConfig({ ...BASE, SECRETS_KEY: key.toString('base64') }).secretsKey).toEqual(key)
+    expect(loadConfig(BASE).secretsKey).toBeUndefined()
+  })
+
+  it.each([
+    ['too short', Buffer.alloc(16).toString('base64')],
+    ['not base64', 'not a key at all, not a key at all, not!!'],
+  ])('refuses a SECRETS_KEY that is %s', (_name, value) => {
+    expect(() => loadConfig({ ...BASE, SECRETS_KEY: value })).toThrow(
+      'Invalid configuration: SECRETS_KEY',
+    )
   })
 
   it.each([

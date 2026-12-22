@@ -22,6 +22,9 @@ import { realPathRules, type PathRules } from './modules/projects/repo-path.js'
 import { registerRunner } from './modules/runner/runner.routes.js'
 import { registerPrFiles } from './modules/runs/pr-files.js'
 import { resolveGhBin } from './modules/runs/gh-bin.js'
+import { createGithubClient, type GithubClientOptions } from './modules/github/client.js'
+import { gitCredentialLookup, type CredentialLookup } from './modules/github/credential.js'
+import { createGithub, type Github } from './modules/github/resolver.js'
 import { makeGh, type Gh } from './modules/runs/pr-poller.js'
 import { registerRuns } from './modules/runs/run.routes.js'
 import { registerSpecs } from './modules/specs/spec.routes.js'
@@ -48,7 +51,12 @@ export interface AppDeps {
   /** The Node platform of the board's machine: `process.platform` unless a test injects one. */
   platform?: NodeJS.Platform
   bus?: Bus
-  gh?: Gh
+  /** The `gh` fallback: `GH_BIN` resolved unless a test injects one, or null for none. */
+  gh?: Gh | null
+  /** git's credential for github.com: real git unless a test injects a lookup. */
+  credential?: CredentialLookup
+  /** How GitHub's REST API is reached: `fetch` unless a test injects one. */
+  githubFetch?: GithubClientOptions['fetch']
 }
 
 declare module 'fastify' {
@@ -63,7 +71,7 @@ declare module 'fastify' {
     paths: PathRules
     platform: NodeJS.Platform
     bus: Bus
-    gh: Gh
+    github: Github
   }
 }
 
@@ -105,17 +113,22 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   app.decorate('lookup', deps.lookup ?? createLookup())
   app.decorate('paths', deps.paths ?? realPathRules)
   app.decorate('platform', deps.platform ?? process.platform)
-  // One gh for every call: the poller, a pull request opened, a merge or close pressed.
+  // One way to GitHub for every call: the poller, Files changed, a merge or close pressed.
   app.decorate(
-    'gh',
-    deps.gh ??
-      makeGh(
-        resolveGhBin(deps.config.ghBin, {
-          platform: process.platform,
-          env: process.env,
-          warn: (line) => app.log.warn(line),
-        }),
-      ),
+    'github',
+    createGithub({
+      db: deps.db,
+      authMode: deps.config.authMode,
+      secretsKey: deps.config.secretsKey,
+      client: createGithubClient({
+        ...(deps.config.githubApiUrl === undefined ? {} : { baseUrl: deps.config.githubApiUrl }),
+        ...(deps.githubFetch === undefined ? {} : { fetch: deps.githubFetch }),
+        warn: (line) => app.log.warn(line),
+      }),
+      credential: deps.credential ?? gitCredentialLookup(),
+      gh: deps.gh === undefined ? ghFallback(deps.config.ghBin, app) : deps.gh,
+      log: app.log,
+    }),
   )
 
   // In `local` mode no sign-in is not no protection: any page open in the owner's browser can reach 127.0.0.1.
@@ -149,6 +162,15 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   await registerSpa(app)
   return app
+}
+
+function ghFallback(ghBin: string, app: { log: { warn(line: string): void } }): Gh | null {
+  const { bin, found } = resolveGhBin(ghBin, {
+    platform: process.platform,
+    env: process.env,
+    warn: (line) => app.log.warn(line),
+  })
+  return found ? makeGh(bin) : null
 }
 
 /**

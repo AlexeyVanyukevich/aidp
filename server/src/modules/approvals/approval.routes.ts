@@ -29,7 +29,7 @@ export function registerApprovals(instance: FastifyInstance): void {
   const app = instance.withTypeProvider<TypeBoxTypeProvider>()
   const service = new ApprovalService(app.db, app.clock)
   const helps = new HelpService(app.db, app.bus, app.clock)
-  const actions = new HelpActionsService(app.db, app.gh, app.clock)
+  const actions = new HelpActionsService(app.db, app.github, app.clock)
 
   app.get('/api/tasks/:id/approvals', { schema: { params: TaskParams } }, async (request) =>
     service.forTask(request.params.id),

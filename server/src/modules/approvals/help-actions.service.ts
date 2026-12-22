@@ -1,10 +1,10 @@
 import type { Kysely, Transaction } from 'kysely'
 import type { Database } from '../../db/schema.js'
-import { AppError, ConflictError, NotFoundError } from '../../shared/errors.js'
+import { ConflictError, NotFoundError } from '../../shared/errors.js'
 import { publish } from '../../shared/bus.js'
 import type { HelpResult, HelpSubject } from '../../shared/vocabulary.js'
 import { sameTitle } from '../proposals/proposal.rules.js'
-import type { Gh } from '../runs/pr-poller.js'
+import type { Github } from '../github/resolver.js'
 import { planToKeepFor } from '../tasks/plan-history.queries.js'
 import { memberRole } from '../auth/access.js'
 import { NO_REQUESTER, type Requester } from '../auth/requester.js'
@@ -169,31 +169,16 @@ async function taskHead(db: Db, taskId: string) {
   return { projectId: row.projectId, ownKey: row.key, taskKey: `${row.key}-${row.number}` }
 }
 
-/** `gh` ran and failed: its reason travels in `details`, never in the message. */
-export class GhFailedError extends AppError {
-  readonly statusCode = 502
-  readonly code = 'gh_failed'
-}
-
 /** What the owner's presses on a review's result do: file a finding, merge, close and re-run. */
 export class HelpActionsService {
   private readonly tasks: TaskRepository
 
   constructor(
     private readonly db: Kysely<Database>,
-    private readonly gh: Gh,
+    private readonly github: Github,
     private readonly clock: () => Date,
   ) {
     this.tasks = new TaskRepository(db)
-  }
-
-  private async runGh(args: string[]): Promise<void> {
-    const out = await this.gh(args)
-    if (out.code !== 0)
-      throw new GhFailedError('gh failed', {
-        stderr: out.stderr.trim(),
-        command: args.slice(0, 2).join(' '),
-      })
   }
 
   /**
@@ -204,7 +189,7 @@ export class HelpActionsService {
     const task = await this.db
       .selectFrom('tasks')
       .innerJoin('projects', 'projects.id', 'tasks.project_id')
-      .select(['tasks.state', 'projects.github_repo'])
+      .select(['tasks.state', 'projects.id as projectId'])
       .where('tasks.id', '=', taskId)
       .executeTakeFirst()
     if (task === undefined) throw new NotFoundError('No such task')
@@ -245,7 +230,7 @@ export class HelpActionsService {
       .where('id', '=', prRunId)
       .executeTakeFirst()
     if (run?.pr_number === null || run === undefined) return refuse('The run has no pull request')
-    return { result, prRunId, prNumber: run.pr_number, repo: task.github_repo, help: newest }
+    return { result, prRunId, prNumber: run.pr_number, projectId: task.projectId, help: newest }
   }
 
   /** Moves the card from Review to Done; a card the poller already moved for the run counts. */
@@ -267,17 +252,8 @@ export class HelpActionsService {
     taskId: string,
     review: Awaited<ReturnType<HelpActionsService['pullRequestReview']>>,
   ): Promise<void> {
-    await this.runGh([
-      'pr',
-      'merge',
-      String(review.prNumber),
-      '--repo',
-      review.repo,
-      '--rebase',
-      '--delete-branch',
-      '--match-head-commit',
-      review.result.commit as string,
-    ])
+    const pulls = await this.github.forProject(review.projectId)
+    await pulls.merge(review.prNumber, review.result.commit as string)
     await this.moveToDone(taskId)
   }
 
@@ -339,7 +315,8 @@ export class HelpActionsService {
       throw new ConflictError('This review does not offer a re-run', { reason: 'not_offered' })
     if (step === 'rerun_keep' && (await planToKeepFor(this.db, taskId)) === undefined)
       throw new ConflictError('This task has no accepted plan to keep', { reason: 'no_plan' })
-    await this.runGh(['pr', 'close', String(review.prNumber), '--repo', review.repo])
+    const pulls = await this.github.forProject(review.projectId)
+    await pulls.close(review.prNumber)
     const now = this.clock()
     await this.db.transaction().execute(async (trx) => {
       const task = await trx
@@ -348,7 +325,7 @@ export class HelpActionsService {
         .where('id', '=', taskId)
         .forUpdate()
         .executeTakeFirstOrThrow()
-      // The poller may have moved the card to Failed for this run since gh closed the pull request.
+      // The poller may have moved the card to Failed for this run since the pull request closed.
       if (task.state === 'review') {
         await moveTask(trx, taskId, 'close_pr')
         await trx

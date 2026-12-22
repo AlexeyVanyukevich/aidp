@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
-import { closeTestDb, getTestDb, resetDb } from './helpers.js'
+import { closeTestDb, getTestDb, githubOf, resetDb } from './helpers.js'
 import { seedQueuedRun } from './fixtures.js'
 import { moveTask } from '../../src/modules/tasks/task.moves.js'
 import { PrPoller, type Gh } from '../../src/modules/runs/pr-poller.js'
@@ -73,8 +73,24 @@ describe('PrPoller', () => {
       calls.push(args)
       return { code: 0, stdout: JSON.stringify({ state: prState }), stderr: '' }
     }
-    await new PrPoller(getTestDb(), gh, quiet).tick()
+    await new PrPoller(getTestDb(), githubOf(gh), quiet).tick()
     expect(calls).toEqual([['pr', 'view', '7', '--repo', 'owner/pay', '--json', 'state']])
+    expect(await state(taskId)).toBe(expected)
+  })
+
+  it.each([
+    [{ state: 'closed', merged: true }, 'done'],
+    [{ state: 'closed', merged: false }, 'failed'],
+    [{ state: 'open', merged: false }, 'review'],
+  ])('reads %o through the API and moves the card to %s', async (pull, expected) => {
+    const { taskId } = await inReview(7)
+    const urls: string[] = []
+    const github = githubOf(null, async (url) => {
+      urls.push(url)
+      return new Response(JSON.stringify({ ...pull, head: { ref: 'b' } }))
+    })
+    await new PrPoller(getTestDb(), github, quiet).tick()
+    expect(urls).toEqual(['http://github.invalid/repos/owner/pay/pulls/7'])
     expect(await state(taskId)).toBe(expected)
   })
 
@@ -82,7 +98,9 @@ describe('PrPoller', () => {
     const { taskId } = await inReview(7)
     const warnings: string[] = []
     const gh: Gh = async () => ({ code: 1, stdout: '', stderr: 'HTTP 502' })
-    await new PrPoller(getTestDb(), gh, { warn: (_obj, msg) => warnings.push(msg) }).tick()
+    await new PrPoller(getTestDb(), githubOf(gh), {
+      warn: (_obj, msg) => warnings.push(msg),
+    }).tick()
     expect(await state(taskId)).toBe('review')
     expect(warnings).toEqual(['could not read a pull request'])
   })
@@ -95,7 +113,7 @@ describe('PrPoller and each card’s latest delivery run', () => {
     const { taskId } = await inReview(7)
     await laterRun(taskId, 'delivery')
     const calls: string[][] = []
-    await new PrPoller(getTestDb(), answering('CLOSED', calls), quiet).tick()
+    await new PrPoller(getTestDb(), githubOf(answering('CLOSED', calls)), quiet).tick()
     expect(calls).toEqual([])
     expect(await state(taskId)).toBe('review')
   })
@@ -106,7 +124,7 @@ describe('PrPoller and each card’s latest delivery run', () => {
       const { taskId } = await inReview(7)
       await laterRun(taskId, kind)
       const calls: string[][] = []
-      await new PrPoller(getTestDb(), answering('MERGED', calls), quiet).tick()
+      await new PrPoller(getTestDb(), githubOf(answering('MERGED', calls)), quiet).tick()
       expect(calls).toEqual([['pr', 'view', '7', '--repo', 'owner/pay', '--json', 'state']])
       expect(await state(taskId)).toBe('done')
     },
@@ -146,7 +164,7 @@ describe('PrPoller under a concurrent move', () => {
       stdout: JSON.stringify({ state: 'MERGED' }),
       stderr: '',
     })
-    const poller = new PrPoller(getTestDb(), gh, {
+    const poller = new PrPoller(getTestDb(), githubOf(gh), {
       warn: (obj, msg) => warnings.push({ obj: obj as Record<string, unknown>, msg }),
     })
 

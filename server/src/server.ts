@@ -24,7 +24,7 @@ try {
 }
 const app = await buildApp({ config, db })
 onPoolError = (error) => app.log.warn({ err: error }, 'the database ended a pooled connection')
-const poller = new PrPoller(db, app.gh, app.log)
+const poller = new PrPoller(db, app.github, app.log)
 poller.start(config.prPollMs)
 app.addHook('onClose', async () => poller.stop())
 const sweeper = new Sweeper(db, () => new Date(), config.sweepMs, app.log, {

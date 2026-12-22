@@ -6,6 +6,9 @@ import { sql, type Kysely } from 'kysely'
 import { buildApp, type AppDeps } from '../../src/app.js'
 import type { Config } from '../../src/config.js'
 import { createDb } from '../../src/db/client.js'
+import { createGithubClient, type GithubClientOptions } from '../../src/modules/github/client.js'
+import { createGithub, type Github } from '../../src/modules/github/resolver.js'
+import type { Gh } from '../../src/modules/runs/pr-poller.js'
 import type { Database } from '../../src/db/schema.js'
 import type { PathRules } from '../../src/modules/projects/repo-path.js'
 import { hashPassword } from '../../src/shared/password.js'
@@ -40,6 +43,24 @@ export async function resetDb(): Promise<void> {
   await sql`delete from users where not is_builtin`.execute(getTestDb())
 }
 
+/** A name that never resolves: a test that reaches GitHub injects its own `githubFetch`. */
+export const FAKE_GITHUB_URL = 'http://github.invalid'
+
+/** The board's way to GitHub over the test database, with no credential on the machine. */
+export function githubOf(gh: Gh | null, fetch?: GithubClientOptions['fetch']): Github {
+  return createGithub({
+    db: getTestDb(),
+    authMode: 'local',
+    client: createGithubClient({
+      baseUrl: FAKE_GITHUB_URL,
+      ...(fetch === undefined ? {} : { fetch }),
+    }),
+    credential: async () => (fetch === undefined ? null : 'ghp_test_token'),
+    gh,
+    log: { warn: () => undefined },
+  })
+}
+
 export const TEST_RUNNER_KEY = 'r'.repeat(40)
 
 export function testConfig(overrides: Partial<Config> = {}): Config {
@@ -55,6 +76,7 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     sweepMs: 60_000,
     ghBin: 'gh',
     authMode: 'local',
+    githubApiUrl: FAKE_GITHUB_URL,
     home: join(tmpdir(), 'aidp-test-home'),
     cloneBase: 'https://github.com',
     ...overrides,
@@ -75,6 +97,9 @@ export async function buildTestApp(
     config: testConfig(config),
     db: getTestDb(),
     paths: ANY_FOLDER,
+    // Never the machine's own git credential or gh login.
+    credential: async () => null,
+    gh: null,
     ...rest,
   })
   extend?.(app)

@@ -1,7 +1,7 @@
 import type { Kysely, Transaction } from 'kysely'
 import type { Database, ProjectCommands, StartOutcome } from '../../db/schema.js'
 import { publish } from '../../shared/bus.js'
-import type { Gh } from '../runs/pr-poller.js'
+import type { Github } from '../github/resolver.js'
 import { parseProjectCommands } from '../specs/project-commands.js'
 import { settingsOf } from './start.service.js'
 
@@ -20,35 +20,25 @@ const latestDeliveryRun = (db: Kysely<Database> | Transaction<Database>, taskId:
     .executeTakeFirst()
 
 /**
- * Reads the pull request once, outside any transaction. Never throws for `gh`: a read that
- * fails, or no `gh` at all, is `unreadable`.
+ * Reads the pull request once, outside any transaction. Never throws for GitHub: a read that
+ * fails, or nothing to read with, is `unreadable`.
  */
 export async function readPullRequest(
   db: Kysely<Database>,
-  gh: Gh,
+  github: Github,
   taskId: string,
 ): Promise<PullRequestReading> {
   const run = await latestDeliveryRun(db, taskId)
   if (run === undefined || run.pr_number === null) return 'no_pr'
-  const { github_repo } = await db
+  const { id: projectId } = await db
     .selectFrom('tasks')
     .innerJoin('projects', 'projects.id', 'tasks.project_id')
-    .select('projects.github_repo')
+    .select('projects.id')
     .where('tasks.id', '=', taskId)
     .executeTakeFirstOrThrow()
   try {
-    const result = await gh([
-      'pr',
-      'view',
-      String(run.pr_number),
-      '--repo',
-      github_repo,
-      '--json',
-      'state',
-    ])
-    if (result.code !== 0) return 'unreadable'
-    const { state } = JSON.parse(result.stdout) as { state: string }
-    return state === 'MERGED' ? 'merged' : 'not_merged'
+    const pulls = await github.forProject(projectId)
+    return (await pulls.state(run.pr_number)) === 'MERGED' ? 'merged' : 'not_merged'
   } catch {
     return 'unreadable'
   }

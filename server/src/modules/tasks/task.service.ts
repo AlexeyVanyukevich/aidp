@@ -8,7 +8,7 @@ import type { CostService } from '../costs/cost.service.js'
 import type { ProjectRepository, ProjectView } from '../projects/project.repository.js'
 import type { RunRepository } from '../runs/run.repository.js'
 import { readPullRequest, settleStartResult } from '../projects/start-result.js'
-import type { Gh } from '../runs/pr-poller.js'
+import type { Github } from '../github/resolver.js'
 import { moveTask } from './task.moves.js'
 import { renumber } from './task.reorder.js'
 import type { TaskCard, TaskRepository, TaskView } from './task.repository.js'
@@ -25,7 +25,7 @@ export class TaskService {
     private readonly costs: CostService,
     /** The Node platform of the machine the board runs on. */
     private readonly platform: NodeJS.Platform,
-    private readonly gh: Gh,
+    private readonly github: Github,
   ) {}
 
   /**
@@ -36,7 +36,7 @@ export class TaskService {
   private async markDone(task: { id: string; state: TaskState; start: boolean }): Promise<void> {
     const dragged = task.state === 'review'
     const reading =
-      dragged && task.start ? await readPullRequest(this.db, this.gh, task.id) : undefined
+      dragged && task.start ? await readPullRequest(this.db, this.github, task.id) : undefined
     await this.db.transaction().execute(async (trx) => {
       if (reading !== undefined) {
         const { state } = await trx
