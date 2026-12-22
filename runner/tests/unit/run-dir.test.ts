@@ -1,9 +1,17 @@
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  ABSENT,
   addUndone,
+  changedExcluded,
+  growIgnored,
+  readFingerprints,
+  readIgnored,
+  writeExcluded,
+  writeIgnored,
   clearMark,
   clearUndone,
   readUndone,
@@ -264,5 +272,73 @@ describe('undone-paths.json', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('excluded-fingerprints.json and ignored-paths.json', () => {
+  const sha = (text: string) => createHash('sha256').update(text).digest('hex')
+  const made = () => {
+    const dir = mkdtempSync(join(tmpdir(), 'run-dir-'))
+    const worktree = mkdtempSync(join(tmpdir(), 'wt-'))
+    return { dir, worktree }
+  }
+
+  it('AC2: writing the excluded paths with a worktree maps each to its SHA-256, or the marker', () => {
+    const { dir, worktree } = made()
+    writeFileSync(join(worktree, 'a.txt'), 'one')
+    writeExcluded(dir, ['a.txt', 'gone.txt'], worktree)
+    expect(readFingerprints(dir)).toEqual({ 'a.txt': sha('one'), 'gone.txt': ABSENT })
+    writeFileSync(join(worktree, 'a.txt'), 'two')
+    writeExcluded(dir, ['a.txt'], worktree)
+    expect(readFingerprints(dir)).toEqual({ 'a.txt': sha('two') })
+  })
+
+  interface ChangedRow {
+    name: string
+    fingerprints: Record<string, string> | null
+    files: Record<string, string>
+    changed: string[]
+  }
+  const CHANGED_ROWS: ChangedRow[] = [
+    {
+      name: 'same content',
+      fingerprints: { 'a.txt': sha('x') },
+      files: { 'a.txt': 'x' },
+      changed: [],
+    },
+    {
+      name: 'other content',
+      fingerprints: { 'a.txt': sha('x') },
+      files: { 'a.txt': 'y' },
+      changed: ['a.txt'],
+    },
+    { name: 'now absent', fingerprints: { 'a.txt': sha('x') }, files: {}, changed: ['a.txt'] },
+    { name: 'absent as recorded', fingerprints: { 'a.txt': ABSENT }, files: {}, changed: [] },
+    {
+      name: 'now present',
+      fingerprints: { 'a.txt': ABSENT },
+      files: { 'a.txt': 'x' },
+      changed: ['a.txt'],
+    },
+    { name: 'no fingerprint for the path', fingerprints: {}, files: { 'a.txt': 'x' }, changed: [] },
+    { name: 'no fingerprint file', fingerprints: null, files: { 'a.txt': 'x' }, changed: [] },
+  ]
+  it.each(CHANGED_ROWS)('AC3, AC11: changedExcluded: $name', (row) => {
+    const { dir, worktree } = made()
+    writeFileSync(join(dir, 'excluded-paths.json'), '["a.txt"]')
+    if (row.fingerprints !== null)
+      writeFileSync(join(dir, 'excluded-fingerprints.json'), JSON.stringify(row.fingerprints))
+    for (const [p, t] of Object.entries(row.files)) writeFileSync(join(worktree, p), t)
+    expect(changedExcluded(dir, worktree)).toEqual(row.changed)
+  })
+
+  it('AC4, AC11: ignored-paths.json is missing until written, and grows only once it exists', () => {
+    const { dir } = made()
+    expect(readIgnored(dir)).toBeNull()
+    growIgnored(dir, ['x/'])
+    expect(readIgnored(dir)).toBeNull()
+    writeIgnored(dir, ['b/', 'a'])
+    growIgnored(dir, ['a', 'c'])
+    expect(readIgnored(dir)).toEqual(['a', 'b/', 'c'])
   })
 })
