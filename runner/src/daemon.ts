@@ -609,6 +609,7 @@ export function ghForRunner(
 export async function main(): Promise<void> {
   let config: RunnerConfig
   let ghLine: string | null
+  let untestedLine: string | undefined
   try {
     const loaded = loadRunnerConfig(process.env)
     const where = { platform: process.platform, env: process.env }
@@ -622,13 +623,16 @@ export async function main(): Promise<void> {
       ghBin: gh.bin,
       projectShell: projectShell(where),
     }
-    await checkClaudeVersion(config.claudeBin)
+    untestedLine = await checkClaudeVersion(config.claudeBin, {
+      allowUntested: config.allowUntested,
+    })
   } catch (error) {
     if (!(error instanceof ConfigurationError)) throw error
     console.error(`board-cli: ${error.message}`)
     process.exit(1)
   }
   if (ghLine !== null) console.log(ghLine)
+  if (untestedLine !== undefined) console.log(`board-cli: ${untestedLine}`)
   const stop = new AbortController()
   const unwatch = watchStop({ platform: process.platform, home: config.home, controller: stop })
   console.log(`board-cli: runner ${config.runnerId} claiming from ${config.boardUrl}`)

@@ -195,6 +195,7 @@ function setUp(options: Options = {}) {
     contextCeilingTokens: 150_000,
     runSlots: 1,
     boardProjectKey: 'PAY',
+    allowUntested: false,
   }
   const deps = (): RunDeps => ({
     api,

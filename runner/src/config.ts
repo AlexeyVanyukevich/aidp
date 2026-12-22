@@ -35,6 +35,8 @@ export interface RunnerConfig {
   runSlots: number
   /** The key of the board's own project; a run on any other project is a managed project's. */
   boardProjectKey: string
+  /** `CLAUDE_ALLOW_UNTESTED=true`: the runner starts and runs with a Claude Code newer than the tested series. */
+  allowUntested: boolean
 }
 
 /**
@@ -50,6 +52,13 @@ function positiveInt(env: NodeJS.ProcessEnv, key: string, fallback: number): num
   if (!Number.isInteger(value) || value <= 0)
     throw new ConfigurationError(`Invalid configuration: ${key} must be a positive integer`)
   return value
+}
+
+function allowUntested(env: NodeJS.ProcessEnv): boolean {
+  const raw = env.CLAUDE_ALLOW_UNTESTED?.trim()
+  if (raw === undefined || raw === '' || raw === 'false') return false
+  if (raw === 'true') return true
+  throw new ConfigurationError('Invalid configuration: CLAUDE_ALLOW_UNTESTED must be true or false')
 }
 
 export function loadRunnerConfig(env: NodeJS.ProcessEnv): RunnerConfig {
@@ -73,5 +82,6 @@ export function loadRunnerConfig(env: NodeJS.ProcessEnv): RunnerConfig {
     contextCeilingTokens: positiveInt(env, 'CONTEXT_CEILING_TOKENS', 150_000),
     runSlots: positiveInt(env, 'RUN_SLOTS', 1),
     boardProjectKey: env.BOARD_PROJECT_KEY?.trim() || 'AIDP',
+    allowUntested: allowUntested(env),
   }
 }

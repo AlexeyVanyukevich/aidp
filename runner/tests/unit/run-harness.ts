@@ -669,6 +669,7 @@ export function harness(script: Script) {
       contextCeilingTokens: 150_000,
       runSlots: 1,
       boardProjectKey: script.boardProjectKey ?? 'PAY',
+      allowUntested: false,
     },
     pauseRequested: () => pauseNow,
     runnerCode: 'start-code',
