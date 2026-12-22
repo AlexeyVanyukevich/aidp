@@ -2,6 +2,8 @@ import { mkdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { absolutePath, canonicalPath, foldsCase, type PathDisk } from '@board/platform'
 import type { Exec } from './exec.js'
+import { createGithubApi, type GithubApiOptions } from './github-api.js'
+import { gitCredentialLookup, githubSource, type CredentialLookup } from './git-token.js'
 
 export class GitError extends Error {
   constructor(
@@ -20,6 +22,13 @@ const GH_COMMANDS: readonly string[] = ['pr view', 'pr list', 'pr create', 'pr e
 
 const VERIFY_DIFF_FLAGS = ['--no-color', '--no-ext-diff', '--no-textconv', '--find-renames']
 
+/** How pull requests are reached without `gh`; the real machine's unless a test injects it. */
+export interface GithubAccess extends GithubApiOptions {
+  /** Where `BOARD_GITHUB_TOKEN` is read. */
+  env?: NodeJS.ProcessEnv
+  credential?: CredentialLookup
+}
+
 export class Git {
   /**
    * The last step queued on each repository. The daemon's two lanes share one `Git`, and a
@@ -30,7 +39,7 @@ export class Git {
 
   constructor(
     private readonly exec: Exec,
-    /** The GitHub CLI, or null on a runner without one: it then opens no pull requests. */
+    /** The GitHub CLI, the fallback when there is no token, or null on a runner without one. */
     private readonly ghBin: string | null,
     /** The disk repository paths are judged on; this machine's unless a test injects one. */
     private readonly disk: PathDisk = {
@@ -41,7 +50,16 @@ export class Git {
     private readonly cloneBase: string = (
       process.env.GIT_CLONE_BASE?.trim() || 'https://github.com'
     ).replace(/\/+$/, ''),
-  ) {}
+    access: GithubAccess = {},
+  ) {
+    this.env = access.env ?? process.env
+    this.credential = access.credential ?? gitCredentialLookup({ env: this.env })
+    this.github = createGithubApi(access)
+  }
+
+  private readonly env: NodeJS.ProcessEnv
+  private readonly credential: CredentialLookup
+  private readonly github: ReturnType<typeof createGithubApi>
 
   /**
    * One key for every spelling of a repository: Git Bash's read first, made absolute, then its
@@ -79,18 +97,33 @@ export class Git {
     })
   }
 
-  /** Whether this runner has the GitHub CLI, and so opens, reads and edits pull requests. */
-  get opensPullRequests(): boolean {
-    return this.ghBin !== null
+  private source(githubRepo: string) {
+    return githubSource(githubRepo, {
+      env: this.env,
+      credential: this.credential,
+      gh: this.ghBin,
+    })
   }
 
-  /** A `gh` step; without the GitHub CLI, a GitError that starts nothing (AIDP-298). */
-  private gh(args: string[], options: { cwd?: string; input?: string } = {}): Promise<string> {
-    if (this.ghBin === null)
-      return Promise.reject(
-        new GitError(`gh ${args.join(' ')}`, 'gh is not installed on this runner'),
-      )
-    return this.run(this.ghBin, args, options)
+  /** Whether there is a token or a `gh` to open, read and edit this repository's pull requests. */
+  async opensPullRequests(githubRepo: string): Promise<boolean> {
+    return (await this.source(githubRepo)) !== null
+  }
+
+  /** A pull-request step: over the REST API with a token, else `gh`, else a GitError. */
+  private async pullRequest<T>(
+    githubRepo: string,
+    command: string,
+    api: (token: string) => Promise<T>,
+    cli: (
+      run: (args: string[], options: { cwd: string; input?: string }) => Promise<string>,
+    ) => Promise<T>,
+  ): Promise<T> {
+    const from = await this.source(githubRepo)
+    if (from === null)
+      throw new GitError(`gh ${command}`, 'no GitHub token and no gh on this runner')
+    if ('token' in from) return api(from.token)
+    return cli((args, options) => this.run(from.gh, args, options))
   }
 
   /** Runs `step` once every step queued before it on `repo` has settled, whatever its outcome. */
@@ -554,51 +587,75 @@ export class Git {
   }
 
   /** The state of a pull request on GitHub: OPEN, MERGED or CLOSED. */
-  async prState(dir: string, pr: { githubRepo: string; number: number }): Promise<string> {
-    const out = await this.gh(
-      ['pr', 'view', String(pr.number), '--repo', pr.githubRepo, '--json', 'state'],
-      { cwd: dir },
+  prState(dir: string, pr: { githubRepo: string; number: number }): Promise<string> {
+    return this.pullRequest(
+      pr.githubRepo,
+      'pr view',
+      (token) => this.github.state(token, pr.githubRepo, pr.number),
+      async (gh) => {
+        const out = await gh(
+          ['pr', 'view', String(pr.number), '--repo', pr.githubRepo, '--json', 'state'],
+          { cwd: dir },
+        )
+        return (JSON.parse(out) as { state: string }).state
+      },
     )
-    return (JSON.parse(out) as { state: string }).state
   }
 
   /** Rewrites the body of a pull request. */
-  async editPrBody(
-    dir: string,
-    pr: { githubRepo: string; number: number; body: string },
-  ): Promise<void> {
-    await this.gh(['pr', 'edit', String(pr.number), '--repo', pr.githubRepo, '--body-file', '-'], {
-      cwd: dir,
-      input: pr.body,
-    })
+  editPrBody(dir: string, pr: { githubRepo: string; number: number; body: string }): Promise<void> {
+    return this.pullRequest(
+      pr.githubRepo,
+      'pr edit',
+      (token) => this.github.editBody(token, pr.githubRepo, pr.number, pr.body),
+      async (gh) => {
+        await gh(['pr', 'edit', String(pr.number), '--repo', pr.githubRepo, '--body-file', '-'], {
+          cwd: dir,
+          input: pr.body,
+        })
+      },
+    )
   }
 
-  async createPr(
+  createPr(
     dir: string,
     pr: { githubRepo: string; base: string; branch: string; title: string; body: string },
   ): Promise<{ number: number; url: string }> {
-    const out = await this.gh(
-      [
-        'pr',
-        'create',
-        '--repo',
-        pr.githubRepo,
-        '--base',
-        pr.base,
-        '--head',
-        pr.branch,
-        '--title',
-        pr.title,
-        '--body-file',
-        '-',
-      ],
-      { cwd: dir, input: pr.body },
+    return this.pullRequest(
+      pr.githubRepo,
+      'pr create',
+      (token) =>
+        this.github.create(token, pr.githubRepo, {
+          title: pr.title,
+          head: pr.branch,
+          base: pr.base,
+          body: pr.body,
+        }),
+      async (gh) => {
+        const out = await gh(
+          [
+            'pr',
+            'create',
+            '--repo',
+            pr.githubRepo,
+            '--base',
+            pr.base,
+            '--head',
+            pr.branch,
+            '--title',
+            pr.title,
+            '--body-file',
+            '-',
+          ],
+          { cwd: dir, input: pr.body },
+        )
+        const url = out.trim().split('\n').at(-1) ?? ''
+        const match = /\/pull\/(\d+)$/.exec(url)
+        if (match?.[1] === undefined)
+          throw new GitError('gh pr create', `no pull request URL in: ${out.trim()}`)
+        return { number: Number(match[1]), url }
+      },
     )
-    const url = out.trim().split('\n').at(-1) ?? ''
-    const match = /\/pull\/(\d+)$/.exec(url)
-    if (match?.[1] === undefined)
-      throw new GitError('gh pr create', `no pull request URL in: ${out.trim()}`)
-    return { number: Number(match[1]), url }
   }
 
   async head(dir: string): Promise<string> {
@@ -614,28 +671,35 @@ export class Git {
     await this.exclusive(repo, () => this.run('git', ['-C', repo, 'branch', '-D', branch]))
   }
 
-  /** The open pull request for `branch`, if a run that stopped after `gh pr create` left one. */
-  async findPr(
+  /** The open pull request for `branch`, if a run that stopped after opening one left it. */
+  findPr(
     dir: string,
     pr: { githubRepo: string; branch: string },
   ): Promise<{ number: number; url: string } | null> {
-    const out = await this.gh(
-      [
-        'pr',
-        'list',
-        '--repo',
-        pr.githubRepo,
-        '--head',
-        pr.branch,
-        '--state',
-        'open',
-        '--json',
-        'number,url',
-      ],
-      { cwd: dir },
+    return this.pullRequest(
+      pr.githubRepo,
+      'pr list',
+      (token) => this.github.findOpen(token, pr.githubRepo, pr.branch),
+      async (gh) => {
+        const out = await gh(
+          [
+            'pr',
+            'list',
+            '--repo',
+            pr.githubRepo,
+            '--head',
+            pr.branch,
+            '--state',
+            'open',
+            '--json',
+            'number,url',
+          ],
+          { cwd: dir },
+        )
+        const [open] = JSON.parse(out) as { number: number; url: string }[]
+        return open ?? null
+      },
     )
-    const [open] = JSON.parse(out) as { number: number; url: string }[]
-    return open ?? null
   }
 
   async removeWorktree(repo: string, dir: string): Promise<void> {

@@ -113,7 +113,7 @@ const CHANGE_COMMAND =
 
 /** Why a continuing run blocks on a runner without the GitHub CLI, and the two ways on. */
 const NO_GH =
-  'the GitHub CLI is not installed on this runner, and a continuing run needs it to check its pull request: install gh, then Resume; or Cancel, which returns the card to Review'
+  'this runner has no GitHub token and no gh, and a continuing run needs one to check its pull request: give git a github.com credential or set BOARD_GITHUB_TOKEN, or install gh, then Resume; or Cancel, which returns the card to Review'
 /** Only a failed Verify on attempt 3 may start attempt 4, and only after a Build the runner started. */
 const RUNNER_CAUSES: readonly string[] = [
   'test_command',
@@ -735,7 +735,8 @@ export async function carryOut(
    */
   const notOpen = async () => {
     if (continuing === null) return null
-    if (!deps.git.opensPullRequests) throw new GitError('gh pr view', NO_GH)
+    if (!(await deps.git.opensPullRequests(project.github_repo)))
+      throw new GitError('gh pr view', NO_GH)
     const state = await deps.git.prState(project.repo_path, {
       githubRepo: project.github_repo,
       number: continuing.pr_number,
@@ -1268,9 +1269,9 @@ export async function carryOut(
         }
         case 'pr': {
           await steps.checkpoint()
-          // Without the GitHub CLI the pushed branch is the run's end: no pull request is looked
-          // for or opened. A continuing run needs its pull request, and blocks (AIDP-298).
-          if (!deps.git.opensPullRequests) {
+          // With neither a token nor gh the pushed branch is the run's end: no pull request is
+          // looked for or opened. A continuing run needs its pull request, and blocks.
+          if (!(await deps.git.opensPullRequests(project.github_repo))) {
             if (continuing !== null) throw new GitError('gh pr edit', NO_GH)
             return { outcome: 'review' as const, extra: {} }
           }

@@ -39,8 +39,8 @@ describe('Git.run on the gh binary', () => {
   })
 })
 
-// A runner without the GitHub CLI has no gh to start (AIDP-298): each pull-request step is a
-// GitError naming that, and nothing is started.
+// A runner with no token and no GitHub CLI has nothing to reach GitHub with: each pull-request
+// step is a GitError naming that, and nothing is started.
 describe('a Git without gh', () => {
   const PR = { githubRepo: 'o/p', number: 7 }
   const STEPS: [string, (git: Git) => Promise<unknown>][] = [
@@ -60,13 +60,14 @@ describe('a Git without gh', () => {
     ['findPr', (git) => git.findPr('/wt', { githubRepo: 'o/p', branch: 'b' })],
   ]
 
-  it('opens no pull requests', () => {
-    expect(new Git(async () => ({ code: 0, stdout: '', stderr: '' }), null).opensPullRequests).toBe(
-      false,
-    )
-    expect(new Git(async () => ({ code: 0, stdout: '', stderr: '' }), 'gh').opensPullRequests).toBe(
-      true,
-    )
+  // No token either: neither the machine's environment nor its git credential is read.
+  const NONE = { env: {}, credential: async () => null }
+  const without = (exec: Exec, gh: string | null) => new Git(exec, gh, undefined, undefined, NONE)
+
+  it('opens no pull requests', async () => {
+    const exec: Exec = async () => ({ code: 0, stdout: '', stderr: '' })
+    expect(await without(exec, null).opensPullRequests('o/p')).toBe(false)
+    expect(await without(exec, 'gh').opensPullRequests('o/p')).toBe(true)
   })
 
   it.each(STEPS)('refuses %s without starting anything', async (_name, step) => {
@@ -75,10 +76,10 @@ describe('a Git without gh', () => {
       calls.push(cmd)
       return { code: 0, stdout: '', stderr: '' }
     }
-    const error = await step(new Git(exec, null)).catch((e: unknown) => e)
+    const error = await step(without(exec, null)).catch((e: unknown) => e)
     expect(error).toBeInstanceOf(GitError)
     expect((error as GitError).command).toMatch(/^gh pr /)
-    expect((error as GitError).output).toBe('gh is not installed on this runner')
+    expect((error as GitError).output).toBe('no GitHub token and no gh on this runner')
     expect(calls).toEqual([])
   })
 })

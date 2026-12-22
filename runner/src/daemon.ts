@@ -19,6 +19,7 @@ import { carryHelp, carryIdeas, clearEndedHelps, HELP_SLOTS, helpLeftovers } fro
 import { rephraseDescription } from './rephrase.js'
 import { suggestTitle } from './titling.js'
 import { Git } from './git.js'
+import type { CredentialLookup } from './git-token.js'
 import { realKeepAwake, type KeepAwake } from './keep-awake.js'
 import { continuePhase, endPhase, restartPhase, rolloverPhase, startPhase } from './phases/phase.js'
 import { EventSink, dropSpooledRunEnds } from './sink.js'
@@ -78,6 +79,10 @@ export class Daemon {
     private readonly overrides: Partial<{
       api: BoardApi
       git: Git
+      /** git's credential for github.com: real git unless a test injects a lookup. */
+      credential: CredentialLookup
+      /** Where `BOARD_GITHUB_TOKEN` is read: the daemon's own environment unless given. */
+      env: NodeJS.ProcessEnv
       phases: Phases
       runTests: typeof runTestCommand
       checkCommand: CheckTestCommand
@@ -95,7 +100,13 @@ export class Daemon {
     this.startCode = this.fingerprint()
     this.handoffPath = overrides.handoffPath ?? join(config.home, 'handoff.json')
     this.api = overrides.api ?? new BoardApi(config.boardUrl, config.runnerKey)
-    this.git = overrides.git ?? new Git(realExec, config.ghBin)
+    this.git =
+      overrides.git ??
+      new Git(realExec, config.ghBin, undefined, undefined, {
+        ...(overrides.env === undefined ? {} : { env: overrides.env }),
+        ...(overrides.credential === undefined ? {} : { credential: overrides.credential }),
+        ...(config.githubApiUrl === undefined ? {} : { apiUrl: config.githubApiUrl }),
+      })
   }
 
   /**
@@ -590,7 +601,7 @@ export function ghForRunner(
     bin,
     line:
       bin === null
-        ? "board-cli: gh not found on the runner's PATH: delivery runs push their branch and open no pull request"
+        ? "board-cli: gh not found on the runner's PATH: pull requests need a github.com git credential or BOARD_GITHUB_TOKEN"
         : null,
   }
 }

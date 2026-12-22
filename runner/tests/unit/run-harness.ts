@@ -543,7 +543,7 @@ export function harness(script: Script) {
       if (what === 'fails') throw new GitError(`git push -u origin ${branch}`, 'rejected')
       gitCalls.push(`push ${branch}`)
     },
-    opensPullRequests: script.noGh !== true,
+    opensPullRequests: async () => script.noGh !== true,
     findPr: async () => {
       gitCalls.push('find pr')
       return script.prOpen === true

@@ -18,6 +18,7 @@ const ROWS: Row[] = [
   { key: 'HOME', removed: false },
   { key: 'SMOKE_REPO_PATH', removed: false },
   { key: 'GITHUB_TOKEN', removed: false },
+  { key: 'BOARD_GITHUB_TOKEN', removed: true },
   { key: 'DATABASE_URL_EXTRA', removed: false },
   { key: 'npm_config_registry', removed: true },
   { key: 'npm_package_json', removed: true },
