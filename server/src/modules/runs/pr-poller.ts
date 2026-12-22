@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import type { Kysely } from 'kysely'
 import type { Database } from '../../db/schema.js'
 import { ConflictError } from '../../shared/errors.js'
+import { GhFailedError, type Github } from '../github/resolver.js'
 import { settleStartResult } from '../projects/start-result.js'
 import { moveTask } from '../tasks/task.moves.js'
 
@@ -40,7 +41,7 @@ export class PrPoller {
 
   constructor(
     private readonly db: Kysely<Database>,
-    private readonly gh: Gh,
+    private readonly github: Github,
     private readonly log: { warn(obj: object, msg: string): void },
   ) {}
 
@@ -55,7 +56,7 @@ export class PrPoller {
         'projects.key as projectKey',
         'runs.id as runId',
         'runs.pr_number',
-        'projects.github_repo',
+        'projects.id as projectId',
       ])
       .where('tasks.state', '=', 'review')
       // Each card's latest delivery run, whether or not it opened a pull request: an older run's
@@ -67,23 +68,18 @@ export class PrPoller {
       .execute()
     for (const row of rows) {
       if (row.pr_number === null) continue
-      const result = await this.gh([
-        'pr',
-        'view',
-        String(row.pr_number),
-        '--repo',
-        row.github_repo,
-        '--json',
-        'state',
-      ])
-      if (result.code !== 0) {
+      let state
+      try {
+        const pulls = await this.github.forProject(row.projectId)
+        state = await pulls.state(row.pr_number)
+      } catch (error) {
+        if (!(error instanceof GhFailedError)) throw error
         this.log.warn(
-          { taskId: row.taskId, stderr: result.stderr },
+          { taskId: row.taskId, stderr: error.details?.stderr },
           'could not read a pull request',
         )
         continue
       }
-      const { state } = JSON.parse(result.stdout) as { state: string }
       const move = state === 'MERGED' ? 'merge' : state === 'CLOSED' ? 'close_pr' : undefined
       if (move === undefined) continue
       try {

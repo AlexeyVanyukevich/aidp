@@ -3,7 +3,16 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { ProjectCommands } from '../../src/db/schema.js'
 import { PrPoller, type Gh } from '../../src/modules/runs/pr-poller.js'
 import { GOOD_SPEC, seedQueuedRun } from './fixtures.js'
-import { buildTestApp, closeTestDb, getTestDb, resetDb, TEST_RUNNER_KEY } from './helpers.js'
+import {
+  buildTestApp,
+  closeTestDb,
+  getTestDb,
+  githubOf,
+  createUser,
+  signIn,
+  resetDb,
+  TEST_RUNNER_KEY,
+} from './helpers.js'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const answering = (state: string) => async () => ok(JSON.stringify({ state }))
@@ -256,7 +265,7 @@ const taskRow = (id: string) =>
     .where('id', '=', id)
     .executeTakeFirstOrThrow()
 
-const poll = () => new PrPoller(db(), gh, { warn: () => undefined }).tick()
+const poll = () => new PrPoller(db(), githubOf(gh), { warn: () => undefined }).tick()
 
 const BEFORE: ProjectCommands = { setup: 'npm ci', tests: [test_('tests', 'npm test', true)] }
 const SPEC: ProjectCommands = { setup: 'pnpm i', tests: [test_('unit', 'pnpm test', true)] }
@@ -446,6 +455,14 @@ describe('a merged Start task writes its commands (AC18)', () => {
   })
 })
 
+async function addOwnerOf(projectId: string): Promise<void> {
+  const user = await createUser('owner@example.com')
+  await db()
+    .insertInto('project_members')
+    .values({ project_id: projectId, user_id: user.id, role: 'owner' })
+    .execute()
+}
+
 const markDone = (taskId: string) =>
   app.inject({ method: 'PATCH', url: `/api/tasks/${taskId}`, payload: { state: 'done' } })
 
@@ -482,6 +499,28 @@ describe('a Start task marked done by hand (AC19)', () => {
     )
     expect((await taskRow(taskId)).start_result).toEqual({ outcome: row.outcome, ...SPEC })
     expect(await settingsNow(projectId)).toEqual(row.outcome === 'written' ? SPEC : BEFORE)
+  })
+
+  it('never uses the server’s gh on a hosted board with no saved token', async () => {
+    const hosted = await buildTestApp({ gh, config: { authMode: 'hosted' } })
+    try {
+      const { taskId, projectId } = await inReview(BEFORE, SPEC)
+      await addOwnerOf(projectId)
+      const cookie = await signIn(hosted, 'owner@example.com')
+
+      const response = await hosted.inject({
+        method: 'PATCH',
+        url: `/api/tasks/${taskId}`,
+        payload: { state: 'done' },
+        headers: { cookie },
+      })
+
+      expect(response.statusCode, response.body).toBe(200)
+      expect(ghCalls).toEqual([])
+      expect((await taskRow(taskId)).start_result).toEqual({ outcome: 'unreadable', ...SPEC })
+    } finally {
+      await hosted.close()
+    }
   })
 
   it('answers 200 and writes once when the poller moves the card during the read', async () => {

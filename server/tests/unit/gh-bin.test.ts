@@ -14,6 +14,8 @@ interface Row {
   files: string[]
   /** The program the server will start. */
   starts: string
+  /** Whether that program resolved. */
+  finds: boolean
   /** Text the one warning line holds, or null when there is none. */
   warns: string | null
 }
@@ -24,6 +26,7 @@ const ROWS: Row[] = [
     env: { PATH: 'C:\\Windows;C:\\Program Files\\GitHub CLI' },
     files: ['C:\\Program Files\\GitHub CLI\\gh.exe'],
     starts: 'C:\\Program Files\\GitHub CLI\\gh.exe',
+    finds: true,
     warns: null,
   },
   {
@@ -32,6 +35,7 @@ const ROWS: Row[] = [
     env: { PATH: '' },
     files: ['D:\\tools\\gh.exe'],
     starts: 'D:\\tools\\gh.exe',
+    finds: true,
     warns: null,
   },
   {
@@ -40,6 +44,7 @@ const ROWS: Row[] = [
     env: { PATH: '' },
     files: [],
     starts: 'D:\\nope\\gh.exe',
+    finds: false,
     warns: 'GH_BIN=D:\\nope\\gh.exe: does not exist',
   },
   {
@@ -48,12 +53,13 @@ const ROWS: Row[] = [
     env: { PATH: 'C:\\Windows' },
     files: [],
     starts: 'gh',
+    finds: false,
     warns: "not found on the server's PATH",
   },
 ]
 
 describe('resolveGhBin', () => {
-  it.each(ROWS)('$name', ({ bin, env, files, starts, warns }) => {
+  it.each(ROWS)('$name', ({ bin, env, files, starts, finds, warns }) => {
     const lines: string[] = []
     const found = resolveGhBin(bin, {
       platform: 'win32',
@@ -61,12 +67,13 @@ describe('resolveGhBin', () => {
       stat: disk(...files),
       warn: (line) => lines.push(line),
     })
-    expect(found).toBe(starts)
+    expect(found).toEqual({ bin: starts, found: finds })
     if (warns === null) expect(lines).toEqual([])
     else {
       expect(lines).toHaveLength(1)
       expect(lines[0]).toContain(warns)
       expect(lines[0]).not.toContain("runner's")
+      expect(lines[0]).not.toContain('cannot be read')
     }
   })
 })

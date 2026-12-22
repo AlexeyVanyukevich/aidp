@@ -40,6 +40,8 @@ export interface ProjectsTable {
   repo_path: string
   repo_kept: Generated<boolean>
   github_repo: string
+  /** The project's GitHub token, encrypted; never read into a view. */
+  github_token_enc: Generated<string | null>
   base_branch: string
   setup_command: string | null
   batch_suggest: Generated<BatchSuggest>

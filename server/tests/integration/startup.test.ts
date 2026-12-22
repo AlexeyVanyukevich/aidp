@@ -121,6 +121,7 @@ describe('starting the server', () => {
       const lines = output.split('\n').filter((line) => line.includes('GH_BIN='))
       expect(lines).toHaveLength(1)
       expect(lines[0]).toContain('does not exist')
+      expect(lines[0]).not.toContain('pull requests cannot be read')
     } finally {
       child.kill()
     }

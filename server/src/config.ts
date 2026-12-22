@@ -1,5 +1,6 @@
 import { homedir } from 'node:os'
 import { boardHome } from '@board/platform'
+import { DEFAULT_GITHUB_API_URL } from './modules/github/client.js'
 
 export interface Config {
   databaseUrl: string
@@ -23,6 +24,10 @@ export interface Config {
   resumeAtReset?: boolean
   /** The `gh` the server starts, as `GH_BIN` gives it (the runner reads the same variable). */
   ghBin: string
+  /** GitHub's REST API (`GITHUB_API_URL`, which the runner reads too). */
+  githubApiUrl?: string
+  /** The key saved tokens are encrypted with (`SECRETS_KEY`); unset, no token can be saved. */
+  secretsKey?: Buffer
   /** `local`: one owner, no sign-in. `hosted`: each person signs in and sees their projects. */
   authMode: 'local' | 'hosted'
   /** The board's home (`BOARD_HOME`, else `~/.aidp`); a kept clone is `<home>/repos/<KEY>`. */
@@ -70,6 +75,16 @@ export function cloneBase(env: NodeJS.ProcessEnv): string {
   return (raw === undefined || raw === '' ? 'https://github.com' : raw).replace(/\/+$/, '')
 }
 
+function secretsKey(env: NodeJS.ProcessEnv): Buffer | undefined {
+  const raw = env.SECRETS_KEY?.trim()
+  if (raw === undefined || raw === '') return undefined
+  const key = Buffer.from(raw, 'base64')
+  if (!/^[A-Za-z0-9+/]{43}=?$/.test(raw) || key.length !== 32) {
+    throw new Error('Invalid configuration: SECRETS_KEY must be 32 bytes in base64')
+  }
+  return key
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
   const runnerKey = required(env, 'RUNNER_KEY')
   if (runnerKey.length < 32) {
@@ -84,6 +99,8 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     throw new Error('Invalid configuration: ALLOWED_HOSTS names no host')
   }
 
+  const key = secretsKey(env)
+
   return {
     databaseUrl: required(env, 'DATABASE_URL'),
     port: positiveInt(env, 'PORT', 4100),
@@ -96,6 +113,8 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     sweepMs: positiveInt(env, 'SWEEP_MS', 60_000),
     resumeAtReset: optionalBoolean(env, 'RESUME_AT_RESET'),
     ghBin: env.GH_BIN?.trim() || 'gh',
+    githubApiUrl: env.GITHUB_API_URL?.trim() || DEFAULT_GITHUB_API_URL,
+    ...(key === undefined ? {} : { secretsKey: key }),
     authMode: authMode(env),
     home: boardHome(env, homedir()),
     cloneBase: cloneBase(env),

@@ -55,7 +55,7 @@ export function registerTasks(instance: FastifyInstance): void {
     new RunRepository(app.db),
     new CostService(app.db),
     app.platform,
-    app.gh,
+    app.github,
   )
 
   app.get('/api/projects/:key/tasks', { schema: { params: ProjectKeyParams } }, async (request) =>
@@ -132,7 +132,7 @@ export function registerTasks(instance: FastifyInstance): void {
   })
 
   // Send back: a static path, which wins over `:action`.
-  const helpActions = new HelpActionsService(app.db, app.gh, app.clock)
+  const helpActions = new HelpActionsService(app.db, app.github, app.clock)
   app.post(
     '/api/tasks/:id/actions/send-back',
     { schema: { params: TaskParams, body: SendBackBody } },

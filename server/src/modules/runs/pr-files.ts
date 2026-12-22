@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
 import { Type } from 'typebox'
 import { NotFoundError } from '../../shared/errors.js'
+import { GhFailedError } from '../github/resolver.js'
 import { Uuid } from '../../shared/schemas.js'
 
 export function registerPrFiles(instance: FastifyInstance): void {
@@ -14,35 +15,23 @@ export function registerPrFiles(instance: FastifyInstance): void {
         .selectFrom('runs')
         .innerJoin('tasks', 'tasks.id', 'runs.task_id')
         .innerJoin('projects', 'projects.id', 'tasks.project_id')
-        .select(['runs.pr_number', 'projects.github_repo'])
+        .select(['runs.pr_number', 'projects.id as projectId'])
         .where('runs.id', '=', request.params.id)
         .executeTakeFirst()
       if (run === undefined) throw new NotFoundError('No such run')
       if (run.pr_number === null) return { files: [] }
-      const result = await app.gh([
-        'pr',
-        'view',
-        String(run.pr_number),
-        '--repo',
-        run.github_repo,
-        '--json',
-        'files',
-      ])
-      // An unknown repository, no network, `gh` signed out: expected outside failures, which the
-      // PR tab words itself. Not an internal error, and no stack in the log.
-      if (result.code !== 0) {
+      try {
+        const pulls = await app.github.forProject(run.projectId)
+        return { files: await pulls.files(run.pr_number) }
+      } catch (error) {
+        // An unknown repository, no network, no token: expected outside failures, which the PR
+        // tab words itself. Not an internal error, and no stack in the log.
+        if (!(error instanceof GhFailedError)) throw error
         app.log.warn(
-          { runId: request.params.id, stderr: result.stderr.trim() },
+          { runId: request.params.id, stderr: error.details?.stderr },
           "GitHub did not list the pull request's files",
         )
         return { files: null }
-      }
-      return {
-        files: (
-          JSON.parse(result.stdout) as {
-            files: { path: string; additions: number; deletions: number }[]
-          }
-        ).files,
       }
     },
   )
