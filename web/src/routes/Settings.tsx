@@ -45,6 +45,14 @@ export function Settings() {
           )
         }}
       </Loaded>
+      <Loaded query={projects} failure="This project could not be loaded.">
+        {(list) => {
+          const project = list.find((entry) => entry.key === key)
+          return project === undefined ? null : (
+            <GithubToken projectKey={key} saved={project.has_github_token} announce={setStatus} />
+          )
+        }}
+      </Loaded>
       <Hosted projectKey={key} />
     </main>
   )
@@ -132,6 +140,116 @@ function Hosted({ projectKey }: { projectKey: string }) {
           </>
         )}
       </Loaded>
+    </>
+  )
+}
+
+/** Why a token was not saved; `field` marks the ones the field itself names. */
+export function tokenProblem(error: unknown): { text: string; field: boolean } {
+  const reason = error instanceof ApiError ? error.details?.reason : undefined
+  if (reason === 'token_refused')
+    return { text: 'GitHub refused this token for the repository.', field: true }
+  if (invalidField(error) === 'token')
+    return { text: 'Enter a token of up to 255 characters.', field: true }
+  if (reason === 'no_secrets_key')
+    return { text: 'This board has no SECRETS_KEY, so it cannot save a token.', field: false }
+  if (error instanceof ApiError && error.code === 'gh_failed')
+    return { text: 'GitHub did not answer. The token was not saved.', field: false }
+  return { text: 'The token could not be saved. Try again.', field: false }
+}
+
+/**
+ * The project's GitHub token: whether one is saved, never what it is. On a hosted board only the
+ * project's owner is offered the field and buttons.
+ */
+function GithubToken({
+  projectKey,
+  saved,
+  announce,
+}: {
+  projectKey: string
+  saved: boolean
+  announce: (text: string) => void
+}) {
+  const me = useMe()
+  const client = useQueryClient()
+  const members = useQuery({
+    queryKey: ['members', projectKey],
+    queryFn: () => api.members(projectKey),
+    enabled: me?.mode === 'hosted',
+  })
+  const owner =
+    me?.mode !== 'hosted' ||
+    (members.data ?? []).some((m) => m.user_id === me.user.id && m.role === 'owner')
+  const [token, setToken] = useState('')
+  const [fieldError, setFieldError] = useState<string>()
+  const field = useRef<HTMLInputElement>(null)
+  const refresh = () => client.invalidateQueries({ queryKey: ['projects'] })
+  const refused = (text: string) => {
+    setFieldError(text)
+    field.current?.focus()
+    announce(text)
+  }
+  const save = useMutation({
+    mutationFn: (given: string) => api.saveGithubToken(projectKey, given),
+    onMutate: () => {
+      setFieldError(undefined)
+      announce('')
+    },
+    onSuccess: async () => {
+      setToken('')
+      await refresh()
+      announce('GitHub token saved.')
+    },
+    onError: (error) => {
+      const problem = tokenProblem(error)
+      if (problem.field) refused(problem.text)
+      else announce(problem.text)
+    },
+  })
+  const remove = useMutation({
+    mutationFn: () => api.removeGithubToken(projectKey),
+    onMutate: () => {
+      setFieldError(undefined)
+      announce('')
+    },
+    onSuccess: async () => {
+      await refresh()
+      announce('GitHub token removed.')
+    },
+    onError: () => announce('The token could not be removed. Try again.'),
+  })
+  return (
+    <>
+      <h2>GitHub token</h2>
+      <p>{saved ? 'A token is saved.' : 'No token is saved.'}</p>
+      {owner && (
+        <form
+          className="register"
+          noValidate
+          onSubmit={(event) => {
+            event.preventDefault()
+            if (token.trim() === '') refused('Enter a token.')
+            else save.mutate(token.trim())
+          }}
+        >
+          <Field label="GitHub token" error={fieldError}>
+            <Input
+              ref={field}
+              type="password"
+              autoComplete="off"
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+            />
+          </Field>
+          <Button type="submit" variant="primary" busy={save.isPending}>
+            Save token
+          </Button>
+          <Button type="button" busy={remove.isPending} onClick={() => remove.mutate()}>
+            Remove token
+          </Button>
+        </form>
+      )}
     </>
   )
 }

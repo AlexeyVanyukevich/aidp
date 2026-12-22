@@ -27,6 +27,7 @@ vi.mock('@zellige/react', () => ({
       {children as string}
     </div>
   ),
+  Input: ({ value }: { value: string }) => <input defaultValue={value} />,
   Textarea: ({ value }: { value: string }) => <textarea defaultValue={value} />,
   Button: ({ children, busy }: { children?: unknown; busy?: boolean }) => (
     <button aria-busy={busy === true ? 'true' : 'false'}>{children as string}</button>
@@ -397,8 +398,8 @@ describe('the Build proofs section on the PR tab (AC3, AC4)', () => {
   })
 })
 
-// A runner without the GitHub CLI pushes the branch and opens no pull request (AIDP-298): the tab
-// says so and names the branch, and keeps the run's reports; what needs a pull request goes.
+// A run that had neither a token nor gh ends on its pushed branch: the tab names the branch, lets
+// the owner attach a pull request, and keeps the run's reports; what needs a pull request goes.
 describe('the PR tab of a card whose run opened no pull request', () => {
   const REPORT = {
     id: 'a1',
@@ -445,11 +446,13 @@ describe('the PR tab of a card whose run opened no pull request', () => {
   const NONE = { pr_number: null, pr_url: null }
   const PR = { pr_number: 7, pr_url: 'https://github.com/o/p/pull/7' }
 
-  it('in Review, says why, names the pushed branch, and keeps the Verify report and proofs', () => {
+  it('in Review, names the pushed branch, offers to find or attach one, and keeps the reports', () => {
     const out = render(NONE, { state: 'review', has_pull_request: false })
-    expect(out).toContain(
-      'No pull request was opened: the runner has no GitHub CLI. The branch <code>board/PAY-1-r1</code> is pushed; open a pull request from it, then mark the card done.',
-    )
+    expect(out).toContain('No pull request was opened for the branch <code>board/PAY-1-r1</code>.')
+    expect(out).not.toContain('GitHub CLI')
+    expect(out).toMatch(/<button[^>]*>Find pull request<\/button>/)
+    expect(out).toContain('<label>Pull request number or URL</label>')
+    expect(out).toMatch(/<button[^>]*>Attach pull request<\/button>/)
     expect(out).toContain('<caption>Verify report</caption>')
     expect(out).toMatch(/<h3[^>]*>Build proofs<\/h3>/)
     expect(out).not.toContain('Files changed')
@@ -474,6 +477,7 @@ describe('the PR tab of a card whose run opened no pull request', () => {
     expect(out).toMatch(/<h3[^>]*>Files changed<\/h3>/)
     expect(out).toMatch(/<h3[^>]*>Send back with changes<\/h3>/)
     expect(out).not.toContain('No pull request was opened')
+    expect(out).not.toContain('Find pull request')
   })
 
   it('in Done with no pull request, still reads Closed without a pull request.', () => {

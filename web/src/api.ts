@@ -118,6 +118,16 @@ export const api = {
     request<ProjectView>('PATCH', `/api/projects/${key}`, { repo_path }),
   setBatchSuggest: (key: string, batch_suggest: BatchSuggest) =>
     request<ProjectView>('PATCH', `/api/projects/${key}`, { batch_suggest }),
+  saveGithubToken: (key: string, token: string) =>
+    request<void>('PUT', `/api/projects/${key}/github-token`, { token }),
+  removeGithubToken: (key: string) => request<void>('DELETE', `/api/projects/${key}/github-token`),
+  /** Without `pull_request`, finds the open pull request of the run's branch. */
+  attachPullRequest: (id: string, pull_request?: number | string) =>
+    request<{ number: number; url: string }>(
+      'POST',
+      `/api/tasks/${id}/actions/attach-pull-request`,
+      pull_request === undefined ? undefined : { pull_request },
+    ),
   testCommands: (key: string) =>
     request<TestCommand[]>('GET', `/api/projects/${key}/test-commands`),
   addTestCommand: (key: string, input: { name: string; command: string }) =>

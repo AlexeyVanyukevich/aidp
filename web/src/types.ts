@@ -35,6 +35,8 @@ export interface TestCommand {
 }
 export interface ProjectWithLinks extends ProjectView {
   batch_suggest: BatchSuggest
+  /** Whether a GitHub token is saved; the token itself is never sent. */
+  has_github_token: boolean
   links: ProjectLink[]
   /** Every test command, ordered by lower-case name. */
   test_commands: TestCommand[]
