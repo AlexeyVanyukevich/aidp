@@ -1523,8 +1523,8 @@ and a name the test imports that its file does not export: the stub exports the 
 not do the work, and is never committed. It keeps a file or name whole only when the test does not
 test it, such as a new fixture or helper. A file kept at HEAD with only the tested code taken out,
 edited in place, is saved `partial`, with `removed` naming that code. It restores every file it put
-back, removed or edited in place with `git checkout HEAD --
-<file>` at once, before any further edit or commit. It then saves, with `save_build_report`, for each
+back, removed or edited in place with `git restore --source=HEAD --staged --worktree -- <file>`
+at once, before any further edit or commit (`git checkout` of a path from `HEAD` leaves a path HEAD lacks in the worktree and staged, so the restore never uses it; the base's version is put back with `git checkout <base> -- <path>`, and the restore removes it again). It then saves, with `save_build_report`, for each
 test the branch adds or changes that no entry in `<build_reports>` already proves, the test's name,
 the command, which way the run was made (`before_code` or `against_base`) and the line where it
 failed, with the `stubs` it kept whole, stubbed or kept in part. A test an attempt changes is proved again in that
@@ -1559,7 +1559,7 @@ code or on the base commit. Once the code is committed, the builder makes that r
 against-the-base procedure above: it puts back the base's version of the files the criterion puts
 at the base or, for a run on the base commit, of every file the branch changes (a file the base
 lacks is removed), runs the command the criterion names as many times as it asks, and restores
-every file with `git checkout HEAD -- <file>` at once, before any further edit or commit. It then saves each such run with `save_build_report`, in `base_runs`: the criterion's id,
+every file with `git restore --source=HEAD --staged --worktree -- <file>` at once, before any further edit or commit (the same command, for the same reason). It then saves each such run with `save_build_report`, in `base_runs`: the criterion's id,
 the command exactly as it ran it in Bash, the base commit's hash, the counts (runs made, passed and
 failed, adding up) and the output lines that show the result, among them the tally line. A prose report in the closing paragraph no longer counts. The builder saves the commit of
 the handoff's `<base>` element, or its first 7 or more characters, or, after it rebased the branch
