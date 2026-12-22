@@ -120,7 +120,8 @@ use, from Anthropic's price list, in USD per million tokens — a help that answ
 
     ./run price:set <model id> <input> <output> <cache read> <cache write>
 
-The Cost tab names any model that still has no price. Cache writes take the one-hour rate.
+The Cost tab names any model that still has no price. Cache writes take the one-hour rate, except
+on Haiku 5.5 (`claude-haiku-5-5`), where they take the five-minute rate.
 
 On a card, write the task's description and press **Draft spec**: the spec-writer reads it and
 the code, asks its questions in the card's Approvals tab, and leaves a spec in Spec review. Or
