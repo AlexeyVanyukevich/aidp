@@ -32,6 +32,12 @@ export const UpdateProjectBody = Type.Object(
 
 export const ProjectKeyParams = Type.Object({ key: Type.String() })
 
+// Trimmed, then 1 to 255 characters: the service checks, after trimming.
+export const GithubTokenBody = Type.Object(
+  { token: Type.String() },
+  { additionalProperties: false },
+)
+
 // Blankness and length are checked in the service so a refusal names the field.
 export const StartBody = Type.Object(
   { description_md: Type.String() },

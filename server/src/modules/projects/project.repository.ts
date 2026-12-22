@@ -35,6 +35,8 @@ export interface ProjectLinkView {
 }
 
 export interface ProjectWithLinks extends ProjectView {
+  /** Whether a token is saved; the token itself is never read out. */
+  has_github_token: boolean
   links: ProjectLinkView[]
   test_commands: TestCommandView[]
 }
@@ -107,7 +109,14 @@ export class ProjectRepository {
   /** Every project with the projects it links to, each ordered by key. */
   async listWithLinks(memberOf?: string): Promise<ProjectWithLinks[]> {
     const mine = memberOf === undefined ? undefined : new Set(await this.memberProjectIds(memberOf))
-    const projects = (await this.list()).filter((project) => mine?.has(project.id) ?? true)
+    const projects = (
+      await this.db
+        .selectFrom('projects')
+        .select(COLUMNS)
+        .select(sql<boolean>`github_token_enc is not null`.as('has_github_token'))
+        .orderBy('key')
+        .execute()
+    ).filter((project) => mine?.has(project.id) ?? true)
     const rows = (
       await this.db
         .selectFrom('project_links')
@@ -214,6 +223,15 @@ export class ProjectRepository {
       .where('linked_project_id', '=', linkedId)
       .executeTakeFirst()
     return Number(result.numDeletedRows) > 0
+  }
+
+  /** The token, already encrypted; null removes it. */
+  async setGithubToken(projectId: string, encrypted: string | null): Promise<void> {
+    await this.db
+      .updateTable('projects')
+      .set({ github_token_enc: encrypted })
+      .where('id', '=', projectId)
+      .execute()
   }
 
   byKey(key: string): Promise<ProjectView | undefined> {
