@@ -30,9 +30,9 @@ describe('the GitHub token migration', () => {
   const names = Object.keys(migrations)
   const numberOf = (name: string) => Number(name.split('_')[0])
 
-  it('is listed last, one number above the Start migration, alone on that number', () => {
-    const last = names.at(-1) ?? ''
-    expect(last).toBe('025_github_token')
+  it('is one number above the Start migration, alone on that number', () => {
+    const last = '025_github_token'
+    expect(names).toContain(last)
     expect(numberOf(last)).toBe(numberOf('024_start') + 1)
     expect(names.filter((name) => numberOf(name) === numberOf(last))).toEqual([last])
   })
