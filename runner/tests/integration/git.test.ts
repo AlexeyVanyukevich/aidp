@@ -309,6 +309,30 @@ describe('Git', () => {
       expect(changed.uncommitted).toEqual([])
     })
 
+    it('names the untracked paths apart from the staged and the changed ones', async () => {
+      const { subject, worktree } = await fresh({ a: '1\n' })
+      write(worktree, 'a', '2\n')
+      write(worktree, 'staged', '1\n')
+      git(['add', 'staged'], worktree)
+      write(worktree, QUOTED, '1\n')
+
+      const changed = await subject.changedPaths(worktree, 'main')
+
+      expect(changed.untracked).toEqual([QUOTED])
+    })
+
+    it('lists every path a commit holds, unquoted, from a subdirectory too', async () => {
+      const { subject, worktree } = await fresh({ 'sub/Held.ts': '1\n', 'docs/café.md': '1\n' })
+      const commit = git(['rev-parse', 'HEAD'], worktree).trim()
+      write(worktree, 'sub/later.ts', '1\n')
+      git(['add', '-A'], worktree)
+      git(['commit', '-q', '-m', 'later'], worktree)
+
+      const paths = await subject.pathsAt(join(worktree, 'sub'), commit)
+
+      expect([...paths].sort()).toEqual(['docs/café.md', 'src/retry.ts', 'sub/Held.ts'])
+    })
+
     it('rejects with a GitError when origin/<base> does not exist', async () => {
       const { subject, worktree } = await fresh({ k: '1\n' })
       const error = await subject.changedPaths(worktree, 'nope').catch((e: unknown) => e)

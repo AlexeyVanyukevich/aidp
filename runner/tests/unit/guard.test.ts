@@ -1,5 +1,6 @@
 import { canonicalPath, foldsCase, pathOf } from '@board/platform'
 import { describe, expect, it } from 'vitest'
+import { formatViolations } from '../../src/files-gate.js'
 import { HELP_TOOLS, allowOutput, decide, denyOutput } from '../../src/hooks/guard.js'
 import { PHASES } from '../../src/phases/agents.js'
 
@@ -1884,5 +1885,30 @@ describe('the guard and a planned path in another case, by OS', () => {
       onOs('linux', { allowedFiles: ['src/retry.ts'] }),
     )
     expect(reasonOf(verdict)).toContain('not in the plan')
+  })
+})
+
+// R5: the guard lets every rename the files gate asks for through.
+describe('the guard and the files gate’s rename commands', () => {
+  const RENAMES = [
+    { path: 'src/Retry.ts', planned: 'src/retry.ts' },
+    { path: 'src/New/a.ts', planned: 'src/new/a.ts' },
+    { path: '.ENV.EXAMPLE', planned: '.env.example' },
+    { path: 'docs/A b.md', planned: 'docs/a b.md' },
+  ].flatMap((row) => [
+    { ...row, tracked: true },
+    { ...row, tracked: false },
+  ])
+  describe.each<Os>(['win32', 'darwin'])('%s', (platform) => {
+    it.each(RENAMES)('allows renaming `$path`, tracked: $tracked', (row) => {
+      const reason = 'named in another case than the plan' as const
+      const report = formatViolations([{ ...row, reason, committed: false }], 'a'.repeat(40))
+      const commands = [...report.matchAll(/`((?:git )?mv [^`]+)`/g)].map((m) => m[1] ?? '')
+      expect(commands).not.toEqual([])
+      for (const command of commands)
+        expect(decide({ tool_name: 'Bash', tool_input: { command } }, onOs(platform))).toEqual({
+          allow: true,
+        })
+    })
   })
 })
