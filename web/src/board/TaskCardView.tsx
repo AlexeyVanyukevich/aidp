@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import { Badge } from '@zellige/react'
 import { PlatformBadges } from '../PlatformBadges'
 import type { TaskCard } from '../types'
+import { FAILURE_LABELS } from '../failure-labels'
 import { formatUsd, shortModel } from './columns'
 
 /** The id of a card's link, by which focus finds the card again after it changes columns. */
@@ -41,6 +42,11 @@ export function TaskCardView({
         {card.question_waiting && (
           <>
             <Badge tone="warning">Question waiting</Badge>{' '}
+          </>
+        )}
+        {card.state === 'failed' && card.failure_cause != null && (
+          <>
+            <Badge tone="danger">{FAILURE_LABELS[card.failure_cause]}</Badge>{' '}
           </>
         )}
         {(card.state === 'running' || card.state === 'spec_draft') && card.phase !== null && (

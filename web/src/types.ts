@@ -58,6 +58,8 @@ export interface TaskCard {
   cost_complete: boolean
   pr_url: string | null
   question_waiting: boolean
+  /** The cause of a Failed task's latest failure; null in any other state. */
+  failure_cause?: FailureCause | null
 }
 export type StartOutcome = 'written' | 'settings_changed' | 'not_merged' | 'no_pr' | 'unreadable'
 /** What became of writing a Start task's commands to its project, with the spec's commands. */
@@ -105,6 +107,8 @@ export interface TaskView {
   block: Block | null
   /** Why the latest run, a draft, failed; null otherwise. */
   draft_failure: string | null
+  /** On a Failed card: why its latest spec or delivery run failed; null in any other state. */
+  failure: CardFailure | null
   /** On a Failed card: the run whose accepted plan a Re-run can keep; null when there is none. */
   plan_to_keep: { run: number } | null
   /** The task's latest title run: working, a suggestion to decide, or its failure; else null. */
@@ -113,6 +117,47 @@ export interface TaskView {
   rephrase: RephraseView | null
   /** The task whose run in the same project holds this task's queued run back; null otherwise. */
   waiting_for: { key: string } | null
+}
+export const FAILURE_CAUSES = [
+  'phase_failed',
+  'verify_failed',
+  'attempt_limit',
+  'no_commit',
+  'no_change',
+  'test_command',
+  'files_gate',
+  'base_conflict',
+  'build_stopped',
+  'git_step',
+  'start_failed',
+  'board_refused',
+  'worktree_gone',
+  'pr_closed',
+  'cancelled',
+  'runner_lost',
+  'other',
+] as const
+export type FailureCause = (typeof FAILURE_CAUSES)[number]
+/** Why a Failed card's latest run failed. */
+export interface CardFailure {
+  cause: FailureCause
+  reason: string
+  stage: string | null
+  phase: string | null
+  attempt: number | null
+}
+/** One failure of a run: the one that ended it (final), or a round or block that went on. */
+export interface RunFailureView {
+  id: string
+  final: boolean
+  stage: string | null
+  phase: string | null
+  phase_id: string | null
+  attempt: number | null
+  cause: FailureCause
+  reason: string
+  detail: unknown
+  created_at: string
 }
 export interface RephraseView {
   status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
@@ -372,6 +417,8 @@ export interface RunView {
   ended_at: string | null
   phases: PhaseView[]
   artifacts: ArtifactView[]
+  /** The run's failures in the order they were made; empty for a run that ended before the table. */
+  failures?: RunFailureView[]
 }
 export interface Usage {
   input: number
