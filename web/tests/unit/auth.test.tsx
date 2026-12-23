@@ -2,6 +2,14 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { ChangePasswordForm, SignInForm } from '../../src/auth/Forms'
 import { MembersList } from '../../src/auth/MembersList'
+import {
+  INVALID_LINK,
+  InviteForm,
+  inviteError,
+  inviteToken,
+  TRY_LATER,
+} from '../../src/auth/InviteAccept'
+import { ApiError } from '../../src/api'
 
 // The kit's published build cannot load in Node here.
 vi.mock('@zellige/react', () => ({
@@ -92,5 +100,43 @@ describe('MembersList (AC21)', () => {
       />,
     )
     expect(html).toContain('<output data-tone="danger">No such account.')
+  })
+})
+
+describe('the invitation page (AC11)', () => {
+  it('asks for one password, states the rule and names the button', () => {
+    const html = renderToStaticMarkup(<InviteForm onSubmit={noop} error={undefined} busy={false} />)
+    expect(html).toContain('Password')
+    expect(html).toContain('type="password"')
+    expect(html).toContain('>Join</button>')
+    expect(html).not.toContain('Email')
+  })
+
+  it('puts a refusal in an announced region', () => {
+    const html = renderToStaticMarkup(
+      <InviteForm onSubmit={noop} error={INVALID_LINK} busy={false} />,
+    )
+    expect(html).toContain(`<output data-tone="danger">${INVALID_LINK}`)
+  })
+
+  it.each([
+    { name: 'a hash with a token', hash: '#abc_-1', token: 'abc_-1' },
+    { name: 'an empty fragment', hash: '#', token: undefined },
+    { name: 'no fragment', hash: '', token: undefined },
+  ])('reads the token from $name', ({ hash, token }) => {
+    expect(inviteToken(hash)).toBe(token)
+  })
+
+  it.each([
+    { name: 'a refused token', error: new ApiError(401, 'unauthorized', 'x'), text: INVALID_LINK },
+    { name: 'a limited address', error: new ApiError(429, 'rate_limited', 'x'), text: TRY_LATER },
+    {
+      name: 'a short password',
+      error: new ApiError(400, 'validation_error', 'x'),
+      text: 'Use at least 12 characters.',
+    },
+    { name: 'an unknown failure', error: new Error('boom'), text: INVALID_LINK },
+  ])('words $name', ({ error, text }) => {
+    expect(inviteError(error)).toBe(text)
   })
 })
