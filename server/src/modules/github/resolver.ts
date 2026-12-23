@@ -4,10 +4,12 @@ import { AppError, NotFoundError } from '../../shared/errors.js'
 import type { Gh } from '../runs/pr-poller.js'
 import {
   GithubError,
+  pullResultOf,
   type GithubClient,
   type PullRequest,
   type PullRequestFile,
   type PullRequestState,
+  type PullResult,
 } from './client.js'
 import type { CredentialLookup } from './credential.js'
 import { decryptSecret } from './secrets.js'
@@ -29,6 +31,8 @@ const NO_TOKEN = {
 export interface PullRequests {
   state(number: number): Promise<PullRequestState>
   files(number: number): Promise<PullRequestFile[]>
+  /** The state with GitHub's time; a missing pull request or a missing time fails. */
+  result(number: number): Promise<PullResult>
   /** Undefined when there is no such pull request. */
   read(number: number): Promise<PullRequest | undefined>
   /** The open pull request of this repository's own branch. */
@@ -136,6 +140,25 @@ export function createGithub(deps: GithubDeps): Github {
           },
           async (gh) =>
             (JSON.parse(await run(gh, view(number, 'state'))) as { state: PullRequestState }).state,
+        ),
+      result: (number) =>
+        through(
+          'pr view',
+          (token) => deps.client.readResult(token, repo, number),
+          async (gh) => {
+            const stdout = await run(gh, view(number, 'state,mergedAt,closedAt'))
+            const pull = JSON.parse(stdout) as {
+              state: PullRequestState
+              mergedAt?: string | null
+              closedAt?: string | null
+            }
+            try {
+              return pullResultOf(pull.state, pull.mergedAt, pull.closedAt)
+            } catch (error) {
+              if (error instanceof GithubError) throw failed('pr view', error.message)
+              throw error
+            }
+          },
         ),
       files: (number) =>
         through(

@@ -16,6 +16,9 @@ export interface PullRequest {
   sameRepository: boolean
 }
 
+/** Where a pull request stands, with GitHub's time once it is over. */
+export type PullResult = { state: 'OPEN' } | { state: 'MERGED' | 'CLOSED'; at: Date }
+
 export interface PullRequestFile {
   path: string
   additions: number
@@ -32,6 +35,19 @@ export class GithubError extends Error {
     super(message)
     this.name = 'GithubError'
   }
+}
+
+/** A pull request that is over with no time of it is a failed read, never a result. */
+export function pullResultOf(
+  state: PullRequestState,
+  mergedAt: string | null | undefined,
+  closedAt: string | null | undefined,
+): PullResult {
+  if (state === 'OPEN') return { state }
+  const at = state === 'MERGED' ? mergedAt : closedAt
+  if (at === undefined || at === null || Number.isNaN(Date.parse(at)))
+    throw new GithubError('GitHub gave no time for the pull request', 'pr view', null)
+  return { state, at: new Date(at) }
 }
 
 const REPO = String.raw`/repos/[^/?]+/[^/?]+`
@@ -58,6 +74,7 @@ interface Answer {
   state: string
   merged?: boolean
   merged_at?: string | null
+  closed_at?: string | null
   head: { ref: string; repo?: { full_name: string } | null }
 }
 
@@ -152,6 +169,14 @@ export function createGithubClient(options: GithubClientOptions = {}) {
   return {
     request,
     readPullRequest,
+
+    /** Unlike `readPullRequest`, a missing pull request is an error here. */
+    async readResult(token: string, repo: string, number: number): Promise<PullResult> {
+      const answer = await request(token, 'pr view', 'GET', `/repos/${repo}/pulls/${number}`)
+      const { merged_at, closed_at } = answer as Answer
+      const { state } = pullRequestOf(repo, answer as Answer)
+      return pullResultOf(state, merged_at, closed_at)
+    },
 
     async listFiles(token: string, repo: string, number: number): Promise<PullRequestFile[]> {
       const files: PullRequestFile[] = []
