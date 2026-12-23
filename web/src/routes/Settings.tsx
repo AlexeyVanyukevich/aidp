@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Field, Input, Notice, Radio, RadioGroup } from '@zellige/react'
 import { api, ApiError } from '../api'
 import { useMe } from '../auth/AuthGate'
+import { InvitationSection } from '../auth/InvitationForm'
 import { MembersList } from '../auth/MembersList'
 import { invalidField } from '../errors'
 import { commandProblem } from '../projectProblems'
@@ -109,7 +110,9 @@ function Hosted({ projectKey }: { projectKey: string }) {
             error={error}
             onAdd={(email) => add.mutate(email)}
             onRemove={(member) => remove.mutate(member.user_id)}
-          />
+          >
+            <InvitationSection projectKey={projectKey} />
+          </MembersList>
         )}
       </Loaded>
       <Loaded query={costs} failure="The costs could not be loaded.">

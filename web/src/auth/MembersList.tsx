@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 import { Button, Field, Input, Notice } from '@zellige/react'
 import type { Member } from '../types'
 
@@ -9,12 +9,15 @@ export function MembersList({
   onAdd,
   onRemove,
   error,
+  children,
 }: {
   members: Member[]
   isOwner: boolean
   onAdd: (email: string) => void
   onRemove: (member: Member) => void
   error: string | undefined
+  /** Shown to the owner after the add form: the invitation form for people with no account. */
+  children?: ReactNode
 }) {
   const [email, setEmail] = useState('')
   const submit = (event: FormEvent) => {
@@ -42,7 +45,10 @@ export function MembersList({
       </ul>
       {isOwner ? (
         <form className="register" onSubmit={submit}>
-          <Field label="Email of the person to add" hint="They need an account on this board.">
+          <Field
+            label="Email of the person to add"
+            hint="For someone with no account, create an invitation link below."
+          >
             <Input
               name="email"
               type="email"
@@ -55,6 +61,7 @@ export function MembersList({
           </Button>
         </form>
       ) : null}
+      {isOwner ? children : null}
     </>
   )
 }
