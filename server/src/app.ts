@@ -27,6 +27,7 @@ import { createGithubClient, type GithubClientOptions } from './modules/github/c
 import { gitCredentialLookup, type CredentialLookup } from './modules/github/credential.js'
 import { createGithub, type Github } from './modules/github/resolver.js'
 import { makeGh, type Gh } from './modules/runs/pr-poller.js'
+import { PullResults } from './modules/reports/pull-results.js'
 import { registerRuns } from './modules/runs/run.routes.js'
 import { registerSpecs } from './modules/specs/spec.routes.js'
 import { registerStream } from './modules/stream/stream.routes.js'
@@ -73,6 +74,7 @@ declare module 'fastify' {
     platform: NodeJS.Platform
     bus: Bus
     github: Github
+    pullResults: PullResults
   }
 }
 
@@ -131,6 +133,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       log: app.log,
     }),
   )
+  // What the background reading of pull requests learned, shared with the report.
+  app.decorate('pullResults', new PullResults(deps.db, app.github, app.log))
 
   // In `local` mode no sign-in is not no protection: any page open in the owner's browser can reach 127.0.0.1.
   app.addHook('onRequest', async (request) => {

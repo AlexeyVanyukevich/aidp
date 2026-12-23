@@ -27,6 +27,8 @@ onPoolError = (error) => app.log.warn({ err: error }, 'the database ended a pool
 const poller = new PrPoller(db, app.github, app.log)
 poller.start(config.prPollMs)
 app.addHook('onClose', async () => poller.stop())
+app.pullResults.start(config.prPollMs)
+app.addHook('onClose', async () => app.pullResults.stop())
 const sweeper = new Sweeper(db, () => new Date(), config.sweepMs, app.log, {
   resumeAtReset: config.resumeAtReset === true,
 })
