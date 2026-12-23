@@ -48,9 +48,20 @@ export class ConflictError extends AppError {
   readonly code = 'conflict'
 }
 
+/** Too many failed attempts from one address; `retryAfter` is seconds, sent as `Retry-After`. */
+export class RateLimitedError extends AppError {
+  readonly statusCode = 429
+  readonly code = 'rate_limited'
+  constructor(readonly retryAfter: number) {
+    super('Too many attempts. Try again later.')
+  }
+}
+
 export function registerErrorHandler(app: FastifyInstance): void {
   app.setErrorHandler((error: FastifyError, request, reply) => {
     if (error instanceof AppError) {
+      if (error instanceof RateLimitedError)
+        void reply.header('retry-after', String(error.retryAfter))
       void reply.status(error.statusCode).send({
         error: error.code,
         message: error.message,
