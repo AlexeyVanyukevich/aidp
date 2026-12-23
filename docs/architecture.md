@@ -3362,12 +3362,17 @@ never matches.
 
 A word runs git when it is `git` or `git.exe`, alone or at the end of a path
 (`/mingw64/bin/git`, `"C:\Program Files\Git\cmd\git.exe"`), in any case on Windows and macOS.
-`git push` and `git reset --hard` are refused when the text holds `git` followed by them (inside
-quotes or a subshell too), or when a command's word that runs git is followed by `push`, or by
-`reset` with `--hard` later in that command. Either way the subcommand must come right after git,
-so a global option before it (`git -C dir push`) is not seen (AIDP-275); the commit-hook rule
-reads only a command's own words, so a `git commit -n` inside quotes or a subshell is not seen
-(AIDP-276). `rm -rf` covers the recursive removals cmd and PowerShell spell it as: `rmdir`, `rd`,
+`git push` and `git reset --hard` are refused with git's global options before the subcommand
+too (`git -C dir push`, `git --no-pager reset --hard`). `-C`, `-c`, `--git-dir`, `--work-tree`,
+`--namespace`, `--config-env`, `--attr-source`, `--super-prefix` and `--shallow-file` take the next
+word as their value, read as one shell word, quoted or escaped; any other word starting with `-`
+is an option on its own. The first other word is the subcommand, so `git stash push` passes.
+Every word that runs git is judged, not only the first of a command. In a plainly written command,
+`--hard` counts anywhere later in that command. Inside quotes or a subshell, only a lowercase
+`git`, bare or by a path, is caught, not `git.exe` or `GIT`, and `--hard` counts only when it
+comes right after `reset`. A command that only quotes a refused form is refused too, and git
+aliases are not read. The commit-hook rule reads only a command's own words, so a `git commit -n`
+inside quotes or a subshell is not seen (AIDP-331). `rm -rf` covers the recursive removals cmd and PowerShell spell it as: `rmdir`, `rd`,
 `del` or `erase` with `/s` (its switches glued or doubled, as Git Bash passes them: `rd/s/q`,
 `rd //s`), and, anywhere after a `powershell` or `pwsh` word, `Remove-Item`, `rm`, `ri`, `del`,
 `erase`, `rmdir` or `rd` with `-r` or any longer prefix of `-Recurse`. A `.env` name in a command
