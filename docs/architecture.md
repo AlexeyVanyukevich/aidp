@@ -10,7 +10,7 @@ is checked; CONTRIBUTING says how the tests stay portable.
 
 | Part     | Where         | What it does                                                                                                                                                                                                                                |
 | -------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Server   | `server/`     | One Fastify process on 127.0.0.1: the REST API under `/api`, the board MCP server at `/mcp`, server-sent events at `/api/stream`, the PR poller, the sweeper, and the built web app                                                         |
+| Server   | `server/`     | One Fastify process on 127.0.0.1: the REST API under `/api`, the board MCP server at `/mcp`, server-sent events at `/api/stream`, the PR poller, the report's pull request reading, the sweeper, and the built web app                      |
 | Runner   | `runner/`     | `node runner/bin/board-cli.mjs daemon` claims work and carries a run out in stages — a spec run's or a delivery run's — each phase one Claude Code session; `board-cli.mjs event` and `board-cli.mjs guard` are the hooks its processes run |
 | Web      | `web/`        | The board, the card and its tabs, on the zellige component kit; built into `server/public/`                                                                                                                                                 |
 | Database | PostgreSQL 16 | Every record; `LISTEN/NOTIFY` on channel `board` carries change notices                                                                                                                                                                     |
@@ -212,6 +212,85 @@ announced again on a repeated press: the region is emptied, stays empty across t
 frames, and is then refilled, with at most one write pending and the board's own writes cancelling
 it. `web/src/announce.ts` is the one place this rule lives, shared with the Spec tab. The refill
 fills the region only if it is still empty, so a message written in between is never overwritten.
+
+## The delivery report
+
+`GET /api/projects/:key/report` answers what the project delivered. It takes optional instants
+`from` and `to`, ISO 8601 with an offset; a dated thing is in the range when `from <= time < to`,
+and an absent end is open. A value that is no instant, `from` not before `to` and any other
+parameter answer 400 `validation_error`; an unknown project 404, which in `hosted` mode a
+non-member gets too. Serving it reads nothing from GitHub. The arithmetic is in
+`server/src/modules/reports/report.figures.ts`, which reads no database.
+
+**Pull request results.** Table `pull_results` (migration 029) holds one final result per project
+and pull request number: `merged` or `closed`, with GitHub's `merged_at` or `closed_at`.
+`pull-results.ts` reads them in the background, apart from the PR poller: a pass as the server
+starts and then every `PR_POLL_MS`, never two at once. A pass takes each pair of project and number
+that a delivery run holds, of a card in any state, and that has no stored result, and reads it
+once, with the project's own credential. A final answer is stored and that pull request is not read
+for the report again; an open one is read again on a later pass, as is one whose read failed, which
+does not stop the others. A final answer with no time is a failed read. Which ones the latest read
+found open is kept in memory only, so after a restart an open pull request reads as unknown until
+the first pass reaches it. A pull request with no stored result is **open** when its latest read
+answered open and **unknown** otherwise. An unknown one is counted beside the rate it could not
+enter, dated by the latest `ended_at` of a delivery run holding it (by the latest such run's
+`created_at` when none has ended).
+
+**Definitions.**
+
+- A **merged task** has a pull request stored as `merged`; its merge time is the earliest such
+  time. A card moved to Done without a merge is not merged. Every per-task figure covers the merged
+  tasks whose merge time is in the range, each over its whole history.
+- **Pull request merge rate:** pull requests merged in the range ÷ those merged or closed unmerged
+  in it, each dated by GitHub's time. Open and unknown ones are in neither count.
+- **Task delivery rate:** delivered tasks ÷ tasks whose delivery ended in the range. A merged task
+  is delivered and ends at its merge time. A task with a delivery run, no merged and no open pull
+  request, whose card is in Failed or Done, has ended undelivered, at the latest of its delivery
+  runs' `ended_at`, their final failure rows' `created_at` and its pull requests' close times; with
+  an unknown pull request it is counted as unknown instead. A task with no delivery run, one with
+  an open pull request and none merged, and a card in another state are in neither count.
+- **Send-back:** each delivery run with `continues_run`, and each pull request closed unmerged that
+  a later delivery run of the task, not continuing it, followed. The report gives the mean per
+  merged task and the share of merged tasks with none. A failed run before the first pull request
+  is not one.
+- **Spec redrafts** are spec runs with a note; **plan change requests** are answered `plan`
+  requests whose option is not `approve`; a `question` request counts 1 **question** and a
+  `questions` batch the number it holds, answered or not. Each is a mean per merged task.
+- **Time to merge:** the median over merged tasks of merge time minus the first `approved_at` of
+  the task's specs; a task with no approved version is left out.
+- **Waiting on questions and gates:** per task, `answered_at - created_at` over its answered
+  requests, each at most 48 hours, where the run is Blocked. An unanswered one adds nothing.
+- **Waiting at the spec gate:** per task, the spans from the card coming to Spec review to Approve
+  spec or Redraft. A span opens, if none is open, when a spec run ends while the task's latest
+  version is not approved, or a version is saved by hand; with no version yet none opens. It closes
+  at the next `approved_at` or the next redraft run's `created_at`.
+- **Waiting on pull request review:** per task, the spans from the end of a delivery run that
+  leaves the card in Review (one that succeeded, or a continuing run that failed or was cancelled)
+  to the first of the next delivery run's `created_at` and that pull request's merge or close. A
+  span not ended, or ending no later than it starts, adds nothing.
+- The waiting figures are the medians over merged tasks of each line and of each task's total of
+  the three, a line never waited on counting as zero. Time spent Blocked is not counted.
+- **Cost per merged pull request:** the cost of every run of the merged tasks, of any date, ÷ the
+  number of their merged pull requests. **Total spend:** the cost of the events in the range of
+  every run of the project, those with no task included. Both are priced as a task's total is and
+  marked incomplete when a model has no price.
+- **Failed runs:** spec and delivery runs, once each, by cause: the final failure row's cause;
+  `other` for a run with no final row that failed, or succeeded with a `failure_reason`;
+  `pr_closed` for the latest delivery run holding a closed pull request, when it succeeded with no
+  final row and no reason. A run is dated by its final row, else by that close, else by
+  `ended_at`, else by `created_at`. **Cancelled** runs (cause or status `cancelled`) are counted
+  apart and are not failed.
+- A rate, mean, median or cost per pull request with nothing to divide by is null, never zero;
+  each rate comes with both its counts.
+
+**The page** is `/p/:key/report`, reached by the board head's `Report` link. Its `h1`,
+`<KEY> report`, takes focus on arrival. From and To are date fields, filled with the last 30 days
+in the reader's zone, both inclusive: the page sends the local start of From and of the day after
+To, and nothing for a cleared field. A range is applied by the `Apply` button or Enter, never while
+a date is typed. A From after To, or a half-typed date, is an error on the field, which takes
+focus, and nothing is requested. An applied change makes one request and is announced once its
+figures show. The figures are text and tables; a null shows as `—`, and a time of a day or more in
+days and hours.
 
 ## Linked projects
 
