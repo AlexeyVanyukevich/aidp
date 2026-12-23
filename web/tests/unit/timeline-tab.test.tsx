@@ -124,3 +124,106 @@ describe('Build bands in the Timeline (AC5)', () => {
     expect(verify).not.toContain('<caption>')
   })
 })
+
+const failureRow = (id: string, over: Record<string, unknown>) => ({
+  id,
+  final: false,
+  stage: 'tests',
+  phase: 'build',
+  phase_id: 'p1',
+  attempt: 1,
+  cause: 'test_command',
+  reason: 'the test command failed',
+  detail: { command: 'npm test' },
+  created_at: '2026-12-01T10:05:00Z',
+  ...over,
+})
+
+const renderRuns = (runs: Record<string, unknown>[], events: unknown[]) => {
+  const client = new QueryClient()
+  client.setQueryData(['runs', 't1'], runs)
+  client.setQueryData(['events', runs[0]!.id], events)
+  return renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <TimelineTab task={{ id: 't1' } as unknown as TaskView} />
+    </QueryClientProvider>,
+  )
+}
+
+const failedRun = (failures: unknown[], over: Record<string, unknown> = {}) => ({
+  id: 'r1',
+  number: 1,
+  kind: 'delivery',
+  status: 'failed',
+  branch: 'b',
+  pr_number: null,
+  pr_url: null,
+  failure_reason: 'raw text',
+  fix_loops: 0,
+  created_at: '2026-12-01T10:00:00Z',
+  started_at: null,
+  ended_at: null,
+  spec_version: 1,
+  current_phase: null,
+  phases: [phase('p1', 'build', 1, 'SUMMARY-ONE'), phase('pv', 'verify', 1, 'SUMMARY-VERIFY')],
+  artifacts: [],
+  failures,
+  ...over,
+})
+
+describe('failure rows in the Timeline (AC15)', () => {
+  const failureEvent = { ...event('ef', 'p1'), tool: 'run_failure', target: 'RUNFAILURE-STEP' }
+  const out = renderRuns(
+    [
+      failedRun([
+        failureRow('f1', {}),
+        failureRow('f2', {
+          final: true,
+          phase: 'verify',
+          phase_id: 'pv',
+          cause: 'attempt_limit',
+          reason: 'verify failed on attempt 3',
+          detail: null,
+        }),
+        failureRow('f3', {
+          final: true,
+          phase: null,
+          phase_id: null,
+          cause: 'other',
+          reason: 'LOOSE-REASON',
+          detail: null,
+        }),
+      ]),
+    ],
+    [event('e1', 'p1'), failureEvent],
+  )
+  const band = (summary: string) => {
+    const start = out.indexOf(summary)
+    const next = out.indexOf('<section', start)
+    return out.slice(start, next === -1 ? undefined : next)
+  }
+  it('shows a Build row after its summary with a Detail disclosure', () => {
+    const build = band('SUMMARY-ONE')
+    expect(build).toContain('Test command:')
+    expect(build).toContain('the test command failed')
+    expect(build).toContain('<summary>Detail</summary>')
+  })
+  it('marks the final row of the Verify band as the end of the run', () => {
+    const verify = band('SUMMARY-VERIFY')
+    expect(verify).toContain('Attempt limit:')
+    expect(verify).toContain('the run ended here')
+  })
+  it('shows a row with no phase in the Runner section', () => {
+    expect(out.slice(out.indexOf('>Runner<'))).toContain('LOOSE-REASON')
+  })
+  it('draws no step for a run_failure event', () => {
+    expect(out).not.toContain('RUNFAILURE-STEP')
+  })
+  it('shows the final row reason on the Failed line', () => {
+    expect(out).toContain('<strong>Failed:</strong> verify failed on attempt 3')
+  })
+  it('keeps the failure_reason of a run with no rows', () => {
+    const old = renderRuns([failedRun([])], [])
+    expect(old).toContain('<strong>Failed:</strong> raw text')
+  })
+})

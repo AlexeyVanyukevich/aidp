@@ -15,6 +15,7 @@ import {
 } from '@zellige/react'
 import { api, ApiError } from '../api'
 import { useAnnouncer } from '../announce'
+import { FailureLine, failureAnnouncement } from './FailureLine'
 import { waitingLine } from './waiting'
 import { columns, LABELS, stepPatch } from '../board/columns'
 import { isConflict } from '../errors'
@@ -182,19 +183,23 @@ export function CardDrawer() {
   }
   useEffect(() => {
     if (task.data === undefined) return
-    const { key: taskKey, state, draft_failure: draftFailure, block } = task.data
+    const { key: taskKey, state, draft_failure: draftFailure, block, failure } = task.data
     const from = seen.current
     seen.current = state
     if (from === undefined || from === state) return
     const say = (latestVersion: number | null) => {
-      const text = stateAnnouncement({
-        key: taskKey,
-        from,
-        to: state,
-        latestVersion,
-        draftFailure,
-        block,
-      })
+      // A task that turns Failed says why, in place of the move.
+      const text =
+        state === 'failed' && failure !== null && draftFailure === null
+          ? failureAnnouncement(taskKey, failure.reason)
+          : stateAnnouncement({
+              key: taskKey,
+              from,
+              to: state,
+              latestVersion,
+              draftFailure,
+              block,
+            })
       setMessage(`${lead.current === '' ? '' : `${lead.current} `}${text}`)
       lead.current = ''
     }
@@ -525,6 +530,9 @@ export function CardDrawer() {
               )}
               {t.draft_failure !== null && (
                 <p className="block-reason">The last draft did not finish: {t.draft_failure}.</p>
+              )}
+              {t.state === 'failed' && t.draft_failure === null && t.failure !== null && (
+                <FailureLine reason={t.failure.reason} />
               )}
               <div className="card-actions">
                 <Button busy={move.isPending} onClick={() => step('up')}>

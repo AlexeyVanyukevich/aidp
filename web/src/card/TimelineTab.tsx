@@ -3,7 +3,8 @@ import { useQuery } from '@tanstack/react-query'
 import { Empty, Field, Select } from '@zellige/react'
 import { api } from '../api'
 import { Loaded } from '../Loaded'
-import type { ArtifactView, EventView, RunView, TaskView } from '../types'
+import { FAILURE_LABELS } from '../failure-labels'
+import type { ArtifactView, EventView, RunFailureView, RunView, TaskView } from '../types'
 import { BuildReportTables } from './BuildReportTables'
 import { buildReportGroups } from './buildReports'
 import { formatDuration, formatTokens } from './format'
@@ -16,6 +17,9 @@ import {
   timelineModel,
   type Band,
 } from './timeline'
+
+/** The runner's record of a failure that did not end the run; the board keeps it as a row. */
+const isFailureEvent = (e: EventView) => e.type === 'tool_call' && e.tool === 'run_failure'
 
 const tokensOf = (event: EventView) =>
   event.usage.input + event.usage.output + event.usage.cache_read + event.usage.cache_write
@@ -45,7 +49,32 @@ function Step({ event }: { event: EventView }) {
   )
 }
 
-function BandView({ band, artifacts }: { band: Band; artifacts: ArtifactView[] }) {
+function FailureRow({ failure }: { failure: RunFailureView }) {
+  return (
+    <li className="step step-failure">
+      <p>
+        <strong>{FAILURE_LABELS[failure.cause]}:</strong> {failure.reason}
+        {failure.final && <span className="muted"> · the run ended here</span>}
+      </p>
+      {failure.detail !== null && failure.detail !== undefined && (
+        <details>
+          <summary>Detail</summary>
+          <pre>{JSON.stringify(failure.detail, null, 2)}</pre>
+        </details>
+      )}
+    </li>
+  )
+}
+
+function BandView({
+  band,
+  artifacts,
+  failures,
+}: {
+  band: Band
+  artifacts: ArtifactView[]
+  failures: RunFailureView[]
+}) {
   const id = useId()
   const group =
     band.phase.name === 'build' ? buildReportGroups([band.phase], artifacts)[0] : undefined
@@ -56,6 +85,13 @@ function BandView({ band, artifacts }: { band: Band; artifacts: ArtifactView[] }
         {band.phase.status} · {formatTokens(band.tokens)} tokens
       </h3>
       {band.phase.summary_md && <p className="summary">{band.phase.summary_md}</p>}
+      {failures.length > 0 && (
+        <ul className="failures">
+          {failures.map((f) => (
+            <FailureRow key={f.id} failure={f} />
+          ))}
+        </ul>
+      )}
       {band.phase.name === 'build' &&
         (group === undefined ? <p>No build report saved.</p> : <BuildReportTables group={group} />)}
       <ol>
@@ -77,6 +113,8 @@ function RunTimeline({ runs }: { runs: RunView[] }) {
   const [chosen, setChosen] = useState<string | undefined>()
   const looseId = useId()
   const run = runs.find((r) => r.id === chosen) ?? defaultRun(runs)!
+  const failures = run.failures ?? []
+  const failedLine = failures.find((f) => f.final)?.reason ?? run.failure_reason
   const events = useQuery({ queryKey: ['events', run.id], queryFn: () => api.events(run.id) })
   return (
     <div className="timeline">
@@ -91,25 +129,38 @@ function RunTimeline({ runs }: { runs: RunView[] }) {
           </Select>
         </Field>
       )}
-      {run.failure_reason && (
+      {failedLine !== null && (
         <p className="failure">
-          <strong>Failed:</strong> {run.failure_reason}
+          <strong>Failed:</strong> {failedLine}
         </p>
       )}
       <Loaded query={events} failure="The run’s steps could not be loaded.">
         {(list) => {
-          const model = timelineModel(run.phases, list)
+          const model = timelineModel(
+            run.phases,
+            list.filter((e) => !isFailureEvent(e)),
+          )
           const kept = keptPlanLine(run)
+          const known = new Set(run.phases.map((p) => p.id))
+          const unplaced = failures.filter((f) => f.phase_id === null || !known.has(f.phase_id))
           return (
             <>
               {model.bands.map((band) => (
-                <BandView key={band.phase.id} band={band} artifacts={run.artifacts} />
+                <BandView
+                  key={band.phase.id}
+                  band={band}
+                  artifacts={run.artifacts}
+                  failures={failures.filter((f) => f.phase_id === band.phase.id)}
+                />
               ))}
-              {(model.loose.length > 0 || kept !== null) && (
+              {(model.loose.length > 0 || kept !== null || unplaced.length > 0) && (
                 <section aria-labelledby={looseId} className="band">
                   <h3 id={looseId}>Runner</h3>
                   <ol>
                     {kept !== null && <li className="step">{kept}</li>}
+                    {unplaced.map((f) => (
+                      <FailureRow key={f.id} failure={f} />
+                    ))}
                     {model.loose.map((e) => (
                       <Step key={e.id} event={e} />
                     ))}
