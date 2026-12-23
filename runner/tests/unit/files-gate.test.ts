@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   formatViolations,
+  gateBlockOutput,
   newlyChanged,
   violationsOf,
   type Changes,
@@ -20,6 +21,8 @@ const changes = (over: Partial<Changes>): Changes => ({
   excluded: [],
   allowed: ['src/retry.ts'],
   approvedMigrations: [],
+  forkPoint: [],
+  untracked: [],
   ...over,
 })
 
@@ -254,5 +257,185 @@ describe('formatViolations for a migration that differs', () => {
   })
   it('does not tell the builder to end its turn, since a Write clears it', () => {
     expect(text).not.toContain('end your turn')
+  })
+})
+
+const RESPELT_REASON = 'named in another case than the plan'
+const respelt = (path: string, planned: string, committed: boolean, tracked = true): Violation => ({
+  path,
+  reason: RESPELT_REASON,
+  committed,
+  planned,
+  tracked,
+})
+
+// R1, R3, R4, R7, R8: a changed path named in another case than the plan spells it.
+describe('violationsOf, a path in another case', () => {
+  interface Case {
+    name: string
+    input: Partial<Changes>
+    expected: Violation[]
+  }
+  const CASES: Case[] = [
+    {
+      name: 'a committed new file',
+      input: { committed: ['src/Retry.ts'], forkPoint: ['src/a.ts'] },
+      expected: [respelt('src/Retry.ts', 'src/retry.ts', true)],
+    },
+    {
+      name: 'an untracked new file',
+      input: {
+        uncommitted: ['src/Retry.ts'],
+        untracked: ['src/Retry.ts'],
+        forkPoint: ['src/a.ts'],
+      },
+      expected: [respelt('src/Retry.ts', 'src/retry.ts', false, false)],
+    },
+    {
+      name: 'a staged new file',
+      input: { uncommitted: ['src/Retry.ts'], forkPoint: ['src/a.ts'] },
+      expected: [respelt('src/Retry.ts', 'src/retry.ts', false)],
+    },
+    {
+      name: 'the folder of a / entry',
+      input: { committed: ['src/New/b.ts'], allowed: ['src/new/'], forkPoint: ['src/a.ts'] },
+      expected: [respelt('src/New/b.ts', 'src/new/b.ts', true)],
+    },
+    {
+      name: 'a file the fork point holds in the path’s case',
+      input: {
+        committed: ['src/retry.ts'],
+        allowed: ['src/Retry.ts'],
+        forkPoint: ['src/retry.ts'],
+      },
+      expected: [],
+    },
+    {
+      name: 'a folder the fork point holds in the path’s case',
+      input: { committed: ['src/new.ts'], allowed: ['Src/new.ts'], forkPoint: ['src/a.ts'] },
+      expected: [],
+    },
+    {
+      name: 'a folder two entries spell two ways',
+      input: {
+        committed: ['src/newdir/a.ts', 'src/newdir/b.ts'],
+        allowed: ['src/newdir/a.ts', 'src/NewDir/b.ts'],
+      },
+      expected: [],
+    },
+    {
+      name: 'a case-only rename from the fork point to the plan’s spelling',
+      input: { committed: ['src/Retry.ts', 'src/retry.ts'], forkPoint: ['src/Retry.ts'] },
+      expected: [],
+    },
+    {
+      name: 'an unapproved migration',
+      input: { committed: ['db/migrations/004_X.ts'], allowed: ['db/migrations/004_x.ts'] },
+      expected: [{ path: 'db/migrations/004_X.ts', reason: UNAPPROVED, committed: true }],
+    },
+    // The guard saw this folder as already there; the fork point does not hold it.
+    {
+      name: 'a folder a command made in another case',
+      input: {
+        uncommitted: ['src/New/retry.ts'],
+        untracked: ['src/New/retry.ts'],
+        allowed: ['src/new/retry.ts'],
+        forkPoint: ['src/a.ts'],
+      },
+      expected: [respelt('src/New/retry.ts', 'src/new/retry.ts', false, false)],
+    },
+  ]
+  describe.each<NodeJS.Platform>(['win32', 'darwin'])('%s', (platform) => {
+    it.each(CASES)('$name', ({ input, expected }) => {
+      expect(violationsOf(changes(input), platform)).toEqual(expected)
+    })
+    it.each(['config/.ENV.local', 'config/.Env', 'config/.ENV.EXAMPLE'])(
+      'covers no `%s` by a / entry',
+      (path) => {
+        const input = changes({ committed: [path], allowed: ['config/'] })
+        expect(violationsOf(input, platform)).toEqual([
+          { path, reason: NOT_IN_PLAN, committed: true },
+        ])
+      },
+    )
+  })
+
+  it.each(['src/Retry.ts', 'src/New/b.ts'])('on Linux, `%s` is not in the plan', (path) => {
+    const input = changes({
+      committed: [path],
+      allowed: ['src/retry.ts', 'src/new/'],
+      forkPoint: ['src/a.ts'],
+    })
+    expect(violationsOf(input, 'linux')).toEqual([{ path, reason: NOT_IN_PLAN, committed: true }])
+  })
+
+  it('on Linux, a / entry still covers a dotenv name in another case', () => {
+    const input = changes({ committed: ['config/.ENV.local'], allowed: ['config/'] })
+    expect(violationsOf(input, 'linux')).toEqual([])
+  })
+})
+
+// R5
+describe('the report of a path in another case', () => {
+  const HASH = 'a'.repeat(40)
+  const found: Violation[] = [
+    respelt('src/Retry.ts', 'src/retry.ts', false, false),
+    respelt('lib/Done.ts', 'lib/done.ts', true),
+    { path: 'src/extra.ts', reason: NOT_IN_PLAN, committed: true },
+    { path: 'notes.txt', reason: NOT_IN_PLAN, committed: false },
+  ]
+  const text = formatViolations(found, HASH)
+  const only = formatViolations([respelt('lib/Done.ts', 'lib/done.ts', true)], HASH)
+
+  it('gives each changed path its planned spelling and says to rename it', () => {
+    expect(text).toContain('`src/Retry.ts` → `src/retry.ts`')
+    expect(text).toContain('`lib/Done.ts` → `lib/done.ts`')
+    expect(text).toContain('Rename')
+    expect(text).toContain('commit the rename of `lib/Done.ts`')
+  })
+
+  it('renames through a temporary name in one line, with git only for a tracked path', () => {
+    expect(text).toContain(
+      '`git mv lib/Done.ts lib/rename-Done.ts && git mv lib/rename-Done.ts lib/done.ts`',
+    )
+    expect(text).toContain(
+      '`mv src/Retry.ts src/rename-Retry.ts && mv src/rename-Retry.ts src/retry.ts`',
+    )
+  })
+
+  it('renames each folder once, top down', () => {
+    const lines = formatViolations(
+      [respelt('A/B/c.ts', 'a/b/c.ts', false, false), respelt('A/d.ts', 'a/d.ts', false, true)],
+      HASH,
+    )
+      .split('\n')
+      .filter((line) => line.includes('mv '))
+    expect(lines).toEqual([
+      '- `git mv A rename-A && git mv rename-A a`',
+      '- `mv a/B a/rename-B && mv a/rename-B a/b`',
+    ])
+  })
+
+  it('gives no undo, delete or ask text for it', () => {
+    expect(only).not.toMatch(/git checkout|git rm|delete|request_approval|Undo/)
+  })
+
+  it('keeps the other violations’ undo text', () => {
+    expect(text).toContain(`git checkout ${HASH} -- src/extra.ts`)
+    expect(text).not.toContain(`git checkout ${HASH} -- lib/Done.ts`)
+    expect(text).not.toContain('git rm lib/Done.ts')
+    expect(text).toContain('An uncommitted path: delete the file')
+    expect(text).toContain('out_of_plan')
+  })
+
+  it('lists the planned spelling in the block output and names renaming', () => {
+    const output = gateBlockOutput(found, 3, false)
+    expect(output).toContain(
+      'src/Retry.ts – named in another case than the plan, rename to src/retry.ts (uncommitted)',
+    )
+    expect(output).toContain('rename to lib/done.ts (committed)')
+    expect(output).toContain('Rename each path named in another case')
+    expect(output).toContain('Allow files')
+    expect(gateBlockOutput(found.slice(0, 2), 3, false)).not.toMatch(/Allow files|delete/)
   })
 })

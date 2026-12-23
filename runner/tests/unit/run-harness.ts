@@ -107,6 +107,8 @@ export interface Script {
   verifierLeaves?: { uncommitted?: string[]; ignored?: string[]; files?: Record<string, string> }
   /** Paths of the worktree that git does not track: an undo deletes their file. */
   untracked?: string[]
+  /** The paths the fork point holds; none unless set. */
+  forkPaths?: string[]
   /** Paths the worktree holds once setup has run. */
   afterSetup?: string[]
   /** The worktree's HEAD once each Verify that ends ok has run, in turn. */
@@ -497,8 +499,11 @@ export function harness(script: Script) {
         mergeBase: holds,
         committed: [...tree.committed],
         uncommitted: [...tree.uncommitted],
+        untracked: [...(script.untracked ?? [])],
       }
     },
+    pathsAt: async (_dir: string, commit: string) =>
+      commit === holds ? [...(script.forkPaths ?? [])] : [],
     currentBranch: async () => {
       if (script.currentBranchFails === true)
         throw new GitError('git rev-parse', 'not a git repository')

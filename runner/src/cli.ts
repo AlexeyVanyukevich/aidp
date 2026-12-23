@@ -85,6 +85,8 @@ async function filesFeedback(
         uncommitted: changed.uncommitted,
         excluded: readExcluded(runDir),
         allowed,
+        forkPoint: await git.pathsAt(worktree.path, changed.mergeBase),
+        untracked: changed.untracked,
         approvedMigrations: approved,
         ...copies,
       },

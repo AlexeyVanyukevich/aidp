@@ -10,6 +10,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { foldsCase } from '@board/platform'
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '../../src/api.js'
 import type { ArtifactView, Checkpoint, RunnerEvent, RunWork, Work } from '../../src/contract.js'
@@ -1189,6 +1190,44 @@ describe('the files gate', () => {
     expect(await carryOut(resumeAt(at, allowed), h.deps)).toBe('review')
     expect(h.calls).toContain('start verify-2')
     expect(h.testRuns).toHaveLength(1)
+  })
+
+  // R6: the gate judges a path's case against the paths the fork point holds.
+  describe('a planned path in another case', () => {
+    const folds = foldsCase(process.platform)
+
+    it('AC8: goes round with the planned spelling of a file Build left in another case', async () => {
+      const h = harness({ trees: [{ committed: ['src/Retry.ts'] }, {}] })
+      expect(await carryOut(start, h.deps)).toBe('review')
+      const second = h.checkpoints().find((c) => c.stage === 'build' && c.attempt === 2)
+      expect(second).toMatchObject({ failing_report_id: 'files_gate' })
+      const report = readFileSync(join(RUN_DIR(h.home), 'files-gate-report.md'), 'utf8')
+      expect(report).toContain(folds ? '`src/Retry.ts` → `src/retry.ts`' : 'not in the plan')
+    })
+
+    it('AC8: passes a change to a file the fork point holds in another case than listed', async () => {
+      const h = harness({
+        initial: { committed: ['src/retry.ts'] },
+        forkPaths: ['src/retry.ts'],
+      })
+      h.artifacts.push({
+        id: 'plan-1',
+        kind: 'plan',
+        phase_id: 'plan-phase',
+        body_md: '1. Backoff',
+        uri: null,
+        data: {
+          summary: 's',
+          confidence: 'high',
+          steps: [{ title: 'b', requirements: ['R1'], files: ['src/Retry.ts'] }],
+          checks: [],
+        },
+      })
+      await carryOut(resumeAt(checkpoint('tests', 1), ['src/Retry.ts']), h.deps)
+      expect(h.sent.find((e) => e.tool === 'files_gate')).toMatchObject({
+        status: folds ? 'ok' : 'error',
+      })
+    })
   })
 
   describe('an approved migration the build changed', () => {

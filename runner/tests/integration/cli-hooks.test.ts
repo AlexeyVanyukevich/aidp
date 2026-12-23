@@ -11,13 +11,14 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { foldsCase, projectShell } from '@board/platform'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { realExec } from '../../src/exec.js'
 import { runnerCode } from '../../src/fingerprint.js'
 import { Git } from '../../src/git.js'
 import { prepareRunDir } from '../../src/phases/run-dir.js'
 import { CLI_PATH } from '../../src/self.js'
-import { targetRepository, useTestGitIdentity } from './target-repo.js'
+import { pushToMain, targetRepository, useTestGitIdentity } from './target-repo.js'
 
 const CODE = runnerCode()
 
@@ -348,9 +349,17 @@ describe('board-cli feedback on a Bash call in Build', () => {
 
   /** A run directory and a worktree in which a Bash call has just created `notes.txt`. */
   async function setup(
-    over: { allowed?: boolean; base?: string; notes?: boolean; plan?: string[] } = {},
+    over: {
+      allowed?: boolean
+      base?: string
+      notes?: boolean
+      plan?: string[]
+      /** Changes the remote's main before the worktree is made. */
+      prepare?: (repo: string) => void
+    } = {},
   ) {
     const { repo } = targetRepository()
+    over.prepare?.(repo)
     const worktree = join(mkdtempSync(join(tmpdir(), 'wt-')), 'run')
     await new Git(realExec, 'gh').prepareWorktree(repo, 'main', 'board/PAY-1-r1', worktree)
     if (over.notes !== false) writeFileSync(join(worktree, 'notes.txt'), 'x\n')
@@ -380,6 +389,79 @@ describe('board-cli feedback on a Bash call in Build', () => {
     tool_response: {},
   })
   const recorded = (runDir: string) => readFileSync(join(runDir, 'events.ndjson'), 'utf8')
+
+  const folds = foldsCase(process.platform)
+  const write = (dir: string, path: string) => {
+    mkdirSync(join(dir, path, '..'), { recursive: true })
+    writeFileSync(join(dir, path), 'export const x = 1\n')
+  }
+  const reasonAfter = (worktree: string, env: Record<string, string>): string | null => {
+    const result = call(['event', 'PostToolUse'], bash(worktree), env)
+    expect(result.status).toBe(0)
+    return result.stdout === '' ? null : (JSON.parse(result.stdout) as { reason: string }).reason
+  }
+  /** A main with a file in `src/` and no `src/retry.ts`. */
+  const withoutRetry = (repo: string) => {
+    rmSync(join(repo, 'src/retry.ts'))
+    pushToMain(repo, { 'src/other.ts': 'export const other = 1\n' }, 'no retry yet')
+  }
+
+  it('AC7: gives the planned spelling of a file created in another case', async () => {
+    const { worktree, env } = await setup({ notes: false, prepare: withoutRetry })
+    write(worktree, 'src/Retry.ts')
+    const reason = reasonAfter(worktree, env)
+    expect(reason).toContain('src/Retry.ts')
+    expect(reason).toContain(folds ? '`src/retry.ts`' : 'not in the plan')
+  })
+
+  it('AC7: judges a file the fork point holds by the fork point’s spelling', async () => {
+    const { worktree, env } = await setup({
+      notes: false,
+      plan: ['src/Old.ts'],
+      prepare: (repo) => pushToMain(repo, { 'src/old.ts': 'export const old = 1\n' }, 'old'),
+    })
+    write(worktree, 'src/old.ts')
+    const reason = reasonAfter(worktree, env)
+    if (folds) expect(reason).toBeNull()
+    else expect(reason).toContain('not in the plan')
+  })
+
+  interface Rename {
+    name: string
+    plan: string
+    created: string
+    committed: boolean
+  }
+  const RENAMES: Rename[] = [
+    { name: 'an untracked file', plan: 'src/retry.ts', created: 'src/Retry.ts', committed: false },
+    { name: 'a committed file', plan: 'src/retry.ts', created: 'src/Retry.ts', committed: true },
+    { name: 'a committed folder', plan: 'src/new/', created: 'src/New/a.ts', committed: true },
+  ]
+  it.runIf(folds).each(RENAMES)(
+    'is silent once the report’s commands have renamed $name',
+    async ({ plan, created, committed }) => {
+      const { worktree, env } = await setup({
+        notes: false,
+        plan: [plan],
+        prepare: withoutRetry,
+      })
+      const git = (...args: string[]) => spawnSync('git', args, { cwd: worktree }).status
+      const commit = () => {
+        expect(git('add', '-A')).toBe(0)
+        expect(git('commit', '-q', '-m', 'work')).toBe(0)
+      }
+      write(worktree, created)
+      if (committed) commit()
+      const reason = reasonAfter(worktree, env) ?? ''
+      const commands = [...reason.matchAll(/`((?:git )?mv [^`]+)`/g)].map((m) => m[1] ?? '')
+      expect(commands).not.toEqual([])
+      const shell = projectShell({ platform: process.platform, env: process.env })
+      for (const command of commands)
+        expect(spawnSync(shell, ['-c', command], { cwd: worktree }).status).toBe(0)
+      if (committed) commit()
+      expect(reasonAfter(worktree, env)).toBeNull()
+    },
+  )
 
   it('AC17: blocks with the report when the call left a file outside the plan', async () => {
     const { worktree, runDir, env } = await setup()

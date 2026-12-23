@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isAllowed, judgeAllowed, type Judgement } from '../../src/allowed-files.js'
+import { judgeAllowed, type Judgement } from '../../src/allowed-files.js'
 
 interface Row {
   name: string
@@ -76,9 +76,10 @@ const ROWS: Row[] = [
   { name: 'no entries', allowed: [], path: 'a.ts', expected: false },
 ]
 
-describe('isAllowed', () => {
+describe('judgeAllowed, an exact and a / entry', () => {
   it.each(ROWS)('$name', (row) => {
-    expect(isAllowed(row.path, row.allowed)).toBe(row.expected)
+    const judged = judgeAllowed(row.path, row.allowed, 'linux', () => null)
+    expect(judged.kind === 'allowed').toBe(row.expected)
   })
 })
 

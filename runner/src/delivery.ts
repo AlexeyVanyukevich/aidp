@@ -707,6 +707,8 @@ export async function carryOut(
         uncommitted: changed.uncommitted,
         excluded: readExcluded(runDir),
         allowed: readAllowed(runDir) ?? [],
+        forkPoint: await deps.git.pathsAt(worktree, changed.mergeBase),
+        untracked: changed.untracked,
         approvedMigrations: approved,
         ...copies,
       },

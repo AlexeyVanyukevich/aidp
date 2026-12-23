@@ -330,13 +330,18 @@ export class Git {
   /**
    * What the branch changed, as paths relative to the worktree root: `committed` is the net
    * difference from the merge-base with `origin/<base>`; `uncommitted` is staged, unstaged and
-   * untracked (never ignored) paths. Every listing runs with `-z`, so a path comes back exactly
-   * as stored, never quoted.
+   * untracked (never ignored) paths, and `untracked` those of them git does not track. Every
+   * listing runs with `-z`, so a path comes back exactly as stored, never quoted.
    */
   async changedPaths(
     dir: string,
     base: string,
-  ): Promise<{ mergeBase: string; committed: string[]; uncommitted: string[] }> {
+  ): Promise<{
+    mergeBase: string
+    committed: string[]
+    uncommitted: string[]
+    untracked: string[]
+  }> {
     const root = (await this.run('git', ['-C', dir, 'rev-parse', '--show-toplevel'])).trim()
     const list = async (args: string[]) =>
       (await this.run('git', ['-C', root, ...args])).split('\0').filter((p) => p !== '')
@@ -350,7 +355,14 @@ export class Git {
       mergeBase,
       committed: [...new Set(committed)].sort(),
       uncommitted: [...new Set([...tracked, ...untracked])].sort(),
+      untracked,
     }
+  }
+
+  /** Every path `commit` holds, relative to the worktree root, as stored. */
+  async pathsAt(dir: string, commit: string): Promise<string[]> {
+    const args = ['-C', dir, 'ls-tree', '-r', '-z', '--name-only', '--full-tree', commit]
+    return (await this.run('git', args)).split('\0').filter((p) => p !== '')
   }
 
   /**
