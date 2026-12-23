@@ -1614,7 +1614,7 @@ through `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`, aft
 the owner set there, so worktrees under the board's home may hold paths past 260 characters;
 no repository's config is written. Every `claude` process also gets
 `CLAUDE_CODE_USE_POWERSHELL_TOOL=0`, which turns off the `PowerShell` tool Claude Code offers on
-Windows. A session keeps only the nine run variables the runner sets for it: `BOARD_URL`,
+Windows. A `verify` or `help` process also gets `FORCE_PROMPT_CACHING_5M=1`, set after the inherited environment so it overrides it: those sessions rarely pause past five minutes, so they write the cheaper five-minute cache entries; no other phase gets it and keeps the one-hour entries. A session keeps only the nine run variables the runner sets for it: `BOARD_URL`,
 `BOARD_RUN_TOKEN`, `BOARD_RUN_ID`, `BOARD_PHASE_ID`, `BOARD_PHASE`, `BOARD_AGENT`,
 `BOARD_RUN_DIR`, `BOARD_WORKTREE` and `BOARD_RUNNER_CODE` (the runner's code fingerprint, below). The test command alone may also get `BOARD_TESTS_PASSED_AT`, the commit it last passed on in this run (see the test command's result), which `runTestCommand` takes as an extra option; the setup command never does. The setup command and the test command each get their own
 temporary `BOARD_HOME`, a fresh `aidp-command-*` directory under the OS temporary directory,
@@ -3257,8 +3257,8 @@ Events, through `POST /api/runner/events`, idempotent on their ids. `phase_start
 `run_end`, `checkpoint`, a blocking `error` and the plan gate's `approval_requested` also move
 the board. Usage per message comes from the stream's `message_delta`; a message cut off before
 it is recorded from its `message_start`, marked `cut`. A subagent's usage comes from its `Agent`
-result; the remainder of each process's `modelUsage`, beyond the session's previous totals, is one
-`claude-code` event. While the board is unreachable, events wait in the run directory's
+result; each usage carries `cache_write_5m`, the part of `cache_write` written at the five-minute rate (the rest is one-hour): read from the usage's `cache_creation.ephemeral_5m_input_tokens`, else the sum of its `iterations[]`, else its `message_start`'s, never above `cache_write`. The remainder of each process's `modelUsage`, beyond the session's previous totals, is one
+`claude-code` event, which has no breakdown (`cache_write_5m` 0). The server accepts `cache_write_5m` as optional (absent counts as 0), refuses an event with more than its `cache_write` as a 400 `validation_error` before storing any event of the batch, and stores it in `events.cache_write_5m`. While the board is unreachable, events wait in the run directory's
 `events.ndjson` and replay in order. The runner's own events travel with the token the runner
 issues at the start of its carry (12 hours), never a phase's token; a phase's process gets its
 own, retired when it ends. A Build's `Bash` `tool_call` events carry `output_tail` in their payload: the call's stdout, then a newline and stderr when it has any, cut to its last 65,536 characters (no other tool or phase gets it). The Timeline prints a step's whole payload in the step's collapsed details, so a Build `Bash` step there shows its `output_tail` too. The runner also registers `PostToolUseFailure` for every tool (`board-cli event PostToolUseFailure`) and records each failed call as a `tool_call` with status `error`; it writes no pause or help marker and runs no files check. A failing Build `Bash` call's `output_tail` is the hook input's `error` text (for Claude Code 2.1.287: `Exit code <n>`, then the stdout and stderr lines), cut to its last 65,536 characters as a successful call's is; no other tool or phase gets it. Claude Code itself cuts a very long `error` before the hook sees it: a call printing about 80,000 characters arrived as 10,040 characters that kept the start of the output and lost the middle and end, so the failing line of such a call is not kept and `save_build_report` refuses it as `NOT_KEPT`. A failing call's end reaches the board through the long-proof form the builder is told to use: the output goes to a temporary file, only its last 8,000 characters are printed, and the command's own exit status is returned, so the call is still recorded with status `error`. A call denied by the guard fires neither hook. A refused MCP tool call (`isError: true`) fires `PostToolUseFailure`, with the tool's reply text as `error`, so a refused `save_build_report` is recorded as a failed call. The runner's `tool_call` payload otherwise holds the tool use id and the input, cut at 4,096 characters. Every request the runner makes times out — a claim's wait
@@ -3267,9 +3267,9 @@ plus 10 seconds, 30 seconds otherwise — and is retried.
 ## Costs
 
 Never stored: every figure is events × the price row in effect on the event's day
-(`./run price:set`). Claude Code reports a resumed session's usage cumulatively, so a phase's
+(`./run price:set`). A price row has two cache-write rates: `cache_write`, the one-hour rate, and `cache_write_5m`, the five-minute rate (migration `027` backfilled it as 1.25 times `input`); an event's `cache_write_5m` tokens cost the second and its other cache-write tokens the first, in the Cost tab, the per-task totals and the per-user totals alike. The remainder `claude-code` event has no breakdown and is priced at the one-hour rate. Claude Code reports a resumed session's usage cumulatively, so a phase's
 reported cost is the sum of each process's share beyond the session's previous total. The Cost
-tab flags a phase more than 2% apart from it, which means a stale price row — except a phase
+tab flags a phase more than 2% apart from it, which means a stale price row (or, in a Verify or help phase, a remainder event that wrote five-minute entries Claude Code priced as such: to judge whether `FORCE_PROMPT_CACHING_5M` is obeyed, read the message events' `cache_write_5m`, which equals `cache_write` when it is, and check the remainder event's `cache_write` before blaming the variable) — except a phase
 marked **interrupted**, one a process of which was stopped or lost, whose own figure in Claude
 Code misses part of it and which is not compared.
 
