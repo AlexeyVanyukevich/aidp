@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, realpathSync } from 'node:fs'
+import { chmodSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from './fixtures'
@@ -364,6 +364,65 @@ test('a project switches to a clone the board keeps, and a refused clone says wh
   await expect(alert).toBeVisible()
   await expect(alert).toBeFocused()
   await expectAccessible(page)
+})
+
+// A command that resolves in the own path (an uncommitted script) but not in the board's clone
+// of the base branch refuses the switch, and the alert names which command.
+test.describe('a switch to the kept clone refused because a command does not resolve there', () => {
+  const cases = [
+    {
+      title: 'test command',
+      script: 'check.sh',
+      sentence: 'The test command unit does not resolve in the board’s clone of the base branch.',
+      setup: false,
+    },
+    {
+      title: 'setup command',
+      script: 'setup.sh',
+      sentence: 'The setup command does not resolve in the board’s clone of the base branch.',
+      setup: true,
+    },
+  ]
+  for (const c of cases) {
+    test(`a ${c.title} that only the own path has is named in the alert`, async ({
+      page,
+      request,
+    }) => {
+      const key = randomKey('K')
+      const path = repository('kept')
+      writeFileSync(join(path, c.script), '#!/bin/sh\ntrue\n')
+      chmodSync(join(path, c.script), 0o755)
+      const registered = await request.post(appUrl('/api/projects'), {
+        data: {
+          key,
+          name: `Refuse ${key}`,
+          repo_path: path,
+          github_repo: 'owner/kept',
+          base_branch: 'main',
+          ...(c.setup ? { setup_command: `./${c.script}` } : {}),
+        },
+      })
+      expect(registered.ok()).toBe(true)
+      if (!c.setup) {
+        const added = await request.post(appUrl(`/api/projects/${key}/test-commands`), {
+          data: { name: 'unit', command: `./${c.script}` },
+        })
+        expect(added.ok()).toBe(true)
+      }
+
+      await page.goto(appUrl('/'))
+      const item = page.getByRole('listitem').filter({ hasText: `${key} Refuse ${key}` })
+      await item.getByRole('button', { name: `Edit repository path of ${key}` }).click()
+      await item.getByRole('radio', { name: 'A clone the board keeps' }).check()
+      await item.getByRole('button', { name: 'Save' }).click()
+      const alert = item.getByRole('alert').filter({ hasText: c.sentence })
+      await expect(alert).toBeVisible()
+      await expect(alert).toBeFocused()
+      await expectAccessible(page)
+      await item.getByRole('button', { name: 'Cancel' }).click()
+      await expect(item).toContainText(`Repository path: ${realpathSync(path)}`)
+    })
+  }
 })
 
 test('registering a repository the board cannot clone says so on the GitHub field', async ({

@@ -1247,8 +1247,12 @@ The Projects page shows each project's `Repository path: <path>` with an `Edit r
 repository's clone on this machine.", `Save`, `Cancel`). A refusal on `repo_path` stays on the field
 in one sentence per reason (`web/src/projectProblems.ts`, `repoPathProblem`; "That path cannot be
 used." for a reason the page does not know) and takes focus; `run_in_flight` ("<KEY-n> has a run in
-flight; let it finish, or cancel it, then change the path.") and any other failure ("The repository
-path could not be saved. Try again.") go in the form's alert, which takes focus. A save announces
+flight; let it finish, or cancel it, then change the path."), a keeper failure and, with "A clone the
+board keeps" chosen, a `setup_command`, `test_command` or `no_shell` refusal on `repo_path`
+(`keptSwitchProblem`: "The setup command does not resolve in the board’s clone of the base
+branch.", the same for "The test command <name>", or the shell sentence) go in the form's alert,
+which takes focus, as does any other failure ("The repository path could not be saved. Try
+again."). A save announces
 "<KEY> now uses <path>." in the page's status region. The registration form's path field shows the
 same sentences.
 
@@ -1286,7 +1290,9 @@ the board keeps", the default, hides the Repository path field; "A clone I keep 
 shows it), and each project's edit form offers the same two, preselected from `repo_kept`. A kept
 project's line ends with " (kept by the board)". The page's words for `clone_failed`,
 `base_missing`, `folder_in_use` and `fetch_failed` are in `web/src/projectProblems.ts`
-(`keeperProblem`); a refusal that is not on a field the form shows goes in the edit form's alert.
+(`keeperProblem`); a refusal that is not on a field the form shows goes in the edit form's alert,
+where `keptSwitchProblem` also words `setup_command`, `test_command` and `no_shell` for a switch to
+the kept clone.
 
 The claim's work carries `repo_kept` for the project and each link, and a decision help's work
 carries `github_repo` and `repo_kept`; absent means false. Before the first git step on a kept

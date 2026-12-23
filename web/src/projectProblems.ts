@@ -23,6 +23,26 @@ export function keeperProblem(error: unknown): string | undefined {
 }
 
 /**
+ * The sentence for a switch to the kept clone refused because a command does not resolve in the
+ * board's clone (or no shell could check it); undefined for any other refusal.
+ */
+export function keptSwitchProblem(error: unknown): string | undefined {
+  const refusal = invalidReason(error)
+  switch (refusal?.reason) {
+    case 'setup_command':
+      return 'The setup command does not resolve in the board’s clone of the base branch.'
+    case 'test_command':
+      return refusal.name === undefined
+        ? 'A test command does not resolve in the board’s clone of the base branch.'
+        : `The test command ${refusal.name} does not resolve in the board’s clone of the base branch.`
+    case 'no_shell':
+      return NO_SHELL
+    default:
+      return undefined
+  }
+}
+
+/**
  * A refused repository path, in the page's words: one sentence per reason the server gives, and a
  * plain one for a reason this page does not know yet. `githubRepo` is the project's own.
  */
