@@ -93,6 +93,8 @@ export interface Usage {
   output: number
   cache_read: number
   cache_write: number
+  /** The part of `cache_write` written at the five-minute rate; the rest is one-hour. */
+  cache_write_5m: number
 }
 
 export interface RunnerEvent {
@@ -302,4 +304,10 @@ export interface RunView {
   artifacts: ArtifactView[]
 }
 
-export const ZERO_USAGE: Usage = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
+export const ZERO_USAGE: Usage = {
+  input: 0,
+  output: 0,
+  cache_read: 0,
+  cache_write: 0,
+  cache_write_5m: 0,
+}

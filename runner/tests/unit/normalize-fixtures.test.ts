@@ -68,6 +68,10 @@ describe.each(['plain', 'subagent'])('the %s recording', (name) => {
     }
   })
 
+  it('writes no five-minute cache entries, as the recording has none', () => {
+    for (const e of events) expect(e.usage.cache_write_5m).toBe(0)
+  })
+
   it('reports Claude Code’s own cost per model', () => {
     expect(normalizer.reportedCost()).toEqual(
       Object.fromEntries(Object.entries(result.modelUsage).map(([m, u]) => [m, u.costUSD])),
@@ -90,6 +94,7 @@ describe('the subagent recording', () => {
       output: recorded.usage!.output_tokens,
       cache_read: recorded.usage!.cache_read_input_tokens,
       cache_write: recorded.usage!.cache_creation_input_tokens,
+      cache_write_5m: 0,
     })
   })
 })

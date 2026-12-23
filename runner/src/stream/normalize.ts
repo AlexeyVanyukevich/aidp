@@ -7,6 +7,8 @@ interface ApiUsage {
   output_tokens?: number
   cache_read_input_tokens?: number
   cache_creation_input_tokens?: number
+  cache_creation?: { ephemeral_5m_input_tokens?: number }
+  iterations?: { cache_creation?: { ephemeral_5m_input_tokens?: number } }[]
 }
 
 export interface ModelUsage {
@@ -35,11 +37,28 @@ const record = (value: unknown): Line | undefined =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Line) : undefined
 const num = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
 
-const toUsage = (u: ApiUsage | undefined): Usage => ({
+/**
+ * The five-minute part of a usage's cache writes: its own `cache_creation` breakdown, else the
+ * sum of its iterations', else `fallback` (the message's start). Never above the writes.
+ */
+const fiveMinutes = (u: ApiUsage | undefined, fallback = 0): number => {
+  const own = record(u?.cache_creation)?.ephemeral_5m_input_tokens
+  let found: number | undefined = typeof own === 'number' ? num(own) : undefined
+  if (found === undefined && Array.isArray(u?.iterations)) {
+    const parts = u.iterations
+      .map((it) => record(record(it)?.cache_creation)?.ephemeral_5m_input_tokens)
+      .filter((v): v is number => typeof v === 'number')
+    if (parts.length > 0) found = parts.reduce((a, b) => a + num(b), 0)
+  }
+  return Math.min(found ?? fallback, num(u?.cache_creation_input_tokens))
+}
+
+const toUsage = (u: ApiUsage | undefined, fallback = 0): Usage => ({
   input: num(u?.input_tokens),
   output: num(u?.output_tokens),
   cache_read: num(u?.cache_read_input_tokens),
   cache_write: num(u?.cache_creation_input_tokens),
+  cache_write_5m: fiveMinutes(u, fallback),
 })
 
 /** The last `rate_limit_event` whose status was `rejected`. */
@@ -56,7 +75,7 @@ export interface SyntheticMessage {
   text: string
 }
 
-const ZERO: Usage = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
+const ZERO: Usage = { input: 0, output: 0, cache_read: 0, cache_write: 0, cache_write_5m: 0 }
 
 /**
  * Turns one `claude -p` process's stream-json into usage events, so that their sum per model is
@@ -108,12 +127,13 @@ export class StreamNormalizer {
     usage: Usage,
     payload: Record<string, unknown>,
   ): RunnerEvent {
-    const sum = this.attributed.get(model) ?? { input: 0, output: 0, cache_read: 0, cache_write: 0 }
+    const sum = this.attributed.get(model) ?? ZERO
     this.attributed.set(model, {
       input: sum.input + usage.input,
       output: sum.output + usage.output,
       cache_read: sum.cache_read + usage.cache_read,
       cache_write: sum.cache_write + usage.cache_write,
+      cache_write_5m: sum.cache_write_5m + usage.cache_write_5m,
     })
     return newEvent(
       { runId: this.options.runId, phaseId: this.options.phaseId, type: 'message', agent, model },
@@ -146,7 +166,10 @@ export class StreamNormalizer {
           return []
         }
         if (event?.type === 'message_delta' && this.current !== undefined) {
-          const usage = toUsage(record(event.usage) as ApiUsage | undefined)
+          const usage = toUsage(
+            record(event.usage) as ApiUsage | undefined,
+            this.current.usage.cache_write_5m,
+          )
           const model = this.current.model
           this.current = undefined
           const stop = record(event.delta)?.stop_reason
@@ -278,6 +301,7 @@ export class StreamNormalizer {
           0,
           total.cacheCreationInputTokens - before.cache_write - done.cache_write,
         ),
+        cache_write_5m: 0,
       }
       if (rest.input + rest.output + rest.cache_read + rest.cache_write > 0) {
         events.push(this.emit('claude-code', model, rest, { unattributed: true }))
