@@ -499,12 +499,12 @@ describe('the scenarios run what they run today', () => {
     },
     {
       name: 'price:set',
-      argv: ['price:set', 'claude-opus-5-5', '5', '25', '0.5', '6.25'],
+      argv: ['price:set', 'claude-opus-5-5', '5', '25', '0.5', '10', '6.25'],
       commands: [
         { line: 'docker compose up -d db' },
         { line: 'npm run --silent --workspace server migrate', database: COMPOSE_DB_URL },
         {
-          line: 'server: npx tsx scripts/set-price.ts claude-opus-5-5 5 25 0.5 6.25',
+          line: 'server: npx tsx scripts/set-price.ts claude-opus-5-5 5 25 0.5 10 6.25',
           database: COMPOSE_DB_URL,
         },
       ],

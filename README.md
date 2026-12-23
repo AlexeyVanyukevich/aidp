@@ -128,10 +128,11 @@ use, from Anthropic's price list, in USD per million tokens — a help that answ
 (suggest, suggest all, explain) runs on Sonnet, a help on a decision of the card on Opus
 (`claude-opus-5-5`), every other phase, the spec-writer included, on Sonnet, Claude Code's own calls on Haiku:
 
-    ./run price:set <model id> <input> <output> <cache read> <cache write>
+    ./run price:set <model id> <input> <output> <cache read> <cache write> <cache write 5m>
 
-The Cost tab names any model that still has no price. Cache writes take the one-hour rate, except
-on Haiku 5.5 (`claude-haiku-5-5`), where they take the five-minute rate.
+The Cost tab names any model that still has no price. `<cache write>` is the one-hour cache-write
+rate and `<cache write 5m>` the five-minute one: Verify and help sessions write five-minute entries,
+every other phase one-hour entries. On Haiku 5.5 (`claude-haiku-5-5`) give both the same rate.
 
 On a card, write the task's description and press **Draft spec**: the spec-writer reads it and
 the code, asks its questions in the card's Approvals tab, and leaves a spec in Spec review. Or

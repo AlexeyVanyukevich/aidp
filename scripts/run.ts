@@ -1053,7 +1053,7 @@ function usage(m: Machine): number {
   ${BOLD}check:all${OFF}  check, then the browser journeys (one retry each) and the flaky ones they list
   ${BOLD}migrate${OFF}    apply migrations to the local database
   ${BOLD}smoke${OFF}      one real task against a throwaway repository (spends tokens); --draft: drafted spec
-  ${BOLD}price:set${OFF}  record a model's price: <model> <input> <output> <cache_read> <cache_write> [from]
+  ${BOLD}price:set${OFF}  record a model's price: <model> <input> <output> <cache_read> <cache_write 1h> <cache_write_5m> [from]
   ${BOLD}user:add${OFF}   make an account with a one-time password: <email>
   ${BOLD}user:reset${OFF} give an account a new one-time password and end its sessions: <email>
   ${BOLD}project:hand-over${OFF} make a user the owner of projects: <email> [key...]
