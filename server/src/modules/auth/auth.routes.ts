@@ -27,7 +27,7 @@ function cookieToken(request: FastifyRequest): string | undefined {
 }
 
 /** `Secure` is left to the task that puts the board behind HTTPS. */
-function setCookie(reply: FastifyReply, token: string, maxAgeSeconds: number): void {
+export function setCookie(reply: FastifyReply, token: string, maxAgeSeconds: number): void {
   void reply.header(
     'set-cookie',
     `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSeconds}`,
@@ -45,6 +45,7 @@ function isPublic(method: string, path: string): boolean {
   return (
     (method === 'GET' && path === '/api/health') ||
     (method === 'POST' && path === '/api/auth/sign-in') ||
+    (method === 'POST' && path === '/api/auth/invitation/accept') ||
     path.startsWith('/api/runner/')
   )
 }

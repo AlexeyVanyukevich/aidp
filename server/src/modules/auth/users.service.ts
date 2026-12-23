@@ -9,7 +9,7 @@ function oneTimePassword(): string {
   return randomBytes(18).toString('base64url')
 }
 
-function cleanEmail(email: string): string {
+export function cleanEmail(email: string): string {
   const clean = email.trim()
   if (!/^[^\s@]+@[^\s@]+$/.test(clean) || clean.length > 320) {
     throw new ValidationError('That is not an email address', { field: 'email' })
