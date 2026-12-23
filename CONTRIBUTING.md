@@ -85,6 +85,11 @@ drops it at the end. In CI that server is PostgreSQL 17, preinstalled, on Window
 from charter's rule that the database is started by Testcontainers, and keeps its point, a real
 database (CHR-19).
 
+One test does not use the helper. The root suite's `tests/integration/run-db-ready.test.ts`
+starts a `postgres:16-alpine` container of its own, to check `./run`'s readiness command while
+the image initialises. It is skipped when `TEST_DATABASE_URL` is set, so in CI only Ubuntu
+runs it.
+
 To run the checks against a server of your own, set `TEST_DATABASE_URL` in the environment
 (`.env` is not read for the checks) to a URL whose user may create databases, for example
 `postgres://postgres:secret@localhost:5432/postgres`. `./run check`, `test`, `test:ui` and

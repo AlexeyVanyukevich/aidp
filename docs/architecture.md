@@ -102,8 +102,9 @@ with an idle runner, the runner exited by itself 28 s after its request on Windo
 long-poll, AIDP-42 in AIDP-178) and within 4 s on Ubuntu; no `endTree` was needed for it.
 
 **Starting and the foreground.** After the refusal check, PostgreSQL (`docker compose up -d db`,
-then `pg_isready` inside the container once a second for up to 60 s) and the migrations,
-`./run dev` starts the parts and checks them every 500 ms for up to 60 s: the server's
+then `pg_isready -h 127.0.0.1` inside the container once a second for up to 60 s; over TCP,
+because the image's temporary init server on an empty volume answers on the socket only) and the
+migrations, `./run dev` starts the parts and checks them every 500 ms for up to 60 s: the server's
 `/api/health` answers 2xx, the web app answers at all, and `.run/runner.log` says `claiming from`.
 A part whose launcher has gone fails at once. A part that fails stops everything started, then
 names the part and shows the last 20 lines of its log. With `--bg` it then reports "Running in
@@ -1366,9 +1367,11 @@ container, or, when `TEST_DATABASE_URL` names a PostgreSQL server, a database of
 on it (`aidp_test_` and 32 hex digits, UTF-8 with the C locale) and dropped when they end. The
 server suite's startup tests name their extra databases after the suite's and drop them too, and
 the tests that end connections end only their own database's, so a shared server keeps nothing
-of a run and loses nothing to it. `.github/workflows/check.yml` runs `./run check:all` on every
-push on GitHub's Ubuntu, Windows and macOS runners; Ubuntu uses containers, and Windows
-(PostgreSQL 17, preinstalled) and macOS (PostgreSQL 16, from Homebrew) use `TEST_DATABASE_URL`,
+of a run and loses nothing to it. The root suite's `tests/integration/run-db-ready.test.ts`
+does not use the helper: it starts a `postgres:16-alpine` container of its own, to watch the
+image initialise, and is skipped when `TEST_DATABASE_URL` is set, so in CI only Ubuntu runs it.
+`.github/workflows/check.yml` runs `./run check:all` on every push on GitHub's Ubuntu, Windows
+and macOS runners; Ubuntu uses containers, and Windows (PostgreSQL 17, preinstalled) and macOS (PostgreSQL 16, from Homebrew) use `TEST_DATABASE_URL`,
 since those runners cannot run a Linux container. CONTRIBUTING, "Checks in CI", says more.
 
 **`check:all` and the browser journeys.** `./run check:all` is the root `npm test`, the AIDP
