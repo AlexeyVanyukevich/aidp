@@ -34,6 +34,8 @@ import {
 } from './phases/run-dir.js'
 import type { Refusal } from './refusal.js'
 import { refusedReason } from './failure-reason.js'
+import { ApiError } from './api.js'
+import { boardRefusal, type EndFailure, type Failure, type FailureInput } from './failure.js'
 import { newEvent, type EventSink } from './sink.js'
 import { runTestCommand, type TestRun } from './test-command.js'
 import {
@@ -159,6 +161,9 @@ export function baseMovedNote(
 const SAVED_WORDS = "delivered the owner's answer kept from before the block"
 const SAVED_APPROVAL = 'went on to Build on the Approve plan kept from before the block'
 
+/** The cause of every `End` for a cancel the runner carries out. */
+const CANCELLED: EndFailure = { cause: 'cancelled' }
+
 const SESSION_GONE = "the run's Claude Code session is gone; Re-run starts again from Plan"
 
 /** Ends the run: caught once, at the bottom. */
@@ -166,6 +171,8 @@ export class End extends Error {
   constructor(
     readonly outcome: 'failed' | 'cancelled',
     readonly reason: string | null,
+    /** Names the cause; an `End` without one is `other`, or `cancelled` for a cancel. */
+    readonly failure?: EndFailure,
   ) {
     super(reason ?? outcome)
   }
@@ -250,6 +257,29 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
 
   const linkedDir = runPaths(deps.config.home, run.id).linked
 
+  /** The ids of this run's phases by name and attempt: a failure points at one of its own. */
+  const known = new Map<string, string>()
+  const remember = (record: PhaseRecord | null) => {
+    if (record !== null) known.set(`${record.phase}:${record.attempt}`, record.phaseId)
+  }
+  remember(state.phase)
+
+  /** The record of a failure, with the stage and the id of the phase it points at. */
+  const failureOf = (input: FailureInput): Failure => {
+    const phase = input.phase ?? null
+    const attempt = input.attempt ?? null
+    return {
+      cause: input.cause,
+      stage: input.stage === undefined ? state.stage : input.stage,
+      phase,
+      attempt,
+      phase_id:
+        phase === null || attempt === null ? null : (known.get(`${phase}:${attempt}`) ?? null),
+      reason: input.reason,
+      detail: input.detail ?? null,
+    }
+  }
+
   const send = (type: 'checkpoint' | 'error' | 'tool_call', fields: object) =>
     deps.sink.send([newEvent({ runId: run.id, phaseId: null, type }, fields)])
 
@@ -316,6 +346,17 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
       failing_report_id: state.failingId,
     }
     await send('checkpoint', { payload })
+  }
+
+  /** A failure that does not end the run: a round that goes on, or a block. */
+  const runFailure = async (input: FailureInput): Promise<void> => {
+    const failure = failureOf(input)
+    await deps.sink.send([
+      newEvent(
+        { runId: run.id, phaseId: null, type: 'tool_call', agent: 'runner' },
+        { tool: 'run_failure', target: failure.cause, status: 'error', payload: { ...failure } },
+      ),
+    ])
   }
 
   const block = async (
@@ -526,7 +567,7 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
     if (o.branch !== null && !(await deps.git.branchExists(o.repo, o.branch))) {
       const reason = `the run's worktree and its branch ${o.branch} are gone`
       await report('failed', { output: reason })
-      throw new End('failed', reason)
+      throw new End('failed', reason, { cause: 'worktree_gone', detail: { branch: o.branch } })
     }
     try {
       await o.add()
@@ -649,8 +690,10 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
     /** Keeps what a process came to, then leaves for a pause, a cancel, a stop or moved code. */
     const settle = async (done: StepResult): Promise<StepResult> => {
       state.phase = done.record
+      remember(done.record)
       await checkpoint()
-      if (done.stopped === 'cancelled') throw new End('cancelled', 'cancelled by the owner')
+      if (done.stopped === 'cancelled')
+        throw new End('cancelled', 'cancelled by the owner', CANCELLED)
       if (done.stopped === 'shutdown') {
         if (endsFailed) throw new End('failed', STOPPED)
         await block('runner_stopped')
@@ -676,7 +719,7 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
     }
     /** A cancel, a stop or a pause asked since the process ended leaves before a session starts. */
     const leaveIfStopped = async () => {
-      if (deps.signal.aborted) throw new End('cancelled', 'cancelled by the owner')
+      if (deps.signal.aborted) throw new End('cancelled', 'cancelled by the owner', CANCELLED)
       if (deps.shutdown?.aborted === true) {
         if (endsFailed) throw new End('failed', STOPPED)
         await block('runner_stopped')
@@ -761,7 +804,11 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
           lastText: rolled.lastText,
         })
       if (await deps.api.phaseHasMessages(run.id, record.phaseId))
-        throw new End('failed', SESSION_GONE)
+        throw new End('failed', SESSION_GONE, {
+          cause: 'phase_failed',
+          phase: record.phase,
+          attempt: record.attempt,
+        })
       const prompt = await handoff()
       await recordRead()
       await options.processBegins?.()
@@ -781,6 +828,7 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
         interrupted: false,
         summary: '',
       }
+      remember(state.phase)
       const prompt = await handoff()
       const commits = await baseCommits()
       await checkpoint()
@@ -838,7 +886,7 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
       })
       const signals = [deps.signal, ...(deps.shutdown === undefined ? [] : [deps.shutdown])]
       await (deps.sleep ?? realSleep)(wait, AbortSignal.any(signals))
-      if (deps.signal.aborted) throw new End('cancelled', 'cancelled by the owner')
+      if (deps.signal.aborted) throw new End('cancelled', 'cancelled by the owner', CANCELLED)
       if (deps.shutdown?.aborted === true) await block('runner_stopped')
       if (state.phase === null) throw new End('failed', 'the refused phase has no session')
       result = await settle(await continueSession(state.phase, INTERRUPTED))
@@ -858,6 +906,7 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
       state.attempt === 1 && name !== 'build'
         ? `the ${name} phase failed`
         : `the ${name} phase failed on attempt ${state.attempt}`,
+      { cause: 'phase_failed', phase: name, attempt: state.attempt },
     )
   }
 
@@ -872,6 +921,7 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
   ): Promise<Done | Exclude<Outcome, 'review'>> => {
     let outcome: Done | Exclude<Outcome, 'review'> = 'failed'
     let extra: Record<string, unknown> = {}
+    let failure: Failure | undefined
     try {
       deps.setToken(await deps.api.issueToken(run.id))
       const done = await stages()
@@ -888,15 +938,38 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
         // A git or gh step, or a Claude Code process that did not start, blocks the run where it
         // stands; Resume retries the step.
         outcome = 'released'
+        await runFailure({
+          cause: error instanceof GitError ? 'git_step' : 'start_failed',
+          reason:
+            error instanceof GitError
+              ? `A git step failed: ${error.command}`
+              : `Claude Code could not be started: ${error.command}`,
+          detail: { command: error.command, output: error.output },
+        }).catch(() => undefined)
         await block('step_failed', { command: error.command, output: error.output }).catch(
           () => undefined,
         )
       } else if (error instanceof End) {
         outcome = error.outcome
         extra = { reason: error.reason }
+        failure = failureOf({
+          reason:
+            error.reason ??
+            (error.outcome === 'cancelled' ? 'cancelled by the owner' : 'the run failed'),
+          ...(error.outcome === 'cancelled'
+            ? CANCELLED
+            : { cause: 'other' as const, detail: { message: error.reason ?? error.message } }),
+          ...error.failure,
+        })
+      } else if (error instanceof ApiError) {
+        outcome = 'failed'
+        failure = failureOf(boardRefusal(error))
+        extra = { reason: failure.reason }
       } else {
         outcome = 'failed'
-        extra = { reason: error instanceof Error ? error.message : String(error) }
+        const reason = error instanceof Error ? error.message : String(error)
+        extra = { reason }
+        failure = failureOf({ cause: 'other', reason, detail: { message: reason } })
       }
     }
     if (outcome !== 'released') {
@@ -914,6 +987,7 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
                 ...(where.branch === null ? {} : { branch: where.branch }),
                 worktree_path: io.worktree,
                 ...extra,
+                ...(failure === undefined || endsFailed ? {} : { failure }),
               },
             },
           ),
@@ -952,6 +1026,8 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
     keepWords,
     stopIfShuttingDown,
     phaseStep,
+    runFailure,
+    failureOf,
     endPhase,
     failPhase,
     carry,

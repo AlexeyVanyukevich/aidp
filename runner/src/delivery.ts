@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path'
 import type { PlanData, ReportData, Work } from './contract.js'
 import type { RunnerConfig } from './config.js'
 import { GitError, type Git } from './git.js'
+import { boardRefusal } from './failure.js'
 import { foldBuildReports } from './build-reports.js'
 import { resumeMessage, unsavedProofs } from './unsaved-proofs.js'
 import { isManagedProject } from './managed-project.js'
@@ -184,7 +185,8 @@ export async function carryOut(
   const { state } = steps
   /** A delivery run always carries its approved spec; one without it cannot go on. */
   const specOf = () => {
-    if (run.spec === null) throw new End('failed', 'the run has no approved spec')
+    if (run.spec === null)
+      throw new End('failed', 'the run has no approved spec', { cause: 'phase_failed' })
     return run.spec
   }
   /** A Start task's setup runs only before its test command: its tree holds no code until Build. */
@@ -364,6 +366,16 @@ export async function carryOut(
 
   const fix = (command: string) => fixInstruction({ worktree, command, base: project.base_branch })
 
+  /** The record of a test command that did not pass, in the round that ran it. */
+  const testCommandFailure = (command: string, result: Judged) => ({
+    cause: 'test_command' as const,
+    reason: `the test command failed on attempt ${state.attempt}: ${command}`,
+    stage: 'tests' as const,
+    phase: 'build' as const,
+    attempt: state.attempt,
+    detail: { command, output_tail: result.output.slice(-4_096) },
+  })
+
   /**
    * Acts on a run of the test command: true when it passed. A failure on attempt 1 or 2 writes
    * the report and sends the run back to Build; the rest block the run at the tests stage.
@@ -390,9 +402,11 @@ export async function carryOut(
         join(runDir, TEST_COMMAND_REPORT),
         namingSetup(testCommandReport(command, result), setup),
       )
+      await steps.runFailure(testCommandFailure(command, result))
       nextAttempt(TEST_COMMAND)
       return false
     }
+    await steps.runFailure(testCommandFailure(command, result))
     const output = namingSetup(
       verdict === 'failed'
         ? failedBlockOutput(result, fix(command), state.attempt)
@@ -455,7 +469,12 @@ export async function carryOut(
         planAnswers: (run.plan_answers ?? []).filter((a) => a.run !== run.number),
       })
     const plan = state.planId === null ? undefined : await artifact('plan', { id: state.planId })
-    if (plan === undefined) throw new End('failed', 'the run has no plan to work from')
+    if (plan === undefined)
+      throw new End('failed', 'the run has no plan to work from', {
+        cause: 'phase_failed',
+        phase: name,
+        attempt: state.attempt,
+      })
     if (name === 'build') {
       const failing =
         state.failingId === null
@@ -618,6 +637,14 @@ export async function carryOut(
       '',
     ].join('\n')
     writeFileSync(join(runDir, BASE_CONFLICT_REPORT), report)
+    await steps.runFailure({
+      cause: 'base_conflict',
+      reason: `the branch conflicts with ${base} on attempt ${state.attempt}`,
+      stage: 'tests',
+      phase: 'build',
+      attempt: state.attempt,
+      detail: { onto, paths },
+    })
     if (state.attempt >= MAX_ATTEMPTS)
       await steps.block('step_failed', {
         command,
@@ -701,6 +728,14 @@ export async function carryOut(
     ])
     if (found.length === 0) return true
     writeFileSync(join(runDir, GATE_REPORT), formatViolations(found, changed.mergeBase))
+    await steps.runFailure({
+      cause: 'files_gate',
+      reason: `the build changed ${found.length} ${found.length === 1 ? 'path' : 'paths'} the run does not allow, on attempt ${state.attempt}`,
+      stage: 'tests',
+      phase: 'build',
+      attempt: state.attempt,
+      detail: { violations: found },
+    })
     if (state.attempt >= MAX_ATTEMPTS) {
       state.stage = 'tests'
       return steps.block('step_failed', {
@@ -747,6 +782,12 @@ export async function carryOut(
       extra: {
         reason: `pull request #${continuing.pr_number} was ${state.toLowerCase()} on GitHub while the changes were being made; nothing was pushed`,
         pr_state: state,
+        failure: steps.failureOf({
+          cause: 'pr_closed',
+          reason: `pull request #${continuing.pr_number} was ${state.toLowerCase()} on GitHub while the changes were being made; nothing was pushed`,
+          stage: 'pr',
+          detail: { pr_number: continuing.pr_number, pr_state: state },
+        }),
       },
     }
   }
@@ -806,7 +847,8 @@ export async function carryOut(
         const half = await deps.git.rebaseInProgress(worktree, branch).catch(() => null)
         if (half === null) {
           const now = await deps.git.currentBranch(worktree).catch(() => null)
-          if (now === null) throw new End('failed', "the run's worktree is gone")
+          if (now === null)
+            throw new End('failed', "the run's worktree is gone", { cause: 'worktree_gone' })
           await blockOffBranch(now)
         }
         // Build continues with the rebase in place, and the tests stage handles it (R4).
@@ -933,7 +975,11 @@ export async function carryOut(
           const plan = await artifact('plan', { phaseId: result.record.phaseId })
           if (plan === undefined) {
             await steps.endPhase(false)
-            throw new End('failed', 'the planner saved no plan')
+            throw new End('failed', 'the planner saved no plan', {
+              cause: 'phase_failed',
+              phase: 'plan',
+              attempt: state.attempt,
+            })
           }
           state.planId = plan.id
           if ((plan.data as PlanData).confidence !== 'high') {
@@ -957,7 +1003,10 @@ export async function carryOut(
               // gate refusal too (AIDP-28).
               if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
                 await steps.endPhase(false)
-                throw new End('failed', gateRefusal(error))
+                throw new End('failed', gateRefusal(error), {
+                  cause: 'board_refused',
+                  detail: boardRefusal(error).detail,
+                })
               }
               throw error
             }
@@ -1050,6 +1099,14 @@ export async function carryOut(
           // A Build that stopped at its spec's gate, with no change, blocks here, at stage build.
           const stop = await stopOf(result.record.phaseId)
           if (stop !== undefined && (await stopStands())) {
+            await steps.runFailure({
+              cause: 'build_stopped',
+              reason: `the Build stopped at its spec’s gate: ${stop.check.slice(0, 200)}`,
+              stage: 'build',
+              phase: 'build',
+              attempt: state.attempt,
+              detail: { check: stop.check, result: stop.result, why: stop.why },
+            })
             await steps.block('step_failed', stoppedBuildBlock(stop))
           }
           // The Build handoff read the record at its start; this round's tests stage fills it afresh.
@@ -1091,6 +1148,13 @@ export async function carryOut(
                     result.record.summary,
                     verdicts.notes,
                   ),
+                  {
+                    cause: 'no_change',
+                    stage: 'build',
+                    phase: 'build',
+                    attempt: state.attempt,
+                    detail: { summary: result.record.summary },
+                  },
                 )
               }
             }
@@ -1131,8 +1195,18 @@ export async function carryOut(
             // Nothing to test: no undo, setup, rebase or test command; the builder's edits stay.
             if (!(await gate(true))) break
             await steps.stopIfShuttingDown()
-            if (state.attempt >= MAX_ATTEMPTS)
-              throw new End('failed', `the build made no commit on attempt ${state.attempt}`)
+            const noCommit = {
+              cause: 'no_commit' as const,
+              reason: `the build made no commit on attempt ${state.attempt}`,
+              stage: 'tests' as const,
+              phase: 'build' as const,
+              attempt: state.attempt,
+            }
+            if (state.attempt >= MAX_ATTEMPTS) {
+              const { reason, ...failure } = noCommit
+              throw new End('failed', reason, failure)
+            }
+            await steps.runFailure(noCommit)
             nextAttempt(NO_COMMIT)
             break
           }
@@ -1198,7 +1272,11 @@ export async function carryOut(
           const report = await artifact('verify_report', { phaseId: result.record.phaseId })
           if (report === undefined) {
             await steps.endPhase(false)
-            throw new End('failed', 'the verifier saved no report')
+            throw new End('failed', 'the verifier saved no report', {
+              cause: 'phase_failed',
+              phase: 'verify',
+              attempt: state.attempt,
+            })
           }
           await steps.endPhase(true)
           const verdicts = report.data as ReportData
@@ -1208,6 +1286,7 @@ export async function carryOut(
           )
             state.stage = 'push'
           else {
+            const failedIds = verdicts.criteria.filter((c) => c.status === 'fail').map((c) => c.id)
             const judgedByRunner =
               state.failingId !== null && RUNNER_CAUSES.includes(state.failingId)
             const another =
@@ -1218,8 +1297,32 @@ export async function carryOut(
               throw new End(
                 'failed',
                 verifyFailedReason(state.attempt, runs, verdicts.criteria, verdicts.notes),
+                {
+                  cause: 'attempt_limit',
+                  stage: 'verify',
+                  phase: 'verify',
+                  attempt: state.attempt,
+                  detail: { criteria: failedIds },
+                },
               )
             }
+            await steps.runFailure({
+              cause: 'verify_failed',
+              reason: verifyFailedReason(
+                state.attempt,
+                new Set(
+                  (await getRun()).artifacts
+                    .filter((a) => a.kind === 'verify_report')
+                    .map((a) => a.phase_id),
+                ).size,
+                verdicts.criteria,
+                verdicts.notes,
+              ),
+              stage: 'verify',
+              phase: 'verify',
+              attempt: state.attempt,
+              detail: { criteria: failedIds },
+            })
             nextAttempt(report.id)
           }
           break

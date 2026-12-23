@@ -268,6 +268,18 @@ describe('a delivery run end to end', () => {
       failure_reason: 'verify failed on attempt 3, after 3 Verify runs: AC1',
       fix_loops: 2,
     })
+    const failures = await db
+      .selectFrom('run_failures')
+      .select(['final', 'cause', 'stage', 'phase', 'attempt', 'reason'])
+      .orderBy('created_at')
+      .execute()
+    expect(failures.map((f) => [f.final, f.cause, f.attempt])).toEqual([
+      [false, 'verify_failed', 1],
+      [false, 'verify_failed', 2],
+      [true, 'attempt_limit', 3],
+    ])
+    expect(failures.at(-1)).toMatchObject({ stage: 'verify', phase: 'verify' })
+    expect(failures.at(-1)?.reason).toBe(run?.failure_reason)
   })
 
   it('stops a run the owner cancels, within a heartbeat', async () => {
