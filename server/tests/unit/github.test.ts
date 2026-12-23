@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createGithubClient, GithubError } from '../../src/modules/github/client.js'
+import { createGithub, GhFailedError } from '../../src/modules/github/resolver.js'
 
 const TOKEN = 'ghp_secret_token_value'
 const API = 'http://github.test'
@@ -67,6 +68,12 @@ const OPERATIONS: Operation[] = [
   {
     name: 'read a pull request',
     call: (c) => c.readPullRequest(TOKEN, 'o/p', 7),
+    reply: () => json(200, pull()),
+    requests: [['GET', '/repos/o/p/pulls/7']],
+  },
+  {
+    name: 'read a pull request result',
+    call: (c) => c.readResult(TOKEN, 'o/p', 7),
     reply: () => json(200, pull()),
     requests: [['GET', '/repos/o/p/pulls/7']],
   },
@@ -174,5 +181,76 @@ describe('the GitHub client', () => {
     const seen = JSON.stringify([error?.message, error?.stack, { ...error }, warnings])
     expect(seen).not.toContain(TOKEN)
     expect(seen).not.toMatch(/authorization/i)
+  })
+})
+
+const MERGED_AT = '2026-02-03T04:05:06Z'
+const CLOSED_AT = '2026-03-04T05:06:07Z'
+
+describe('a pull request result', () => {
+  it.each([
+    [
+      'merged',
+      { state: 'closed', merged: true, merged_at: MERGED_AT, closed_at: CLOSED_AT },
+      { state: 'MERGED', at: new Date(MERGED_AT) },
+    ],
+    [
+      'closed',
+      { state: 'closed', merged_at: null, closed_at: CLOSED_AT },
+      { state: 'CLOSED', at: new Date(CLOSED_AT) },
+    ],
+    ['open', { state: 'open', merged_at: null, closed_at: null }, { state: 'OPEN' }],
+  ])('of a %s one carries GitHub’s time', async (_name, over, result) => {
+    const { client } = fake(() => json(200, pull(over)))
+    expect(await client.readResult(TOKEN, 'o/p', 7)).toEqual(result)
+  })
+
+  it.each([
+    ['merged with no time', () => json(200, pull({ state: 'closed', merged: true }))],
+    ['closed with no time', () => json(200, pull({ state: 'closed' }))],
+    ['not there', () => json(404, { message: 'Not Found' })],
+  ])('is a failed read for one %s', async (_name, reply) => {
+    const { client } = fake(reply)
+    await expect(client.readResult(TOKEN, 'o/p', 7)).rejects.toBeInstanceOf(GithubError)
+  })
+
+  const throughGh = (answer: Record<string, unknown>) => {
+    const calls: string[][] = []
+    const pulls = createGithub({
+      authMode: 'local',
+      client: createGithubClient({ baseUrl: API }),
+      credential: async () => null,
+      gh: async (args) => {
+        calls.push(args)
+        return { code: 0, stdout: JSON.stringify(answer), stderr: '' }
+      },
+      log: { warn: () => undefined },
+    }).forRepository({ github_repo: 'o/p', github_token_enc: null })
+    return { pulls, calls }
+  }
+
+  it.each([
+    [
+      'merged',
+      { state: 'MERGED', mergedAt: MERGED_AT, closedAt: CLOSED_AT },
+      { state: 'MERGED', at: new Date(MERGED_AT) },
+    ],
+    [
+      'closed',
+      { state: 'CLOSED', mergedAt: null, closedAt: CLOSED_AT },
+      { state: 'CLOSED', at: new Date(CLOSED_AT) },
+    ],
+    ['open', { state: 'OPEN', mergedAt: null, closedAt: null }, { state: 'OPEN' }],
+  ])('of a %s one is asked of gh with its times', async (_name, answer, result) => {
+    const { pulls, calls } = throughGh(answer)
+    expect(await pulls.result(7)).toEqual(result)
+    expect(calls).toEqual([
+      ['pr', 'view', '7', '--repo', 'o/p', '--json', 'state,mergedAt,closedAt'],
+    ])
+  })
+
+  it('is a failed read when gh gives no time', async () => {
+    const { pulls } = throughGh({ state: 'MERGED', mergedAt: null, closedAt: null })
+    await expect(pulls.result(7)).rejects.toBeInstanceOf(GhFailedError)
   })
 })
