@@ -914,9 +914,21 @@ async function test(m: Machine, outer?: Steps): Promise<number> {
   return outer === undefined ? finishSteps(m, steps) : 0
 }
 
-function testUi(m: Machine): number {
-  prepare(m)
+/**
+ * What a scenario that runs the journeys checks first. Chromium comes before the plugins and hooks
+ * checks, after the dependencies that bring Playwright.
+ */
+function prepareJourneys(m: Machine): void {
+  m.core.needNode()
+  m.core.needDeps()
   needDatabase(m)
+  needChromium(m)
+  m.core.needPlugins()
+  m.core.needHooks()
+}
+
+function testUi(m: Machine): number {
+  prepareJourneys(m)
   m.core.step(JOURNEYS)
   return m.core.run('npx', ['playwright', 'test'])
 }
@@ -978,12 +990,7 @@ function needChromium(m: Machine): void {
  * steps:` block is last, and the exit code is the first failed step's.
  */
 async function checkAll(m: Machine): Promise<number> {
-  m.core.needNode()
-  m.core.needDeps()
-  needDatabase(m)
-  needChromium(m)
-  m.core.needPlugins()
-  m.core.needHooks()
+  prepareJourneys(m)
   const steps = chooseSteps(m)
   await check(m, steps)
   await gated(m, steps, 'journeys', true, JOURNEYS, 'npx', ['playwright', 'test', '--retries=1'])

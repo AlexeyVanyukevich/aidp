@@ -62,6 +62,45 @@ describe('check:all', () => {
   })
 })
 
+describe('test:ui', () => {
+  it('stops before the journeys when Chromium cannot start', async () => {
+    const { w, died, lines } = await scenario(['test:ui'], { node: 1 })
+    expect(died).toMatchObject({
+      message: 'Chromium cannot start.',
+      hint: 'Install it:  npx playwright install chromium',
+    })
+    expect(lines).toEqual([])
+    expect(w.out).not.toContain(`→ ${JOURNEYS}`)
+  })
+
+  it('checks Chromium after Node, dependencies and Docker, before plugins and hooks', async () => {
+    const w = new World({ platform: 'linux' })
+    const calls: string[] = []
+    const record = (name: string) => () => void calls.push(name)
+    w.core.needNode = record('node')
+    w.core.needDeps = record('dependencies')
+    w.core.needDocker = record('docker')
+    w.core.needPlugins = record('plugins')
+    w.core.needHooks = record('hooks')
+    const runNode = () => {
+      calls.push('chromium')
+      return 1
+    }
+    await expect(main(['test:ui'], w.machine({ runNode }))).rejects.toBeInstanceOf(Died)
+    expect(calls).toEqual(['node', 'dependencies', 'docker', 'chromium'])
+  })
+
+  it('runs the journeys once when Chromium starts and gives their status', async () => {
+    const { w, code, lines } = await scenario(['test:ui'], {
+      node: 0,
+      statuses: { 'npx playwright test': 3 },
+    })
+    expect(lines).toEqual(['npx playwright test'])
+    expect(w.out).toContain(`→ ${JOURNEYS}`)
+    expect(code).toBe(3)
+  })
+})
+
 /** Every line printed, in order, whatever wrote it. */
 const printed = (w: World): string[] =>
   w.out.flatMap((text) => text.split('\n')).filter((line) => line !== '')

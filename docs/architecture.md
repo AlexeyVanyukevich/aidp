@@ -1381,7 +1381,10 @@ the tests stay portable. It checks `needNode`, `needDeps` and, unless `TEST_DATA
 `needDocker` (as do `test` and `test:ui`; `dev`, `migrate`, `price:set`, `user:add`, `user:reset` and `project:hand-over` always check it), then
 that Chromium starts (it launches and closes `chromium` from `@playwright/test`); when it does not,
 the scenario exits non-zero naming `npx playwright install chromium`, before any step, so `Types`
-is never printed. Every step of `./run test`, `./run check` and `./run check:all` runs whatever the
+is never printed. `./run test:ui` makes the same checks in the same order as `check:all`:
+`needNode`, `needDeps`, Docker unless `TEST_DATABASE_URL` is set, then Chromium, before the plugins
+and hooks checks and before the journeys' step line. When Chromium does not start, it exits
+non-zero naming `npx playwright install chromium`, and Playwright does not run. Every step of `./run test`, `./run check` and `./run check:all` runs whatever the
 earlier ones returned: the five type checks, Lint, Formatting, the five suites and, in
 `check:all`, the journeys, so one round shows every layer that failed. `check` needs Docker
 up front, like `check:all`, and checks it before `Types`. Each step's output still streams as it
