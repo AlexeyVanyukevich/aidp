@@ -351,6 +351,17 @@ export interface ProjectMembersTable {
   created_at: Generated<Date>
 }
 
+export interface InvitationsTable {
+  id: Generated<string>
+  project_id: string
+  email: string
+  /** SHA-256 of the link's token; the token itself is never stored. */
+  token_hash: string
+  invited_by: string
+  created_at: Generated<Date>
+  expires_at: Timestamp
+}
+
 /** One failure of a spec or delivery run: the one that ended it (final) or a round that went on. */
 export interface RunFailuresTable {
   id: Generated<string>
@@ -371,6 +382,7 @@ export interface Database {
   users: UsersTable
   sessions: SessionsTable
   project_members: ProjectMembersTable
+  invitations: InvitationsTable
   projects: ProjectsTable
   project_links: ProjectLinksTable
   project_test_commands: ProjectTestCommandsTable
