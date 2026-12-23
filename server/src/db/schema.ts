@@ -266,6 +266,7 @@ export interface EventsTable {
   output: number
   cache_read: number
   cache_write: number
+  cache_write_5m: Generated<number>
   payload: JSONColumnType<Record<string, unknown>, string, string>
   received_at: Generated<Date>
 }
@@ -310,6 +311,8 @@ export interface PricesTable {
   output: Numeric
   cache_read: Numeric
   cache_write: Numeric
+  /** The five-minute rate; `cache_write` is the one-hour rate. */
+  cache_write_5m: ColumnType<string, number | string | undefined, number | string>
 }
 
 export interface ProjectLinksTable {

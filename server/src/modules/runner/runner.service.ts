@@ -706,6 +706,13 @@ export class RunnerService {
     events: RunnerEvent[],
   ): Promise<{ accepted: number }> {
     if (events.some((event) => event.run_id !== context.runId)) throw new UnauthorizedError()
+    // Before any insert, so a refused batch stores nothing.
+    for (const event of events) {
+      if ((event.usage.cache_write_5m ?? 0) > event.usage.cache_write)
+        throw new ValidationError('usage.cache_write_5m is more than usage.cache_write', {
+          event_id: event.id,
+        })
+    }
     const effects = events.map((event) => effectOf(event))
     return this.db.transaction().execute(async (trx) => {
       let accepted = 0
@@ -728,6 +735,7 @@ export class RunnerService {
             output: event.usage.output,
             cache_read: event.usage.cache_read,
             cache_write: event.usage.cache_write,
+            cache_write_5m: event.usage.cache_write_5m ?? 0,
             payload: JSON.stringify(event.payload),
           })
           .onConflict((oc) => oc.column('id').doNothing())

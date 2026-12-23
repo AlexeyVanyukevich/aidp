@@ -68,6 +68,7 @@ describe('GET /api/projects/:key/costs/by-user (AC18)', () => {
         output: 1,
         cache_read: 0,
         cache_write: 0,
+        cache_write_5m: 0,
       })
       .execute()
     await addRun(seeded.taskId, 2, a.id, 1_000_000)
@@ -105,5 +106,66 @@ describe('GET /api/projects/:key/costs/by-user (AC18)', () => {
     })
     expect(hidden.statusCode).toBe(404)
     await app.close()
+  })
+})
+
+describe('five-minute cache writes (AC8)', () => {
+  it('are priced at their own rate by the Cost tab, the task totals and the by-user totals', async () => {
+    const user = await createUser('a@example.com')
+    const seeded = await seedQueuedRun(db(), { projectKey: 'PAY' })
+    await db()
+      .insertInto('prices')
+      .values({
+        model: 'm',
+        effective_from: '2026-01-01',
+        input: 1,
+        output: 1,
+        cache_read: 0,
+        cache_write: 10,
+        cache_write_5m: 6,
+      })
+      .execute()
+    const run = await db()
+      .insertInto('runs')
+      .values({
+        task_id: seeded.taskId,
+        kind: 'delivery',
+        number: 2,
+        spec_version: 1,
+        status: 'succeeded',
+        started_by: user.id,
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow()
+    await db()
+      .insertInto('events')
+      .values({
+        id: crypto.randomUUID(),
+        run_id: run.id,
+        phase_id: null,
+        ts: new Date('2026-12-01T10:00:00Z'),
+        type: 'message',
+        agent: 'verifier',
+        model: 'm',
+        tool: null,
+        target: null,
+        status: null,
+        duration_ms: null,
+        input: 0,
+        output: 0,
+        cache_read: 0,
+        cache_write: 1_000_000,
+        cache_write_5m: 250_000,
+        payload: '{}',
+      })
+      .execute()
+    const costs = new CostService(db())
+    const tab = await costs.forTask(seeded.taskId)
+    const total = (await costs.totals([seeded.taskId])).get(seeded.taskId)
+    const byUser = (await costs.byUser(seeded.projectId)).find((e) => e.user?.id === user.id)
+    // 0.25 x 6 + 0.75 x 10
+    expect(tab.totals.usd).toBeCloseTo(9, 10)
+    expect(total?.usd).toBeCloseTo(9, 10)
+    expect(byUser?.usd).toBeCloseTo(9, 10)
   })
 })
