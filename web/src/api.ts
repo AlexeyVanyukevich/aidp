@@ -95,6 +95,17 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return parsed as T
 }
 
+export interface Invitation {
+  id: string
+  email: string
+  expires_at: string
+}
+
+/** The token is in this answer once; it is never stored by the board in the clear. */
+export interface CreatedInvitation extends Invitation {
+  token: string
+}
+
 export const api = {
   me: () => request<Me>('GET', '/api/auth/me'),
   signIn: (email: string, password: string) =>
@@ -102,6 +113,13 @@ export const api = {
   signOut: () => request<void>('POST', '/api/auth/sign-out'),
   changePassword: (current: string, next: string) =>
     request<void>('POST', '/api/auth/password', { current, next }),
+  invitations: (key: string) => request<Invitation[]>('GET', `/api/projects/${key}/invitations`),
+  createInvitation: (key: string, email: string) =>
+    request<CreatedInvitation>('POST', `/api/projects/${key}/invitations`, { email }),
+  revokeInvitation: (key: string, id: string) =>
+    request<void>('DELETE', `/api/projects/${key}/invitations/${id}`),
+  acceptInvitation: (token: string, password: string) =>
+    request<Me>('POST', '/api/auth/invitation/accept', { token, password }),
   members: (key: string) => request<Member[]>('GET', `/api/projects/${key}/members`),
   addMember: (key: string, email: string) =>
     request<Member>('POST', `/api/projects/${key}/members`, { email }),

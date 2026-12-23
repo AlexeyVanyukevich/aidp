@@ -7,14 +7,24 @@ import {
   batchSuggestSaved,
   BATCH_SUGGEST_FAILED,
 } from '../../src/routes/Settings'
+import { InvitationForm, inviteLink } from '../../src/auth/InvitationForm'
+import { MembersList } from '../../src/auth/MembersList'
 
 // The kit's published build cannot load in Node here.
 vi.mock('@zellige/react', () => ({
   Button: ({ children, type }: { children?: unknown; type?: string }) => (
     <button type={(type ?? 'button') as 'button'}>{children as string}</button>
   ),
-  Field: ({ children }: { children?: unknown }) => <div>{children as string}</div>,
-  Input: () => <input />,
+  Field: ({ label, hint, children }: { label?: string; hint?: string; children?: unknown }) => (
+    <div>
+      {label}
+      {hint}
+      {children as string}
+    </div>
+  ),
+  Input: ({ name, value, readOnly }: { name?: string; value?: string; readOnly?: boolean }) => (
+    <input name={name} value={value} readOnly={readOnly} />
+  ),
   Notice: ({ children, tone }: { children?: unknown; tone?: string }) => (
     <output data-tone={tone}>{children as string}</output>
   ),
@@ -78,5 +88,72 @@ describe('the Batch suggestions section', () => {
     expect(html).toContain('data-value="one"')
     expect(html).toContain('The whole batch in one help')
     expect(html).toContain('One question at a time')
+  })
+})
+
+describe('the invitation form (AC11, AC12)', () => {
+  const noop = () => {}
+  const props = {
+    onCreate: noop,
+    onCopy: noop,
+    onRevoke: noop,
+    link: undefined,
+    pending: [],
+    busy: false,
+    status: '',
+    error: undefined,
+  }
+  const render = (over: Partial<Parameters<typeof InvitationForm>[0]> = {}) =>
+    renderToStaticMarkup(<InvitationForm {...props} {...over} />)
+
+  it('builds the link with the token in the fragment only', () => {
+    expect(inviteLink('https://board.example', 'abc')).toBe('https://board.example/invite#abc')
+  })
+
+  it('offers an email field and the Create invitation link button, and no link yet', () => {
+    const html = render()
+    expect(html).toContain('Email of the person to invite')
+    expect(html).toContain('>Create invitation link</button>')
+    expect(html).not.toContain('>Copy</button>')
+    expect(html).not.toContain('Pending invitations')
+  })
+
+  it('shows the link once in a read-only field with a Copy button and announces it', () => {
+    const html = render({
+      link: 'https://board.example/invite#abc',
+      status: 'Invitation link for a@x.io created.',
+    })
+    expect(html).toContain('value="https://board.example/invite#abc"')
+    expect(html).toContain('readOnly')
+    expect(html).toContain('>Copy</button>')
+    expect(html).toContain('<output>Invitation link for a@x.io created.')
+  })
+
+  it('lists pending invitations with a Revoke button each', () => {
+    const html = render({
+      pending: [{ id: '1', email: 'a@x.io', expires_at: '2026-03-08T12:00:00.000Z' }],
+    })
+    expect(html).toContain('Pending invitations')
+    expect(html).toContain('a@x.io')
+    expect(html).toContain('>Revoke a@x.io</button>')
+  })
+
+  it('announces an error', () => {
+    expect(render({ error: 'Enter a valid email address.' })).toContain(
+      '<output data-tone="danger">Enter a valid email address.',
+    )
+  })
+})
+
+describe('the members hint (AC11)', () => {
+  it('points to the invitation form instead of requiring an account', () => {
+    const html = renderToStaticMarkup(
+      <MembersList members={[]} isOwner onAdd={() => {}} onRemove={() => {}} error={undefined}>
+        <p>invitation form</p>
+      </MembersList>,
+    )
+    expect(html).not.toContain('They need an account')
+    expect(html).toContain('no account, create an invitation link')
+    expect(html).toContain('invitation form')
   })
 })
