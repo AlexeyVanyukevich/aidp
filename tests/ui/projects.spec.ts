@@ -420,7 +420,7 @@ test.describe('a switch to the kept clone refused because a command does not res
       await expect(alert).toBeFocused()
       await expectAccessible(page)
       await item.getByRole('button', { name: 'Cancel' }).click()
-      await expect(item).toContainText(`Repository path: ${realpathSync(path)}`)
+      await expect(item).toContainText(`Repository path: ${realpathSync.native(path)}`)
     })
   }
 })
