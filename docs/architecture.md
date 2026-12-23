@@ -2515,11 +2515,30 @@ drive (an alternate data stream, such as `.env::$DATA`) is refused as one with n
 
 An entry of the allowed list matches a path when it equals it, or when it ends with `/` and the
 path starts with it, so `tests/ui/__screenshots__/webkit/` covers every file under it. One runner
-function (`isAllowed`) does this for the guard, the post-`Bash` check and the files gate. A `/`
+function (`judgeAllowed`) does this for the guard, the post-`Bash` check and the files gate. A `/`
 entry never covers a migration, which still needs the owner's approval, a `.env` file, whose
 name the guard refuses and the shared matcher never takes as covered, or `.env.example`, the one
 `.env*` name a run may edit, and only when the plan or an allowance lists it by an exact entry;
-every other `.env*` file stays refused. `save_plan` refuses a step
+every other `.env*` file stays refused. On Windows and macOS the matcher takes neither name as
+covered by a `/` entry in any case.
+
+_Another case._ On Windows and macOS a path is also allowed when it matches an exact entry, or the
+folder of a `/` entry, ignoring case, and every segment in which the two differ in case is already
+there in the path's case. For the guard a segment is there when the worktree holds it. For the
+post-`Bash` check and the files gate it is there when the fork point holds it in that case
+(`git ls-tree` of the merge-base), or an entry of the allowed list spells the path up to and
+including that segment that way. Any other match ignoring case is refused with the _planned
+spelling_: a segment already there keeps its case, the other segments the entry names take the
+entry's case, and the path keeps its own below a `/` entry. In Build the guard refuses the
+file-tool call with that spelling and says to write the file at exactly that path; it does not say
+the path is outside the plan. A path the matcher allows counts as listed everywhere the guard asks,
+so a listed `.claude/` path is told to be allowed. Each judge accepts the spelling it gives; a
+folder a command made empty in another case is there for the guard and not for the gate, whose
+rename settles it. Migrations are judged as before: an approved one by its approval, and an
+unapproved one that an entry matches ignoring case is reported as not approved. On Linux another
+case is another path.
+
+`save_plan` refuses a step
 file that names an existing directory in the run's worktree without the trailing `/`, and the
 worktree's root (`/`, `./`, `.`); `request_approval` kind `out_of_plan` refuses the same two on
 `files[i]` and opens nothing. A path that does not exist is taken as a file to be created. The
@@ -2553,7 +2572,13 @@ fetched (`git diff -z --name-only --no-renames`, so deletions and both sides of 
 a path restored to its fork-point content does not), _uncommitted_ is staged, unstaged and
 untracked paths, never ignored ones. Every listing runs with `-z`, so a path with non-ASCII
 characters or quotes comes back as stored. A path that no allowed entry matches (exactly, or as a `/` prefix), or is a
-migration the owner has not approved (even if the plan lists it), is a violation. With any, the
+migration the owner has not approved (even if the plan lists it), is a violation, and so is a path
+named in another case than the plan (see "Another case"), with the reason `named in another case
+than the plan`. For such a path the report gives no undo and no request: it lists the planned
+spelling and one command per file or folder to rename, top down, each through a temporary
+`rename-<name>` in the same folder and both moves on one line, with `git mv` where git tracks a
+path there and `mv` where it does not, and says to commit the rename of a committed path, which
+stays reported until then. The builder's prompt allows those renames. With any violation, the
 runner writes `files-gate-report.md` in the run directory, does not run the test command, and sends Build round again with
 the failing report `files_gate` in the checkpoint; `handoffFor('build')` reads the report from
 the file, or uses a fixed text when it is missing. The report wins over a build with no commit,
@@ -2561,7 +2586,8 @@ and a run resumed at the `tests` stage runs the gate again. It shares the Build 
 runner cause may take up to attempt 3 and only a failed Verify on attempt 3 extends to 4 (a
 violation on attempt 3 or 4 blocks the run, see below). Each gate run sends a
 runner `tool_call` event `files_gate`: `error` with `<n> paths the run does not allow` and the
-`violations` (`path`, `reason`, `committed`) in its payload, or `ok` with `every changed path is
+`violations` (`path`, `reason`, `committed`, and `planned` and `tracked` for a path in another
+case) in its payload, or `ok` with `every changed path is
 allowed`. The gate does not write `gate-head.txt`; the tests stage does, once (see below).
 
 A violation on attempt 3 or 4 does not end the run. The gate still writes `files-gate-report.md`
@@ -2571,7 +2597,8 @@ the run does not allow, on attempt <n>`, one line per path with its reason and w
 committed (sorted, the first 20, then `and <k> more`), and an instruction: allow each path the
 work needs with Allow files on the card, or undo it in the worktree (restore a committed path to
 the fork point and commit the undo, delete an uncommitted file), then Resume; a migration cannot be
-allowed there and must be undone. The same holds on the no-commit path, whose instruction also says
+allowed there and must be undone. A path in another case is listed with its planned spelling, and
+the instruction for it is to rename it. The same holds on the no-commit path, whose instruction also says
 that the build made no commit and that the work must be committed in the worktree before Resume,
 or Resume ends the run failed: a Resume with the gate passed and still no commit ends the run
 `failed` with `the build made no commit on attempt <n>`, as before. Resume runs the `tests` stage
