@@ -378,6 +378,14 @@ export interface RunFailuresTable {
   detail: ColumnType<unknown, string | null | undefined, string | null>
 }
 
+/** A pull request's final result, with GitHub's time of it; an open one has no row. */
+export interface PullResultsTable {
+  project_id: string
+  pr_number: number
+  result: 'merged' | 'closed'
+  at: Timestamp
+}
+
 export interface Database {
   users: UsersTable
   sessions: SessionsTable
@@ -398,4 +406,5 @@ export interface Database {
   artifacts: ArtifactsTable
   run_failures: RunFailuresTable
   prices: PricesTable
+  pull_results: PullResultsTable
 }

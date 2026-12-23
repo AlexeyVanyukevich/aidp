@@ -55,7 +55,7 @@ describe('invitations table', () => {
     })
     await sql`select 1 from invitations`.execute(db)
     try {
-      expect((await migrator.migrateDown()).error).toBeUndefined()
+      expect((await migrator.migrateTo('027_cache_write_5m')).error).toBeUndefined()
       await expect(sql`select 1 from invitations`.execute(db)).rejects.toThrow()
     } finally {
       expect((await migrator.migrateToLatest()).error).toBeUndefined()
