@@ -628,3 +628,37 @@ describe('migration 013', () => {
     expect(await helpChecks()).toEqual(before)
   })
 })
+
+describe('migration 027', () => {
+  const migrator027 = () =>
+    new Migrator({ db: getTestDb(), provider: { getMigrations: async () => migrations } })
+
+  afterEach(async () => {
+    expect((await migrator027().migrateToLatest()).error).toBeUndefined()
+  })
+
+  it('backfills five-minute prices at 1.25 times the input and leaves events at zero', async () => {
+    expect((await migrator027().migrateTo('026_run_failures')).error).toBeUndefined()
+    const { id: runId } = await run()
+    await sql`insert into prices (model, effective_from, input, output, cache_read, cache_write)
+      values ('m', '2026-01-01', 5, 25, 0.5, 10)`.execute(getTestDb())
+    await sql`insert into events (id, run_id, ts, type, cache_write)
+      values (${crypto.randomUUID()}, ${runId}, now(), 'message', 40)`.execute(getTestDb())
+    expect((await migrator027().migrateToLatest()).error).toBeUndefined()
+    const price = await sql<{ cache_write_5m: string }>`select cache_write_5m from prices`.execute(
+      getTestDb(),
+    )
+    expect(Number(price.rows[0]?.cache_write_5m)).toBe(6.25)
+    const event = await sql<{ cache_write_5m: string }>`select cache_write_5m from events`.execute(
+      getTestDb(),
+    )
+    expect(Number(event.rows[0]?.cache_write_5m)).toBe(0)
+    const nullable = await sql<{ table_name: string; is_nullable: string }>`
+      select table_name, is_nullable from information_schema.columns
+      where column_name = 'cache_write_5m' order by table_name`.execute(getTestDb())
+    expect(nullable.rows).toEqual([
+      { table_name: 'events', is_nullable: 'NO' },
+      { table_name: 'prices', is_nullable: 'NO' },
+    ])
+  })
+})

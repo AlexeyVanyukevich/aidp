@@ -14,6 +14,7 @@ const PRICES: PriceRow[] = [
     output: 50,
     cacheRead: 1,
     cacheWrite: 20,
+    cacheWrite5m: 12.5,
   },
   {
     model: 'small',
@@ -22,14 +23,16 @@ const PRICES: PriceRow[] = [
     output: 5,
     cacheRead: 0.1,
     cacheWrite: 2,
+    cacheWrite5m: 1.25,
   },
 ]
 const TS = new Date('2026-10-11T10:00:00Z')
-const usage = (input: number, output = 0, cacheRead = 0, cacheWrite = 0) => ({
+const usage = (input: number, output = 0, cacheRead = 0, cacheWrite = 0, cacheWrite5m = 0) => ({
   input,
   output,
   cacheRead,
   cacheWrite,
+  cacheWrite5m,
 })
 
 const PHASES: CostPhase[] = [
@@ -92,6 +95,20 @@ describe('summarizeCosts', () => {
       phases: [{ ...PHASES[0]!, reportedCost: { big: reported } }],
       prices: PRICES,
     })
+    expect(result.byPhase[0]?.flagged).toBe(flagged)
+  })
+
+  // R6: a phase priced with five-minute writes, whose reported cost is that figure, is not flagged.
+  it.each([
+    ['equal to the five-minute figure', 0.5 * 12.5 + 0.5 * 20, false],
+    ['equal to the all-one-hour figure', 20, true],
+  ])('prices five-minute writes at their rate: reported %s', (_name, reported, flagged) => {
+    const result = summarizeCosts({
+      events: [{ ...EVENTS[0]!, usage: usage(0, 0, 0, 1e6, 5e5) }],
+      phases: [{ ...PHASES[0]!, reportedCost: { big: reported } }],
+      prices: PRICES,
+    })
+    expect(result.byPhase[0]?.usd).toBeCloseTo(0.5 * 12.5 + 0.5 * 20, 10)
     expect(result.byPhase[0]?.flagged).toBe(flagged)
   })
 

@@ -12,6 +12,7 @@ export async function loadPrices(db: Kysely<Database>): Promise<PriceRow[]> {
     output: Number(row.output),
     cacheRead: Number(row.cache_read),
     cacheWrite: Number(row.cache_write),
+    cacheWrite5m: Number(row.cache_write_5m),
   }))
 }
 
@@ -31,6 +32,7 @@ export class CostService {
         'events.output',
         'events.cache_read',
         'events.cache_write',
+        'events.cache_write_5m',
         'events.payload',
       ])
       .where('runs.task_id', '=', taskId)
@@ -62,6 +64,7 @@ export class CostService {
           output: e.output,
           cacheRead: e.cache_read,
           cacheWrite: e.cache_write,
+          cacheWrite5m: Number(e.cache_write_5m),
         },
         cut: e.payload.cut === true,
       })),
@@ -94,6 +97,7 @@ export class CostService {
         eb.fn.sum<number>('events.output').as('output'),
         eb.fn.sum<number>('events.cache_read').as('cache_read'),
         eb.fn.sum<number>('events.cache_write').as('cache_write'),
+        eb.fn.sum<number>('events.cache_write_5m').as('cache_write_5m'),
       ])
       .where('runs.task_id', 'in', taskIds)
       .where('events.model', 'is not', null)
@@ -115,6 +119,7 @@ export class CostService {
             output: Number(row.output),
             cacheRead: Number(row.cache_read),
             cacheWrite: Number(row.cache_write),
+            cacheWrite5m: Number(row.cache_write_5m),
           },
           price,
         )
@@ -152,6 +157,7 @@ export class CostService {
         eb.fn.sum<number>('events.output').as('output'),
         eb.fn.sum<number>('events.cache_read').as('cache_read'),
         eb.fn.sum<number>('events.cache_write').as('cache_write'),
+        eb.fn.sum<number>('events.cache_write_5m').as('cache_write_5m'),
       ])
       .where('tasks.project_id', '=', projectId)
       .where('events.model', 'is not', null)
@@ -171,6 +177,7 @@ export class CostService {
             output: Number(row.output),
             cacheRead: Number(row.cache_read),
             cacheWrite: Number(row.cache_write),
+            cacheWrite5m: Number(row.cache_write_5m),
           },
           price,
         )

@@ -416,6 +416,44 @@ describe('POST /api/runner/events', () => {
     expect(run.current_phase).toBe('plan')
   })
 
+  describe('cache_write_5m of an event', () => {
+    const usage = (cache_write: number, five?: number) => ({
+      input: 0,
+      output: 0,
+      cache_read: 0,
+      cache_write,
+      ...(five === undefined ? {} : { cache_write_5m: five }),
+    })
+    const stored = async (id: string) =>
+      (
+        await getTestDb()
+          .selectFrom('events')
+          .select('cache_write_5m')
+          .where('id', '=', id)
+          .execute()
+      ).map((row) => Number(row.cache_write_5m))
+    it.each([
+      ['stores it', usage(40, 15), 200, [15]],
+      ['counts it as zero when the runner sends none', usage(40), 200, [0]],
+      ['refuses one above cache_write', usage(10, 11), 400, []],
+    ])('%s', async (_name, eventUsage, status, rows) => {
+      const { runId, token } = await claimed()
+      const e = event(runId, 'message', {}, { agent: 'planner', model: 'm', usage: eventUsage })
+      const response = await send(token, [e])
+      expect(response.statusCode).toBe(status)
+      if (status === 400) expect(response.json().error).toBe('validation_error')
+      expect(await stored(e.id)).toEqual(rows)
+    })
+
+    it('stores none of a batch that holds one refused event', async () => {
+      const { runId, token } = await claimed()
+      const good = event(runId, 'message', {}, { usage: usage(40, 15) })
+      const bad = event(runId, 'message', {}, { usage: usage(10, 11) })
+      expect((await send(token, [good, bad])).statusCode).toBe(400)
+      expect(await stored(good.id)).toEqual([])
+    })
+  })
+
   describe('the worktree path of a phase_start', () => {
     const pathOf = async (runId: string) =>
       (

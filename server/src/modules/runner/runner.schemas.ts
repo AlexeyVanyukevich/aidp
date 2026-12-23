@@ -19,7 +19,14 @@ export const RunnerEventSchema = Type.Object(
     status: NullableString(50),
     duration_ms: Type.Union([Count, Type.Null()]),
     usage: Type.Object(
-      { input: Count, output: Count, cache_read: Count, cache_write: Count },
+      {
+        input: Count,
+        output: Count,
+        cache_read: Count,
+        cache_write: Count,
+        // Absent from a runner or an events file older than the count: counted as zero.
+        cache_write_5m: Type.Optional(Count),
+      },
       { additionalProperties: false },
     ),
     payload: Type.Record(Type.String(), Type.Unknown()),
