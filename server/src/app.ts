@@ -28,6 +28,7 @@ import { gitCredentialLookup, type CredentialLookup } from './modules/github/cre
 import { createGithub, type Github } from './modules/github/resolver.js'
 import { makeGh, type Gh } from './modules/runs/pr-poller.js'
 import { PullResults } from './modules/reports/pull-results.js'
+import { registerReports } from './modules/reports/report.routes.js'
 import { registerRuns } from './modules/runs/run.routes.js'
 import { registerSpecs } from './modules/specs/spec.routes.js'
 import { registerStream } from './modules/stream/stream.routes.js'
@@ -161,6 +162,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   registerRuns(app)
   registerPrFiles(app)
   registerCosts(app)
+  registerReports(app)
   registerApprovals(app)
   registerProposals(app)
   registerIdeas(app)
