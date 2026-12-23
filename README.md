@@ -180,8 +180,8 @@ phases count against the subscription's usage rather than per-token billing.
 
 By default the board runs in `local` mode: one owner, no accounts, no sign-in. With
 `AUTH_MODE=hosted` each person signs in to an account of their own and sees only the projects they
-belong to. Nobody can sign up: the operator makes every account from the server's shell, as
-`price:set` records prices.
+belong to. There is no open sign-up: an account comes from the operator, who makes it from the
+server's shell as `price:set` records prices, or from a project's owner, who invites the person.
 
 1. Set `AUTH_MODE=hosted` in `.env`, then restart the board: `./run stop`, then `./run dev`.
 2. Make an account with `./run user:add <email>`. It prints a one-time password, once; give it to
@@ -191,7 +191,11 @@ belong to. Nobody can sign up: the operator makes every account from the server'
 4. Give the projects an owner. Every project made in `local` mode belongs to the built-in owner,
    which cannot sign in, so nobody sees it until `./run project:hand-over <email> [key...]` makes
    a user its owner (with no key, of every project the built-in owner holds). The owner then adds
-   other people on the project's Settings page, under Members; each needs an account first.
+   other people on the project's Settings page, under Members. A person who already has an account is
+   added by email. For someone with none, the owner creates an invitation link there, which is shown
+   once: it works for 7 days and one use, a newer link for the same email replaces it, and the owner
+   can revoke it. The person opens it, sets a password of 12 characters or more and joins that
+   project. Opening the link is limited to 10 failed attempts per address in 15 minutes.
 
 A hosted board reaches GitHub only with the token each project's owner saves on its Settings page,
 never with the server machine's git credential or `gh` login, so set `SECRETS_KEY` (above).
@@ -207,7 +211,7 @@ A forgotten password is replaced with `./run user:reset`. To go back to `local` 
 unused.
 
 Hosted mode cannot yet be offered to other machines. The server still answers only on
-127.0.0.1, its session cookie has no `Secure` flag, sign-in attempts are not limited, and any
+127.0.0.1, its session cookie has no `Secure` flag, sign-in attempts are not limited (opening an invitation link is), and any
 signed-in user can register a project at any path on the server's machine.
 
 ## Conventions

@@ -3335,6 +3335,32 @@ checkouts are not scoped: every run of the linking project still gets the target
 member of the linking project can see the target's code in that run's output. A member sees what a
 member may do today; roles per gate are not here.
 
+**Invitations** (migration `028_invitations.ts`; `local` mode answers `404 not_found` on all four
+routes and the web app shows nothing of them). A person with no account joins by invitation only:
+there is no open or domain sign-up, and no email is sent. `invitations` holds `project_id`,
+`email`, `token_hash` (the SHA-256 of the token), `invited_by`, `expires_at`; a project has at most
+one row per email ignoring case. `POST /api/projects/:key/invitations` (`email`; the project's
+owner only, `403` for a member) answers `201 { id, email, expires_at, token }`: the token is 32
+random bytes, shown in this answer once, and the link is `<origin>/invite#<token>`, a fragment, so
+the server's request log never holds it. An invitation lasts 7 days from the injected clock, and a
+second one for the same project and email replaces the first. An email that already has an account
+is `409`: add that person as a member instead. `GET` lists the unexpired invitations (`id`,
+`email`, `expires_at`, never the token) and `DELETE .../invitations/:id` revokes one (`204`; both
+owner only). `POST /api/auth/invitation/accept` (`token`, `password` of at least 12 characters) is
+public in `hosted` mode. In one transaction it deletes the invitation first (so of two concurrent
+accepts exactly one finds it), makes the user with `must_change_password` false, adds them to the
+invited project as `member` and starts a session, setting `board_session` as sign-in does, and
+answers `200 { user, mode }`. A short password is `400` and leaves the invitation usable. An
+unknown, expired, used, replaced or revoked token, and one whose email now has an account, all
+answer the same `401 unauthorized`. The route counts per client address (`request.ip`), in memory,
+with the injected clock: after 10 answers of `400` or `401` within 15 minutes it answers `429
+rate_limited` with `Retry-After`, before the body is validated, until the window passes; a `200`
+does not count. Sign-in attempts are still not limited (AIDP-304's). The Settings page's Members
+section gives the owner an invitation form (a Copy button and a live region announce the link) and
+a list of pending invitations with Revoke buttons. `/invite` is not a route of the app: the auth
+gate shows a "Join the board" page to a signed-out visitor there, reads the token from the
+fragment, and after success or for a signed-in visitor replaces the path with `/`.
+
 **Operator commands**, each a `./run` scenario running a script in `server/scripts/` on the migrated
 local database, as `price:set` does: `./run user:add <email>` makes an account with a generated
 one-time password, printed once, with `must_change_password` set; `./run user:reset <email>` sets a
@@ -3346,8 +3372,9 @@ stops being a member.
 when any other call does), a change-password screen for a restricted session, and a Sign out control
 beside the user's email. While `me` reports `must_change_password` the app is not mounted: it calls no
 other route and opens no stream. Focus moves to the page's `h1` after sign-in and sign-out. The UI
-suite's opt-in `hostedServer` fixture starts a second server in `hosted` mode on a database of its own, with three
-users and one project (the third a plain member of it), in a worker whose journey lists it (the sign-in and token
+suite's opt-in `hostedServer` fixture starts a second server in `hosted` mode on a database of its own, with four
+users and two projects (the third a plain member of the first; the fourth the owner of the second,
+having already chosen a password, for the invitation journey), in a worker whose journey lists it (the sign-in and token
 journeys); its teardown drops that database. Each worker's stack, and the hosted server, has a fake GitHub of its own
 (`tests/ui/fake-github.ts`) that its server and runner are pointed at; they are spawned with no `BOARD_GITHUB_TOKEN`
 and no git or `gh` configuration (`isolated` in `tests/ui/stack-support.ts`).
