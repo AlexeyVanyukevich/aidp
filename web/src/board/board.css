@@ -5,7 +5,8 @@
    the link: the error adds a row of its own and moves nothing above it. */
 .board-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  /* The links' column takes at most half, so they wrap before they squeeze the heading. */
+  grid-template-columns: minmax(0, 1fr) fit-content(50%);
   column-gap: var(--zl-space-4);
   row-gap: 0;
   align-items: end;
@@ -16,7 +17,12 @@
   grid-row: 1;
   min-width: 0;
 }
-.board-head h1 + a {
+.board-links {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--zl-space-3);
+  /* Wrapped rows stand far enough apart for each link to be a 24px target. */
+  row-gap: var(--zl-space-1);
   grid-row: 1;
   align-self: end;
   justify-self: start;
@@ -75,7 +81,7 @@
     grid-row: 1 / span 2;
     align-self: end;
   }
-  .board-head h1 + a {
+  .board-links {
     grid-row: 2;
   }
   .new-task {
