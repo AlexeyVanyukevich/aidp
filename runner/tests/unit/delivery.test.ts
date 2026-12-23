@@ -4134,6 +4134,7 @@ describe('a continuing run (AIDP-59)', () => {
         reason:
           'pull request #7 was merged on GitHub while the changes were being made; nothing was pushed',
         pr_state: 'MERGED',
+        failure: { cause: 'pr_closed', stage: 'pr', phase: null, attempt: null },
       },
     })
   })
@@ -5090,5 +5091,368 @@ describe('a Build resumed for tests Verify found no entry for', () => {
     ).toBe('review')
     expect(resumes(h, 'build-2').filter((c) => c.includes(RESUME_INTRO))).toHaveLength(1)
     expect(h.sent.filter((e) => e.tool === 'unsaved_proofs')).toHaveLength(1)
+  })
+})
+
+describe('the record of each failure (AIDP-181)', () => {
+  type H = ReturnType<typeof harness>
+  interface Expected {
+    final: boolean
+    cause: string
+    stage: string | null
+    phase: string | null
+    attempt: number | null
+  }
+  interface FailureRow {
+    name: string
+    make: () => { h: H; done: Promise<string> }
+    expected: Expected
+  }
+  const start = START as Extract<Work, { kind: 'start' }>
+  const go = (script: Script) => () => {
+    const h = harness(script)
+    return { h, done: carryOut(start, h.deps) }
+  }
+  const resumed =
+    (script: Script, at: Checkpoint, work: Partial<RunWork> = {}) =>
+    () => {
+      const h = withPlan(harness(script))
+      return {
+        h,
+        done: carryOut(
+          { ...resume(at, INTERRUPTED), run: { ...RUN, ...work } } as Extract<
+            Work,
+            { kind: 'resume' }
+          >,
+          h.deps,
+        ),
+      }
+    }
+  const F = { exitCode: 1 }
+  const P = { exitCode: 0 }
+  const HEADS = [undefined, 'head-2', 'head-3', 'head-4', 'head-5']
+  const GATE = { committed: ['src/extra.ts'] }
+  const API_BODY = { error: 'validation_error', message: 'bad' }
+  const STOP = { check: 'the gate', result: 'the gate failed', why: 'the spec says stop' }
+
+  /** Every record the run sent: its rounds and blocks, then the one that ended it. */
+  const recordsOf = (h: H): (Expected & { reason: string; detail: unknown })[] => [
+    ...h
+      .of('tool_call')
+      .filter((e) => e.tool === 'run_failure')
+      .map((e) => ({ final: false, ...e.payload }) as never),
+    ...(h.runEnd()?.payload.failure === undefined
+      ? []
+      : [{ final: true, ...(h.runEnd()?.payload.failure as object) } as never]),
+  ]
+
+  const ROWS: FailureRow[] = [
+    {
+      name: 'a Build with no commit that goes to another round',
+      make: go({ commits: [0, 1] }),
+      expected: { final: false, cause: 'no_commit', stage: 'tests', phase: 'build', attempt: 1 },
+    },
+    {
+      name: 'a third Build with no commit',
+      make: go({ commits: [0, 0, 0] }),
+      expected: { final: true, cause: 'no_commit', stage: 'tests', phase: 'build', attempt: 3 },
+    },
+    {
+      name: 'a failing test command that goes to another round',
+      make: go({ testResults: [F, P], buildHeads: HEADS }),
+      expected: { final: false, cause: 'test_command', stage: 'tests', phase: 'build', attempt: 1 },
+    },
+    {
+      name: 'the files gate that goes to another round',
+      make: go({ trees: [GATE, {}] }),
+      expected: { final: false, cause: 'files_gate', stage: 'tests', phase: 'build', attempt: 1 },
+    },
+    {
+      name: 'a base conflict that goes to another round',
+      make: go({ fetchTo: [ORIGIN], conflicts: [['src/a.ts']] }),
+      expected: {
+        final: false,
+        cause: 'base_conflict',
+        stage: 'tests',
+        phase: 'build',
+        attempt: 1,
+      },
+    },
+    {
+      name: 'the test command at the last attempt',
+      make: go({ testResults: [F, F, F], buildHeads: HEADS }),
+      expected: { final: false, cause: 'test_command', stage: 'tests', phase: 'build', attempt: 3 },
+    },
+    {
+      name: 'the files gate at the last attempt',
+      make: go({ trees: [GATE, GATE, GATE] }),
+      expected: { final: false, cause: 'files_gate', stage: 'tests', phase: 'build', attempt: 3 },
+    },
+    {
+      name: 'a base conflict at the last attempt',
+      make: go({
+        commits: [0, 0, 1],
+        fetchTo: [undefined, undefined, ORIGIN],
+        conflicts: [['src/a.ts']],
+      }),
+      expected: {
+        final: false,
+        cause: 'base_conflict',
+        stage: 'tests',
+        phase: 'build',
+        attempt: 3,
+      },
+    },
+    {
+      name: 'a failed Verify that goes to another round',
+      make: go({ verdicts: ['fail', 'pass'], buildHeads: HEADS }),
+      expected: {
+        final: false,
+        cause: 'verify_failed',
+        stage: 'verify',
+        phase: 'verify',
+        attempt: 1,
+      },
+    },
+    {
+      name: 'a failed Verify on the last attempt',
+      make: go({ verdicts: ['fail', 'fail', 'fail'], buildHeads: HEADS }),
+      expected: {
+        final: true,
+        cause: 'attempt_limit',
+        stage: 'verify',
+        phase: 'verify',
+        attempt: 3,
+      },
+    },
+    {
+      name: 'a Build started by a failed Verify that changed nothing',
+      make: go({ verdicts: ['fail', 'pass'] }),
+      expected: { final: true, cause: 'no_change', stage: 'build', phase: 'build', attempt: 2 },
+    },
+    {
+      name: 'a planner that saved no plan',
+      make: go({ savesPlan: false }),
+      expected: { final: true, cause: 'phase_failed', stage: 'plan', phase: 'plan', attempt: 1 },
+    },
+    {
+      name: 'a verifier that saved no report',
+      make: go({ verdicts: ['no-report'] }),
+      expected: {
+        final: true,
+        cause: 'phase_failed',
+        stage: 'verify',
+        phase: 'verify',
+        attempt: 1,
+      },
+    },
+    {
+      name: 'a phase that ended failed',
+      make: go({ acts: { 'plan-1': ['fails'] } }),
+      expected: { final: true, cause: 'phase_failed', stage: 'plan', phase: 'plan', attempt: 1 },
+    },
+    {
+      name: 'a run with no plan',
+      make: () => {
+        const h = harness({})
+        return {
+          h,
+          done: carryOut(
+            resume(checkpoint('build', 1, 'build-phase'), INTERRUPTED) as Extract<
+              Work,
+              { kind: 'resume' }
+            >,
+            h.deps,
+          ),
+        }
+      },
+      expected: {
+        final: true,
+        cause: 'phase_failed',
+        stage: 'verify',
+        phase: 'verify',
+        attempt: 1,
+      },
+    },
+    {
+      name: 'a run with no approved spec',
+      make: () => {
+        const h = harness({})
+        return { h, done: carryOut({ ...start, run: { ...RUN, spec: null } }, h.deps) }
+      },
+      expected: {
+        final: true,
+        cause: 'phase_failed',
+        stage: 'plan',
+        phase: null,
+        attempt: null,
+      },
+    },
+    {
+      name: 'a git step that blocks the run',
+      make: go({ changedFails: [1] }),
+      expected: { final: false, cause: 'git_step', stage: 'tests', phase: null, attempt: null },
+    },
+    {
+      name: 'a process that did not start',
+      make: () => {
+        const h = harness({ startThrows: new StartFailure('/missing/claude', 'spawn ENOENT') })
+        return { h, done: carryOut(start, h.deps) }
+      },
+      expected: { final: false, cause: 'start_failed', stage: 'plan', phase: null, attempt: null },
+    },
+    {
+      name: 'a worktree and branch that are gone',
+      make: resumed({ worktreeGone: true, branchGone: true }, checkpoint('build', 1, 'p')),
+      expected: { final: true, cause: 'worktree_gone', stage: 'build', phase: null, attempt: null },
+    },
+    {
+      name: 'a Cancel during a process',
+      make: go({ acts: { 'build-1': ['cancelled'] } }),
+      expected: { final: true, cause: 'cancelled', stage: 'build', phase: null, attempt: null },
+    },
+    {
+      name: 'a Cancel between processes',
+      make: go({ acts: { 'build-1': ['ceiling'] }, afterCeiling: 'cancel' }),
+      expected: { final: true, cause: 'cancelled', stage: 'build', phase: null, attempt: null },
+    },
+    {
+      name: 'the plan gate’s refusal',
+      make: go({
+        confidence: ['medium'],
+        refuse: new ApiError(400, 'POST /api/runner/events answered 400: {}', {
+          error: 'validation_error',
+          details: { findings: [{ field: 'context_md', code: 'too_long' }] },
+        }),
+      }),
+      expected: { final: true, cause: 'board_refused', stage: 'plan', phase: null, attempt: null },
+    },
+    {
+      name: 'a request the board refused',
+      make: () => {
+        const h = harness({
+          startThrows: new ApiError(
+            400,
+            `POST /api/runner/events answered 400: ${JSON.stringify(API_BODY)}`,
+            API_BODY,
+          ),
+        })
+        return { h, done: carryOut(start, h.deps) }
+      },
+      expected: { final: true, cause: 'board_refused', stage: 'plan', phase: null, attempt: null },
+    },
+    {
+      name: 'a Verify that changed the branch',
+      make: go({ verifyHeads: ['moved-head'] }),
+      expected: { final: true, cause: 'other', stage: 'push', phase: null, attempt: null },
+    },
+    {
+      name: 'any other error',
+      make: () => {
+        const h = harness({ startThrows: new Error('boom') })
+        return { h, done: carryOut(start, h.deps) }
+      },
+      expected: { final: true, cause: 'other', stage: 'plan', phase: null, attempt: null },
+    },
+  ]
+
+  it.each(ROWS)('AC6: $name is recorded', async (row) => {
+    const { h, done } = row.make()
+    await done
+    const records = recordsOf(h)
+    expect(records.at(row.expected.final ? -1 : -1)).toMatchObject(row.expected)
+    expect(records.filter((r) => r.final)).toHaveLength(row.expected.final ? 1 : 0)
+    for (const record of records) {
+      expect(record.reason).not.toBe('')
+      expect(record.reason).not.toContain('verify failed three times')
+    }
+  })
+
+  it('AC6: a record points at a phase id the run sent', async () => {
+    const h = harness({ testResults: [F, P], buildHeads: HEADS })
+    await carryOut(start, h.deps)
+    const phaseIds = h.checkpoints().map((c) => c.phase_id)
+    const [record] = recordsOf(h)
+    expect(record).toMatchObject({ cause: 'test_command' })
+    expect(phaseIds).toContain((record as unknown as { phase_id: string }).phase_id)
+  })
+
+  it('AC7: three Builds with no commit end the run as no_commit, with no Verify', async () => {
+    const h = harness({ commits: [0, 0, 0] })
+    expect(await carryOut(start, h.deps)).toBe('failed')
+    expect(h.calls.some((c) => c.startsWith('start verify'))).toBe(false)
+    const end = h.runEnd()?.payload as { outcome: string; reason: string; failure: Expected }
+    expect(end).toMatchObject({
+      outcome: 'failed',
+      reason: 'the build made no commit on attempt 3',
+      failure: { cause: 'no_commit', reason: 'the build made no commit on attempt 3' },
+    })
+    const rounds = recordsOf(h).filter((r) => !r.final)
+    expect(rounds.map((r) => [r.cause, r.attempt])).toEqual([
+      ['no_commit', 1],
+      ['no_commit', 2],
+    ])
+    const sentAt = (type: string) => h.sent.findIndex((e) => e.type === type)
+    expect(h.sent.findIndex((e) => e.tool === 'run_failure')).toBeLessThan(sentAt('run_end'))
+    for (const record of recordsOf(h)) {
+      expect(record.reason).not.toContain('verify failed three times')
+      expect(record.reason).not.toContain('Verify')
+    }
+  })
+
+  it('AC8: a Build that stops at its spec’s gate records build_stopped and starts no second Build', async () => {
+    const h = harness({ commits: [0] })
+    const end = h.deps.phases.end
+    h.deps.phases.end = async (record, ok, ...rest) => {
+      if (record.phase === 'build')
+        h.artifacts.push({
+          id: 'stop-1',
+          kind: 'build_report',
+          phase_id: record.phaseId,
+          body_md: '-',
+          uri: null,
+          data: { stop: STOP },
+        })
+      return end(record, ok, ...rest)
+    }
+    expect(await carryOut(start, h.deps)).toBe('released')
+    expect(recordsOf(h)).toEqual([
+      expect.objectContaining({
+        final: false,
+        cause: 'build_stopped',
+        stage: 'build',
+        phase: 'build',
+        attempt: 1,
+        detail: { check: STOP.check, result: STOP.result, why: STOP.why },
+      }),
+    ])
+    expect(h.calls.filter((c) => c.startsWith('start build'))).toEqual(['start build-1'])
+    expect(h.runEnd()).toBeUndefined()
+  })
+
+  it('AC9: a refused request ends the run as board_refused, in a sentence', async () => {
+    const error = new ApiError(
+      400,
+      `POST /api/runner/events answered 400: ${JSON.stringify(API_BODY)}`,
+      API_BODY,
+    )
+    const h = harness({ startThrows: error })
+    await carryOut(start, h.deps)
+    const failure = h.runEnd()?.payload.failure as {
+      reason: string
+      detail: unknown
+      cause: string
+    }
+    expect(failure.cause).toBe('board_refused')
+    expect(failure.reason).toContain('POST /api/runner/events')
+    expect(failure.reason).toContain('400')
+    expect(failure.reason).toContain('validation_error')
+    expect(failure.reason).not.toContain('{')
+    expect(failure.detail).toEqual({
+      method: 'POST',
+      path: '/api/runner/events',
+      status: 400,
+      body: API_BODY,
+    })
   })
 })
