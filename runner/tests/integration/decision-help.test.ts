@@ -613,14 +613,14 @@ describe('carryHelp asks a helper that did not save once', () => {
       shapes: [{ error: true }],
       launches: 1,
       heartbeats: 0,
-      reason: 'the helper ended with an error',
+      reason: 'the helper ended with an error: text 1',
     },
     {
       name: 'the first exits non-zero',
       shapes: [{ exit: 1 }],
       launches: 1,
       heartbeats: 0,
-      reason: 'the helper ended with an error',
+      reason: 'the helper ended with an error: text 1',
     },
     {
       name: 'the first was interrupted',
@@ -673,7 +673,7 @@ describe('carryHelp asks a helper that did not save once', () => {
       shapes: [{}, { error: true }],
       launches: 2,
       heartbeats: 1,
-      reason: 'the helper ended with an error',
+      reason: 'the helper ended with an error: text 2',
     },
     {
       name: 'restart is signalled during the resumed one',
