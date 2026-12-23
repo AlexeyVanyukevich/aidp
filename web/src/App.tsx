@@ -7,6 +7,7 @@ import { useBoardStream } from './stream'
 import { Board } from './routes/Board'
 import { Ideas } from './routes/Ideas'
 import { Projects } from './routes/Projects'
+import { Report } from './routes/Report'
 import { Settings } from './routes/Settings'
 
 export function App({ client }: { client: QueryClient }) {
@@ -24,6 +25,7 @@ export function App({ client }: { client: QueryClient }) {
         <Route path="/" element={<Projects />} />
         <Route path="/p/:key/settings" element={<Settings />} />
         <Route path="/p/:key/ideas" element={<Ideas />} />
+        <Route path="/p/:key/report" element={<Report />} />
         <Route path="/p/:key" element={<Board />}>
           <Route path=":taskId" element={<CardDrawer />} />
         </Route>
