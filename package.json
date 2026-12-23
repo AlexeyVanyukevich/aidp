@@ -32,6 +32,7 @@
     "charter": "github:AlexeyVanyukevich/charter#v3.8.0",
     "pg": "^8.23.1",
     "prettier": "^3.9.6",
+    "testcontainers": "^12.2.1",
     "typescript": "^7.0.2",
     "vitest": "^4.1.10"
   }
