@@ -247,6 +247,7 @@ test('Tab reaches the button last, and Enter in the title does not press it', as
   const order = [
     page.getByRole('link', { name: 'Settings of PRB' }),
     page.getByRole('link', { name: 'Suggest ideas' }),
+    page.getByRole('link', { name: 'Report', exact: true }),
     page.getByRole('textbox', { name: 'New task title' }),
     page.getByRole('button', { name: 'Add task' }),
     prioritise(page),

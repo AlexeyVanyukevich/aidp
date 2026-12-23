@@ -92,6 +92,8 @@ for (const layout of LAYOUTS) {
     const headEnd = layout.width === 320 ? prioritise0 : input0
     expect(Math.abs(head0.y + head0.height - (headEnd.y + headEnd.height))).toBeLessThanOrEqual(1)
     expect(await noScroll()).toBe(true)
+    // The links wrap before the name's words spill out of the heading and into them.
+    expect(await ui.heading.evaluate((h1) => h1.scrollWidth <= h1.clientWidth)).toBe(true)
     // The link is as wide as its text, so the header's empty space does not open Settings.
     const [linkWidth, textWidth] = await ui.settings.evaluate((link) => {
       const text = document.createRange()

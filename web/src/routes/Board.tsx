@@ -107,10 +107,13 @@ export function Board() {
         <h1 ref={heading} tabIndex={-1}>
           {name}
         </h1>
-        <Link to={`/p/${key}/settings`} aria-label={`Settings of ${key}`}>
-          Settings
-        </Link>
-        <Link to={`/p/${key}/ideas`}>Suggest ideas</Link>
+        <div className="board-links">
+          <Link to={`/p/${key}/settings`} aria-label={`Settings of ${key}`}>
+            Settings
+          </Link>
+          <Link to={`/p/${key}/ideas`}>Suggest ideas</Link>
+          <Link to={`/p/${key}/report`}>Report</Link>
+        </div>
         <form onSubmit={submit} className="new-task">
           <Field label="New task title" error={titleMissing ? 'Enter a title.' : undefined}>
             <Input ref={titleInput} value={title} onChange={(e) => setTitle(e.target.value)} />
