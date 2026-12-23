@@ -248,7 +248,11 @@ async function startHosted(cleanup: Cleanup): Promise<void> {
   const second = await addUser('second@example.com')
   // A plain member of the hosted project, whose password no journey changes.
   const third = await addUser('third@example.com')
+  // The owner of a project of their own, whose password no other journey changes.
+  const owner = await addUser('owner4@example.com')
   const key = 'HOSTX'
+  const ownerKey = 'INVX'
+  const ownerRepo = targetRepository(root, 'invite')
   const hostedRepo = targetRepository(root, 'hosted')
   const db = new pg.Client({ connectionString: databaseUrl })
   await db.connect()
@@ -269,6 +273,17 @@ async function startHosted(cleanup: Cleanup): Promise<void> {
       [inserted.rows[0]!.id, third.email],
     )
     await db.query('update users set must_change_password = false where email = $1', [third.email])
+    const own = await db.query<{ id: string }>(
+      `insert into projects (key, name, repo_path, github_repo, base_branch)
+       values ($1, 'Invite project', $2, 'owner/invite', 'main') returning id`,
+      [ownerKey, ownerRepo],
+    )
+    await db.query(
+      `insert into project_members (project_id, user_id, role)
+       select $1, id, 'owner' from users where email = $2`,
+      [own.rows[0]!.id, owner.email],
+    )
+    await db.query('update users set must_change_password = false where email = $1', [owner.email])
   } finally {
     await db.end()
   }
@@ -281,7 +296,14 @@ async function startHosted(cleanup: Cleanup): Promise<void> {
     throw new Error(`project:hand-over failed:\n${handOver.stdout}\n${handOver.stderr}`)
   cleanup.start('hosted', process.execPath, serverArgs, isolated(root, env))
   await waitForHealth(port)
-  published.hosted = { baseURL: `http://127.0.0.1:${port}`, key, first, second, third }
+  published.hosted = {
+    baseURL: `http://127.0.0.1:${port}`,
+    key,
+    first,
+    second,
+    third,
+    owner: { ...owner, key: ownerKey, name: 'Invite project' },
+  }
 }
 
 interface WorkerFixtures {
