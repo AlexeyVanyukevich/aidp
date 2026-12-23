@@ -574,7 +574,7 @@ describe('the scenarios run what they run today', () => {
   })
 
   it('waits for PostgreSQL, a second at a time, up to a minute', async () => {
-    const pg = 'docker compose exec -T db pg_isready -U postgres -d board'
+    const pg = 'docker compose exec -T db pg_isready -h 127.0.0.1 -U postgres -d board'
     const { w, died } = await scenario(['migrate'], { statuses: { [pg]: 2 } })
     expect(died).toMatchObject({
       message: 'PostgreSQL did not become ready within a minute.',

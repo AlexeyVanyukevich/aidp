@@ -674,6 +674,20 @@ const withDatabase = (m: Machine): NodeJS.ProcessEnv => ({
   DATABASE_URL: m.env.DATABASE_URL || COMPOSE_DB_URL,
 })
 
+/**
+ * Asks, inside the `db` container, whether PostgreSQL is ready. Over TCP: while the image
+ * initialises an empty volume, its temporary server answers on the Unix socket only.
+ */
+export const DB_READY_COMMAND: readonly string[] = [
+  'pg_isready',
+  '-h',
+  '127.0.0.1',
+  '-U',
+  'postgres',
+  '-d',
+  'board',
+]
+
 async function startDb(m: Machine): Promise<number> {
   m.core.needDocker()
   m.core.step(`Starting PostgreSQL on port ${DB_HOST_PORT}`)
@@ -681,7 +695,7 @@ async function startDb(m: Machine): Promise<number> {
     stdio: ['ignore', 'ignore', 'inherit'],
   })
   if (status !== 0) return status
-  const ready = ['compose', 'exec', '-T', 'db', 'pg_isready', '-U', 'postgres', '-d', 'board']
+  const ready = ['compose', 'exec', '-T', 'db', ...DB_READY_COMMAND]
   let waited = 0
   while (m.core.ask('docker', ready, { stdio: 'ignore' })?.status !== 0) {
     await m.sleep(1_000)
