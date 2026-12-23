@@ -662,3 +662,26 @@ describe('migration 027', () => {
     ])
   })
 })
+
+describe('migration 029', () => {
+  const migrator029 = () =>
+    new Migrator({ db: getTestDb(), provider: { getMigrations: async () => migrations } })
+
+  afterEach(async () => {
+    expect((await migrator029().migrateToLatest()).error).toBeUndefined()
+  })
+
+  it('keeps one final result for each project and pull request number (AC3)', async () => {
+    expect((await migrator029().migrateTo('028_invitations')).error).toBeUndefined()
+    const { id } = await project()
+    expect((await migrator029().migrateToLatest()).error).toBeUndefined()
+    const insert = (number: number, result: string) =>
+      sql`insert into pull_results (project_id, pr_number, result, at)
+        values (${id}, ${number}, ${result}, now())`.execute(getTestDb())
+
+    await insert(1, 'merged')
+    await insert(2, 'closed')
+    await expect(insert(1, 'closed')).rejects.toThrow(/duplicate key/)
+    await expect(insert(3, 'open')).rejects.toThrow(/check constraint/)
+  })
+})

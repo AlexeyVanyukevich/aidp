@@ -27,6 +27,7 @@ import * as githubToken from './025_github_token.js'
 import * as runFailures from './026_run_failures.js'
 import * as cacheWrite5m from './027_cache_write_5m.js'
 import * as invitations from './028_invitations.js'
+import * as pullResults from './029_pull_results.js'
 
 /**
  * Listed rather than discovered from disk: a file provider imports at runtime, which fails
@@ -62,4 +63,5 @@ export const migrations: Record<string, Migration> = {
   '026_run_failures': runFailures,
   '027_cache_write_5m': cacheWrite5m,
   '028_invitations': invitations,
+  '029_pull_results': pullResults,
 }
