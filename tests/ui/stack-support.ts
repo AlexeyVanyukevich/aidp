@@ -662,6 +662,8 @@ export interface HostedRuntime {
   second: { email: string; password: string }
   /** A plain member of the hosted project, with no password to change. */
   third: { email: string; password: string }
+  /** The owner of a project of their own, who already chose their password; only the invite journey uses it. */
+  owner: { email: string; password: string; key: string; name: string }
 }
 
 /** What the worker's fixtures have started, set by `fixtures.ts` and read by `runtime()`. */
