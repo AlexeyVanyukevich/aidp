@@ -7,7 +7,7 @@ import {
   relativeInside,
   samePath,
 } from '@board/platform'
-import { isAllowed } from '../allowed-files.js'
+import { judgeAllowed } from '../allowed-files.js'
 import { fenceMigration, sameMigrationContent } from '../migration-content.js'
 import { PHASES } from '../phases/agents.js'
 import { migrationOrder } from './migration-order.js'
@@ -404,6 +404,10 @@ function spellingReason(approved: string): string {
   return `the approved migration is \`${approved}\`; write it at exactly that path, in that case, with a single Write of the approved content.`
 }
 
+function plannedReason(planned: string): string {
+  return `the plan spells this path \`${planned}\`; write the file at exactly that path, in that case.`
+}
+
 function editReason(path: string): string {
   return `the migration \`${path}\` is approved and is written whole: use one Write of the approved content, not an edit.`
 }
@@ -628,12 +632,17 @@ export function decide(
       : undefined
   if (closedFile !== undefined)
     return deny(`\`${closedFile}\` is not written by a run; the owner edits it by hand.`)
-  if (
-    ctx.phase === 'build' &&
-    ctx.allowedFiles !== null &&
-    !approved &&
-    !isAllowed(relativePath, ctx.allowedFiles)
-  ) {
+  // A segment the worktree holds is already there: its canonical form has the disk's case.
+  const held = (prefix: string): string | null => {
+    const segments = prefix.split('/')
+    return ctx.exists(p.join(ctx.worktree, ...segments)) ? (segments.at(-1) ?? null) : null
+  }
+  const listed =
+    ctx.phase === 'build' && ctx.allowedFiles !== null
+      ? judgeAllowed(relativePath, ctx.allowedFiles, platform, held)
+      : null
+  if (!approved && listed?.kind === 'respell') return deny(plannedReason(listed.planned))
+  if (!approved && listed?.kind === 'none') {
     return deny(
       `\`${relativePath}\` is not in the plan. If the work needs it, call request_approval with kind out_of_plan, the files, and why. Then end your turn.`,
     )
@@ -642,7 +651,7 @@ export function decide(
   if (
     ctx.phase === 'build' &&
     underClaude(relativePath, platform) &&
-    (approved || (ctx.allowedFiles !== null && isAllowed(relativePath, ctx.allowedFiles)))
+    (approved || listed?.kind === 'allowed')
   )
     return { allow: true, send: true }
   return { allow: true }

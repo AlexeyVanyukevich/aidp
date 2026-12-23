@@ -1,4 +1,4 @@
-import { canonicalPath, foldsCase } from '@board/platform'
+import { canonicalPath, foldsCase, pathOf } from '@board/platform'
 import { describe, expect, it } from 'vitest'
 import { HELP_TOOLS, allowOutput, decide, denyOutput } from '../../src/hooks/guard.js'
 import { PHASES } from '../../src/phases/agents.js'
@@ -1156,6 +1156,8 @@ const onOs = (
     ...(over.migrationsExist === true ? [disk.migrations] : []),
     ...(over.folders ?? []),
   ]
+  const fold = (path: string) => (foldsCase(platform) ? path.toLowerCase() : path)
+  const there = new Set(folders.map(fold))
   return {
     phase: 'build',
     allowedFiles: over.allowedFiles ?? ['src/a.ts'],
@@ -1164,10 +1166,12 @@ const onOs = (
     cwd: disk.worktree,
     worktree: disk.worktree,
     canonical: diskOf(platform, folders, { ...disk.aliases, ...over.aliases }),
-    exists: () => false,
+    exists: (path: string) => there.has(fold(path)),
     platform,
   }
 }
+/** A worktree-relative path as `platform`'s disk holds it. */
+const at = (platform: Os, path: string) => pathOf(platform).join(DISKS[platform].worktree, path)
 const writeOf = (file_path: string, content = 'x\n') => ({
   tool_name: 'Write',
   tool_input: { file_path, content },
@@ -1753,5 +1757,132 @@ describe('the guard and .claude/ in Build', () => {
       decide(edit(`${CWD}/note.md`), folding({ [`${CWD}/note.md`]: `${CWD}/.claude/skills/x.md` })),
     ).toEqual(sent)
     expect(decide(edit(`${CWD}/.CLAUDE/skills/x.md`), folding({}))).toEqual(sent)
+  })
+})
+
+// R1, R2, R4: a planned path named in another case than the plan spells it.
+describe('the guard and a planned path in another case, by OS', () => {
+  interface Case {
+    name: string
+    allowed: string[]
+    /** What the disk holds beside the worktree and `src`. */
+    held?: string[]
+    path: string
+    tool?: string
+    /** The spelling the refusal gives; null when the call is allowed. */
+    planned: string | null
+  }
+  const CASES: Case[] = [
+    {
+      name: 'a Write of a planned new file',
+      allowed: ['src/retry.ts'],
+      path: 'src/Retry.ts',
+      planned: 'src/retry.ts',
+    },
+    {
+      name: 'an Edit of a planned new file',
+      allowed: ['src/retry.ts'],
+      path: 'src/Retry.ts',
+      tool: 'Edit',
+      planned: 'src/retry.ts',
+    },
+    { name: 'the plan’s spelling', allowed: ['src/retry.ts'], path: 'src/retry.ts', planned: null },
+    {
+      name: 'a folder that is not there yet',
+      allowed: ['src/new/retry.ts'],
+      path: 'src/New/retry.ts',
+      planned: 'src/new/retry.ts',
+    },
+    {
+      name: 'the folder of a / entry',
+      allowed: ['src/new/'],
+      path: 'src/New/Other.ts',
+      planned: 'src/new/Other.ts',
+    },
+    {
+      name: 'the template',
+      allowed: ['.env.example'],
+      path: '.ENV.EXAMPLE',
+      planned: '.env.example',
+    },
+    {
+      name: 'a file the disk holds in another case than the plan',
+      allowed: ['src/Retry.ts'],
+      held: ['src/retry.ts'],
+      path: 'src/retry.ts',
+      tool: 'Edit',
+      planned: null,
+    },
+    {
+      name: 'a folder the disk holds in another case than the plan',
+      allowed: ['Src/new.ts'],
+      path: 'src/new.ts',
+      planned: null,
+    },
+    {
+      name: 'a new name in the wrong case under such a folder',
+      allowed: ['Src/new.ts'],
+      path: 'src/New.ts',
+      planned: 'src/new.ts',
+    },
+    {
+      name: 'an empty folder a command made in another case',
+      allowed: ['src/new/retry.ts'],
+      held: ['src/New'],
+      path: 'src/New/retry.ts',
+      planned: null,
+    },
+  ]
+  const judged = (platform: Os, row: Case, path: string) =>
+    decide(
+      { tool_name: row.tool ?? 'Write', tool_input: { file_path: path, content: 'x\n' } },
+      onOs(platform, {
+        allowedFiles: row.allowed,
+        folders: (row.held ?? []).map((held) => at(platform, held)),
+      }),
+    )
+  describe.each<Os>(['win32', 'darwin'])('%s', (platform) => {
+    it.each(CASES)('$name: `$path`', (row) => {
+      const verdict = judged(platform, row, row.path)
+      if (row.planned === null) {
+        expect(verdict).toEqual({ allow: true })
+        return
+      }
+      expect(verdict.allow).toBe(false)
+      expect(reasonOf(verdict)).toContain(`\`${row.planned}\``)
+      expect(reasonOf(verdict)).toContain('at exactly that path')
+      expect(reasonOf(verdict)).not.toContain('not in the plan')
+      expect(reasonOf(verdict)).not.toContain('request_approval')
+      expect(judged(platform, row, row.planned)).toEqual({ allow: true })
+    })
+
+    // R9
+    it('sends the allow of a planned `.claude/` file the disk holds in another case', () => {
+      const verdict = decide(
+        edit('.claude/rules/x.md'),
+        onOs(platform, {
+          allowedFiles: ['.claude/rules/X.md'],
+          folders: ['.claude', '.claude/rules', '.claude/rules/x.md'].map((p) => at(platform, p)),
+        }),
+      )
+      expect(verdict).toEqual({ allow: true, send: true })
+    })
+
+    // R7: a `/` entry covers no template in any case.
+    it('refuses the template in another case under a / entry', () => {
+      const verdict = decide(
+        writeOf('config/.ENV.EXAMPLE'),
+        onOs(platform, { allowedFiles: ['config/'] }),
+      )
+      expect(reasonOf(verdict)).toContain('not in the plan')
+    })
+  })
+
+  it('refuses another case as not in the plan on Linux', () => {
+    const verdict = decide(
+      writeOf('src/Retry.ts'),
+      onOs('linux', { allowedFiles: ['src/retry.ts'] }),
+    )
+    expect(reasonOf(verdict)).toContain('not in the plan')
   })
 })
