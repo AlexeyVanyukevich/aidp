@@ -2,6 +2,7 @@ import { ValidationError } from '../../shared/errors.js'
 import {
   PHASE_NAMES,
   CANNOT_RUN_MISSING,
+  FAILURE_CAUSES,
   REFUSAL_KINDS,
   REFUSAL_WINDOWS,
   STAGES,
@@ -10,6 +11,7 @@ import {
   type PhaseName,
   type SessionTotals,
 } from '../../shared/vocabulary.js'
+import type { FailureRecord } from '../runs/run-failure.repository.js'
 import type { RunnerEvent } from './runner.schemas.js'
 
 /** A failed step's output is kept to its end, where the error usually is. */
@@ -56,8 +58,13 @@ export type Effect =
       question: string
       contextMd: string | null
     }
+  /** A failure that did not end the run: a round that went on, or a block. */
+  | { kind: 'run_failure'; eventId: string; failure: FailureRecord; at: Date }
   | {
       kind: 'run_end'
+      eventId: string
+      /** The failure the runner says ended the run; an older runner sends none. */
+      failure: FailureRecord | null
       /**
        * `drafted`: a spec run's phase succeeded; the server checks it saved a version.
        * `suggested`: a title or rephrase run's phase succeeded; the server checks it stored a suggestion.
@@ -183,6 +190,47 @@ function blockOf(event: RunnerEvent): Block {
   return { cause: 'step_failed', stage, command, output: output.slice(-BLOCK_OUTPUT_LIMIT) }
 }
 
+/** The runner's `failure` object, checked: a cause outside the list is refused. */
+function failureOf(event: RunnerEvent, value: unknown): FailureRecord {
+  if (!isObject(value)) bad(event, 'failure must be an object')
+  const cause = FAILURE_CAUSES.find((known) => known === value.cause)
+  if (cause === undefined) bad(event, 'failure.cause is not a failure cause')
+  const stage =
+    value.stage === null || value.stage === undefined ? null : STAGES.find((s) => s === value.stage)
+  if (stage === undefined) bad(event, 'failure.stage is not a stage')
+  const phase =
+    value.phase === null || value.phase === undefined
+      ? null
+      : PHASE_NAMES.find((name) => name === value.phase)
+  if (phase === undefined) bad(event, 'failure.phase is not a phase')
+  const attempt = value.attempt ?? null
+  if (
+    attempt !== null &&
+    !(typeof attempt === 'number' && Number.isInteger(attempt) && attempt >= 1)
+  )
+    bad(event, 'failure.attempt must be 1 or more')
+  const phaseId = value.phase_id ?? null
+  if (
+    phaseId !== null &&
+    !(
+      typeof phaseId === 'string' &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(phaseId)
+    )
+  )
+    bad(event, 'failure.phase_id must be a uuid')
+  if (typeof value.reason !== 'string' || value.reason.trim() === '')
+    bad(event, 'failure.reason must not be empty')
+  return {
+    cause,
+    stage,
+    phase,
+    attempt,
+    phaseId,
+    reason: value.reason,
+    detail: value.detail ?? null,
+  }
+}
+
 function costMap(event: RunnerEvent, value: unknown): Record<string, number> | null {
   if (value === undefined || value === null) return null
   if (typeof value !== 'object') bad(event, 'reported_cost must be an object')
@@ -275,6 +323,10 @@ export function effectOf(event: RunnerEvent): Effect | undefined {
         contextMd: text(p.context_md),
       }
     }
+    case 'tool_call':
+      return event.tool === 'run_failure'
+        ? { kind: 'run_failure', eventId: event.id, failure: failureOf(event, p), at }
+        : undefined
     case 'run_end': {
       const outcome =
         p.outcome === 'review' ||
@@ -294,6 +346,8 @@ export function effectOf(event: RunnerEvent): Effect | undefined {
         bad(event, 'a review needs both pr_number and pr_url, or neither')
       return {
         kind: 'run_end',
+        eventId: event.id,
+        failure: p.failure === undefined || p.failure === null ? null : failureOf(event, p.failure),
         outcome,
         reason: text(p.reason),
         prNumber,

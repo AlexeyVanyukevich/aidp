@@ -1,5 +1,6 @@
 import { sql, type Kysely, type SelectQueryBuilder } from 'kysely'
 import type { Database } from '../../db/schema.js'
+import { failuresOfRuns, type RunFailureView } from './run-failure.repository.js'
 
 export interface PhaseView {
   id: string
@@ -45,6 +46,8 @@ export interface RunView {
   artifacts: ArtifactView[]
   /** For a help run, its help's status; null for any other run. */
   help_status: string | null
+  /** The run's failures in the order they were made; empty for a run that ended before the table. */
+  failures: RunFailureView[]
 }
 export interface EventView {
   id: string
@@ -130,8 +133,10 @@ export class RunRepository {
       .where('run_id', 'in', runIds)
       .where('decision', '!=', 'question')
       .execute()
+    const failures = await failuresOfRuns(this.db, runIds)
     return runs.map((run) => ({
       ...run,
+      failures: failures.get(run.id) ?? [],
       help_status: helps.find((h) => h.run_id === run.id)?.status ?? null,
       phases: phases.filter((p) => p.run_id === run.id).map(({ run_id: _r, ...phase }) => phase),
       artifacts: artifacts

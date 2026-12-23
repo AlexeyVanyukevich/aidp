@@ -7,6 +7,7 @@ import { allowPathReason } from '../approvals/allow-path-rules.js'
 import { stopHelps } from '../approvals/help.service.js'
 import { directoriesAmong } from '../mcp/worktree-paths.js'
 import { lockProjectOfTask } from '../projects/project.repository.js'
+import { endRunWithFailure, plainFailure } from '../runs/run-failure.repository.js'
 import { queueDeliveryRun, queueSpecRun } from '../specs/spec.service.js'
 import { planToKeepFor } from './plan-history.queries.js'
 import { moveFacts, moveTask } from './task.moves.js'
@@ -51,6 +52,7 @@ async function cancel(trx: Transaction<Database>, taskId: string, now: Date): Pr
       .set({ status: 'cancelled', ended_at: now, queued_at: null, failure_reason: reason })
       .where('id', '=', run.id)
       .execute()
+    await endRunWithFailure(trx, run.id, plainFailure('cancelled', reason), null, now)
     return
   }
   if (run.status === 'running') {
@@ -73,6 +75,7 @@ async function cancel(trx: Transaction<Database>, taskId: string, now: Date): Pr
     })
     .where('id', '=', run.id)
     .execute()
+  await endRunWithFailure(trx, run.id, plainFailure('cancelled', reason), null, now)
   await trx
     .updateTable('approval_requests')
     .set({ status: 'withdrawn' })

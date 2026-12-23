@@ -10,6 +10,7 @@ import type {
   EventType,
   HelpDecision,
   BatchSuggest,
+  FailureCause,
   HelpMode,
   HelpResult,
   HelpStatus,
@@ -20,6 +21,7 @@ import type {
   ProposalOutcome,
   RunStatus,
   SpecCriterion,
+  Stage,
   SuggestionStatus,
   TaskState,
 } from '../shared/vocabulary.js'
@@ -346,6 +348,22 @@ export interface ProjectMembersTable {
   created_at: Generated<Date>
 }
 
+/** One failure of a spec or delivery run: the one that ended it (final) or a round that went on. */
+export interface RunFailuresTable {
+  id: Generated<string>
+  run_id: string
+  event_id: ColumnType<string | null, string | null | undefined, string | null>
+  created_at: Generated<Date>
+  final: boolean
+  stage: Stage | null
+  phase: PhaseName | null
+  attempt: number | null
+  phase_id: string | null
+  cause: FailureCause
+  reason: string
+  detail: ColumnType<unknown, string | null | undefined, string | null>
+}
+
 export interface Database {
   users: UsersTable
   sessions: SessionsTable
@@ -363,5 +381,6 @@ export interface Database {
   events: EventsTable
   approval_requests: ApprovalRequestsTable
   artifacts: ArtifactsTable
+  run_failures: RunFailuresTable
   prices: PricesTable
 }
