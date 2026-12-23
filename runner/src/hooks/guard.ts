@@ -99,8 +99,8 @@ function segmentsOf(command: string): string[][] {
 }
 
 /**
- * `git push`, or `git reset` with `--hard`, by whatever word runs git: the subcommand is the
- * word right after it, as the text rules have it, so global options before it pass as there.
+ * `git push`, or `git reset` with `--hard`, by whatever word runs git, where the subcommand is
+ * the word right after it. `optionsRuleBroken` covers global options before the subcommand.
  */
 function gitRuleBroken(command: string, platform: NodeJS.Platform): string | null {
   for (const segment of segmentsOf(command)) {
@@ -111,6 +111,107 @@ function gitRuleBroken(command: string, platform: NodeJS.Platform): string | nul
     if (sub === 'reset' && segment.slice(git + 2).includes('--hard')) return RESET_HARD
   }
   return null
+}
+
+/** git's global options that take the next word as their value. */
+const VALUED_OPTIONS = new Set([
+  '-C',
+  '-c',
+  '--git-dir',
+  '--work-tree',
+  '--namespace',
+  '--config-env',
+  '--attr-source',
+  '--super-prefix',
+  '--shallow-file',
+])
+
+/**
+ * One shell word: quoted parts, `\"…\"` as inside an outer quoted string, backslash pairs and
+ * bare text, joined. A quote with no partner is text.
+ */
+const SHELL_WORD =
+  /(?:"(?:[^"\\]|\\[\s\S])*"|'[^']*'|\\"(?:[^"\\]|\\[^"])*\\"|\\[\s\S]|[^\s;&|"'\\]+|["'\\])+/
+    .source
+
+/** A word's quoted parts and backslash pairs; a pair is kept whole, for Windows paths. */
+const QUOTED = /"((?:[^"\\]|\\[\s\S])*)"|'([^']*)'|\\"((?:[^"\\]|\\[^"])*)\\"|(\\[\s\S])/g
+
+const unquoted = (word: string): string => word.replace(QUOTED, '$1$2$3$4')
+
+/** The word at a position, and the position after it; null where the command has no more. */
+type WordAt = (position: number) => { text: string; next: number } | null
+
+/**
+ * The position of the subcommand: past git's global options and their values from `position`.
+ * Null where an earlier walk already passed, so that one command is walked only once.
+ */
+function pastOptions(position: number, wordAt: WordAt, walked: Set<number>): number | null {
+  let at = position
+  for (;;) {
+    if (walked.has(at)) return null
+    const word = wordAt(at)
+    if (word === null || !word.text.startsWith('-')) return at
+    walked.add(at)
+    at = word.next
+    if (VALUED_OPTIONS.has(word.text)) at = wordAt(at)?.next ?? at
+  }
+}
+
+/** The plain reading: every word of a simple command that runs git, `--hard` anywhere after. */
+function plainOptionsRuleBroken(command: string, platform: NodeJS.Platform): string | null {
+  const commands: string[][] = [[]]
+  // A single `&` matches neither part: it ends a word, not a command.
+  for (const [, separator, word] of command.matchAll(
+    new RegExp(`(&&|\\|\\||[;|])|(${SHELL_WORD})`, 'g'),
+  )) {
+    if (separator !== undefined) commands.push([])
+    else commands.at(-1)?.push(unquoted(word ?? ''))
+  }
+  for (const words of commands) {
+    const wordAt: WordAt = (i) => {
+      const text = words[i]
+      return text === undefined ? null : { text, next: i + 1 }
+    }
+    const lastHard = words.lastIndexOf('--hard')
+    const walked = new Set<number>()
+    for (const [i, word] of words.entries()) {
+      if (!isGit(word, platform)) continue
+      const sub = pastOptions(i + 1, wordAt, walked)
+      if (sub === null) continue
+      if (words[sub] === 'push') return PUSH
+      if (words[sub] === 'reset' && lastHard > sub) return RESET_HARD
+    }
+  }
+  return null
+}
+
+/**
+ * The text reading, for quotes and subshells: each `git` in the raw text, its global options,
+ * then `push`, or `reset` with `--hard` right after it.
+ */
+function textOptionsRuleBroken(command: string): string | null {
+  const word = new RegExp(`\\s*(${SHELL_WORD})`, 'y')
+  const wordAt: WordAt = (position) => {
+    word.lastIndex = position
+    const match = word.exec(command)
+    return match === null ? null : { text: unquoted(match[1] ?? ''), next: word.lastIndex }
+  }
+  const subcommand = /\s*(?:(push)(?![\w.-])|reset\s+--hard(?![\w.-]))/y
+  const walked = new Set<number>()
+  for (const git of command.matchAll(/(?<![\w.-])git(?=\s)/g)) {
+    const at = pastOptions(git.index + git[0].length, wordAt, walked)
+    if (at === null) continue
+    subcommand.lastIndex = at
+    const match = subcommand.exec(command)
+    if (match !== null) return match[1] === undefined ? RESET_HARD : PUSH
+  }
+  return null
+}
+
+/** The push and `reset --hard` rules with git's global options before the subcommand. */
+function optionsRuleBroken(command: string, platform: NodeJS.Platform): string | null {
+  return plainOptionsRuleBroken(command, platform) ?? textOptionsRuleBroken(command)
 }
 
 /** `git commit` that skips the hooks: with --no-verify or -n, or under -c core.hooksPath. */
@@ -465,7 +566,7 @@ export function decide(
     for (const [pattern, reason] of commandRules(platform))
       if (pattern.test(command)) return deny(reason)
     if (powershellDeletesTree(command)) return deny(RM_RF)
-    const gitRule = gitRuleBroken(command, platform)
+    const gitRule = gitRuleBroken(command, platform) ?? optionsRuleBroken(command, platform)
     if (gitRule !== null) return deny(gitRule)
     if (skipsCommitHook(command, platform)) return deny(HOOK_REASON)
     return { allow: true }

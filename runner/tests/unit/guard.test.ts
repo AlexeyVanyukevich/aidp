@@ -1439,6 +1439,143 @@ describe('the guard and commands, by OS', () => {
   })
 })
 
+// git's global options between `git` and the command, as a plain call, quoted and in a subshell.
+describe('the guard and git global options, by OS', () => {
+  const refusedOn = (platform: Os, refusal: string, commands: string[]) =>
+    commands.map((command) => ({ platform, command, refusal }))
+  const allowedOn = (platform: Os, commands: string[]) =>
+    commands.map((command) => ({ platform, command, refusal: null }))
+
+  it.each<{ platform: Os; command: string; refusal: string | null }>([
+    ...refusedOn('linux', PUSHING, [
+      'git -C . push',
+      'git -C ../wt push',
+      'git -c user.name=x push origin HEAD',
+      'git --no-pager push',
+      'git --git-dir .git --work-tree . push',
+      'git --git-dir=.git -P push --force',
+    ]),
+    ...refusedOn('linux', RESETTING, [
+      'git --no-pager reset --hard',
+      'git -C . reset --hard HEAD~1',
+      'git -c k=v reset -q --hard',
+    ]),
+    ...allowedOn('linux', [
+      'git -C . reset --soft HEAD~1',
+      'git -C . reset HEAD -- src/a.ts',
+      'git -C . reset HEAD && echo --hard',
+    ]),
+    // One row for each global option that takes a value, and for each that does not.
+    ...refusedOn(
+      'linux',
+      PUSHING,
+      [
+        '-C',
+        '-c',
+        '--git-dir',
+        '--work-tree',
+        '--namespace',
+        '--config-env',
+        '--attr-source',
+        '--super-prefix',
+        '--shallow-file',
+      ].map((option) => `git ${option} x push`),
+    ),
+    ...refusedOn(
+      'linux',
+      PUSHING,
+      [
+        '-p',
+        '--paginate',
+        '-P',
+        '--no-pager',
+        '--bare',
+        '--no-replace-objects',
+        '--no-optional-locks',
+        '--literal-pathspecs',
+      ].map((option) => `git ${option} push`),
+    ),
+    ...allowedOn('linux', ['git -C push status']),
+    // A value is one shell word, an empty one too.
+    ...refusedOn('linux', PUSHING, [
+      'git -C "my dir" push',
+      "git -C 'my dir' push",
+      'git -c user.name="A B" push',
+      'git -C my\\ dir push',
+      'bash -c "git -C \'my dir\' push"',
+      'bash -c "git -C \\"my dir\\" push"',
+      'git -C "" push',
+    ]),
+    ...refusedOn('linux', RESETTING, [
+      'bash -c \'git -c user.name="A B" reset --hard\'',
+      "git -C '' reset --hard",
+    ]),
+    // Quotes and subshells.
+    ...refusedOn('linux', PUSHING, [
+      'bash -c "git -C . push"',
+      'echo $(git -C . push)',
+      'echo `git -C . push`',
+    ]),
+    ...refusedOn('linux', RESETTING, [
+      "sh -c 'git --no-pager reset --hard'",
+      '(git -c a=b reset --hard)',
+    ]),
+    // Every git word, not only the first of a command.
+    ...refusedOn('linux', PUSHING, [
+      'git status\ngit -C . push',
+      'git status & git -C . push',
+      'echo git; git -C . push',
+      'bash -c "git -C . status; git -C . push"',
+    ]),
+    ...refusedOn('linux', RESETTING, [
+      'git log && git -C . reset --hard',
+      'git -C . status\ngit -C . reset --hard',
+    ]),
+    // The spellings of the git word.
+    ...refusedOn('win32', PUSHING, [
+      'git.exe -C . push',
+      '"C:\\Program Files\\Git\\cmd\\git.exe" -C D:\\wt push',
+    ]),
+    ...refusedOn('win32', RESETTING, ['GIT --no-pager reset --hard']),
+    ...refusedOn('darwin', PUSHING, ['GIT -C . push']),
+    ...refusedOn('linux', PUSHING, ['/usr/bin/git -C . push']),
+    ...allowedOn('linux', ['GIT -C . push']),
+    // Only global options are stepped over: the next word is the subcommand.
+    ...allowedOn('linux', [
+      'git -C . log --grep push',
+      'git -C . stash push',
+      'git --no-pager log -p',
+      'git -c push.default=simple status',
+      'git -C push log',
+      'git -C . commit -m "add -n flag"',
+      'bash -c "git -C . stash push"',
+      'bash -c "git -C . log --grep push"',
+    ]),
+  ])('$platform: `$command`, refused: $refusal', ({ platform, command, refusal }) => {
+    const verdict = decide(bash(command), onOs(platform))
+    if (refusal === null) expect(verdict).toEqual({ allow: true })
+    else expect(reasonOf(verdict)).toContain(refusal)
+  })
+
+  it.each(['spec', 'plan', 'build', 'verify', 'title', 'rephrase'])(
+    'refuses a push behind a global option in %s',
+    (phase) => {
+      const verdict = decide(bash('git -C . push'), { ...onOs('linux'), phase })
+      expect(reasonOf(verdict)).toContain(PUSHING)
+    },
+  )
+
+  const LONG = `git ${'-c a=b '.repeat(10_000)}`
+
+  it('allows a long run of options before another command', () => {
+    expect(decide(bash(`${LONG}status`), onOs('linux'))).toEqual({ allow: true })
+  }, 5_000)
+
+  it('refuses a push after a long run of options', () => {
+    expect(reasonOf(decide(bash(`${LONG}push`), onOs('linux')))).toContain(PUSHING)
+  }, 5_000)
+})
+
 // AC7: a linked project's working copy, in every spelling Windows and Git Bash give it.
 describe('the guard and linked projects, on Windows', () => {
   const ZLC = { key: 'ZLC', repo_path: 'D:\\repos\\zlc', path: 'D:\\wt\\run-1-linked\\ZLC' }
