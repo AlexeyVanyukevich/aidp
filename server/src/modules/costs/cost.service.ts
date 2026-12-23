@@ -16,6 +16,39 @@ export async function loadPrices(db: Kysely<Database>): Promise<PriceRow[]> {
   }))
 }
 
+/** One model's usage of one day, as SQL sums it. */
+export interface DayUsage {
+  model: string | null
+  day: Date
+  input: number
+  output: number
+  cache_read: number
+  cache_write: number
+  cache_write_5m: number
+}
+
+/** Each day's usage at that day's price; incomplete when a model has none. */
+export function priceDays(rows: DayUsage[], prices: PriceRow[]) {
+  let usd = 0
+  let complete = true
+  for (const row of rows) {
+    const price = priceAt(prices, row.model ?? '', new Date(row.day))
+    if (price === undefined) complete = false
+    else
+      usd += costOf(
+        {
+          input: Number(row.input),
+          output: Number(row.output),
+          cacheRead: Number(row.cache_read),
+          cacheWrite: Number(row.cache_write),
+          cacheWrite5m: Number(row.cache_write_5m),
+        },
+        price,
+      )
+  }
+  return { usd, complete }
+}
+
 export class CostService {
   constructor(private readonly db: Kysely<Database>) {}
 
@@ -110,19 +143,9 @@ export class CostService {
       if (row.task_id === null) continue
       const entry = result.get(row.task_id) ?? { usd: 0, complete: true, models: [] }
       const model = row.model ?? ''
-      const price = priceAt(prices, model, new Date(row.day))
-      if (price === undefined) entry.complete = false
-      else
-        entry.usd += costOf(
-          {
-            input: Number(row.input),
-            output: Number(row.output),
-            cacheRead: Number(row.cache_read),
-            cacheWrite: Number(row.cache_write),
-            cacheWrite5m: Number(row.cache_write_5m),
-          },
-          price,
-        )
+      const { usd, complete } = priceDays([row], prices)
+      entry.usd += usd
+      entry.complete &&= complete
       if (!entry.models.includes(model)) entry.models.push(model)
       result.set(row.task_id, entry)
     }

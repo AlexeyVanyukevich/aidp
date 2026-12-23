@@ -165,6 +165,26 @@ describe('the background reading of pull requests', () => {
     },
   )
 
+  it('leaves the report to say which are unknown, reading nothing itself (AC5)', async () => {
+    const { id } = await seedProject(getTestDb())
+    await deliveries(id, 1, 'review', [1])
+    await deliveries(id, 2, 'review', [2])
+    const { app, reads } = await started(
+      WAYS[1]!,
+      new Map<number, Stands>([
+        [1, 'unreadable'],
+        [2, 'MERGED'],
+      ]),
+    )
+    await app.pullResults.pass()
+    reads.splice(0)
+
+    const response = await app.inject({ method: 'GET', url: '/api/projects/PAY/report' })
+    expect(response.statusCode).toBe(200)
+    expect(response.json().pullRequestMergeRate).toEqual({ count: 1, of: 1, rate: 1, unknown: 1 })
+    expect(reads).toEqual([])
+  })
+
   it('never overlaps a pass in flight', async () => {
     const { id } = await seedProject(getTestDb())
     await deliveries(id, 1, 'review', [1])
