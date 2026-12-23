@@ -141,6 +141,33 @@ describe('runProcess', () => {
     }
   })
 
+  // R1, R2: Verify and help sessions write their cache at the five-minute rate.
+  describe('FORCE_PROMPT_CACHING_5M', () => {
+    const rows: { phase: ProcessInput['phase']; resume: boolean; set: boolean }[] = [
+      ...(['verify', 'help'] as const).flatMap((phase) =>
+        [false, true].map((resume) => ({ phase, resume, set: true })),
+      ),
+      ...(['spec', 'plan', 'build', 'title', 'rephrase', 'ideas'] as const).map((phase) => ({
+        phase,
+        resume: false,
+        set: false,
+      })),
+    ]
+    it.each(rows)('$phase (resume $resume): set is $set', async ({ phase, resume, set }) => {
+      const saved = process.env.FORCE_PROMPT_CACHING_5M
+      delete process.env.FORCE_PROMPT_CACHING_5M
+      try {
+        const { runDir, input, deps } = setUp(
+          "writeFileSync(dir + '/cache.txt', String(process.env.FORCE_PROMPT_CACHING_5M))",
+        )
+        await runProcess({ ...input, phase, resume }, deps)
+        expect(readFileSync(join(runDir, 'cache.txt'), 'utf8')).toBe(set ? '1' : 'undefined')
+      } finally {
+        if (saved !== undefined) process.env.FORCE_PROMPT_CACHING_5M = saved
+      }
+    })
+  })
+
   // R10: what the session is told on a resume after the runner restarted on its new code.
   describe('the code-moved marker', () => {
     const LINE = 'The runner restarted on its new code since your last turn; tool calls work again.'

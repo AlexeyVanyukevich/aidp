@@ -47,7 +47,7 @@ describe('StreamNormalizer', () => {
       type: 'message',
       agent: 'planner',
       model: 'm',
-      usage: { input: 10, output: 250, cache_read: 100, cache_write: 5 },
+      usage: { input: 10, output: 250, cache_read: 100, cache_write: 5, cache_write_5m: 0 },
     })
   })
 
@@ -93,7 +93,7 @@ describe('StreamNormalizer', () => {
       expect.objectContaining({
         agent: 'claude-code',
         model: 'h',
-        usage: { input: 500, output: 20, cache_read: 0, cache_write: 0 },
+        usage: { input: 500, output: 20, cache_read: 0, cache_write: 0, cache_write_5m: 0 },
         payload: { unattributed: true },
       }),
     ])
@@ -105,12 +105,108 @@ describe('StreamNormalizer', () => {
       result({ m: mu(30, 3, 0, 0, 0.03) }, 0.03),
     ])
     expect(n.result?.totalCostUsd).toBe(0.03)
-    expect(events[0]?.usage).toEqual({ input: 30, output: 3, cache_read: 0, cache_write: 0 })
+    expect(events[0]?.usage).toEqual({
+      input: 30,
+      output: 3,
+      cache_read: 0,
+      cache_write: 0,
+      cache_write_5m: 0,
+    })
   })
 
   it('writes no remainder when everything was attributed', () => {
     const { events } = run([start('m', u(10, 1)), delta(u(10, 5)), result({ m: mu(10, 5) })])
     expect(events.filter((e) => e.agent === 'claude-code')).toEqual([])
+  })
+
+  // R3: the part of `cache_write` written at the five-minute rate.
+  const cc = (m5: number, h1: number) => ({
+    ephemeral_5m_input_tokens: m5,
+    ephemeral_1h_input_tokens: h1,
+  })
+  const agentResult = (usage: object) => ({
+    type: 'user',
+    parent_tool_use_id: null,
+    message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_1' }] },
+    tool_use_result: {
+      status: 'completed',
+      agentId: 'a1',
+      agentType: 'explorer',
+      resolvedModel: 'h',
+      usage,
+    },
+  })
+  const fiveMinuteRows: { name: string; lines: object[]; agent: string; expected: number }[] = [
+    {
+      name: 'the start’s breakdown, with the delta’s total',
+      lines: [
+        start('m', { ...u(10, 1, 0, 1000), cache_creation: cc(100, 900) }),
+        delta(u(10, 5, 0, 1000)),
+      ],
+      agent: 'planner',
+      expected: 100,
+    },
+    {
+      name: 'the delta’s top-level breakdown',
+      lines: [
+        start('m', u(10, 1, 0, 1000)),
+        delta({ ...u(10, 5, 0, 1000), cache_creation: cc(300, 700) }),
+      ],
+      agent: 'planner',
+      expected: 300,
+    },
+    {
+      name: 'a breakdown only in iterations, summed',
+      lines: [
+        start('m', u(10, 1, 0, 1000)),
+        delta({
+          ...u(10, 5, 0, 1000),
+          iterations: [{ cache_creation: cc(200, 100) }, { cache_creation: cc(300, 400) }],
+        }),
+      ],
+      agent: 'planner',
+      expected: 500,
+    },
+    {
+      name: 'a breakdown only in the start',
+      lines: [
+        start('m', { ...u(10, 1, 0, 1000), cache_creation: cc(1000, 0) }),
+        delta(u(10, 5, 0, 1000)),
+      ],
+      agent: 'planner',
+      expected: 1000,
+    },
+    {
+      name: 'no breakdown anywhere',
+      lines: [start('m', u(10, 1, 0, 1000)), delta(u(10, 5, 0, 1000))],
+      agent: 'planner',
+      expected: 0,
+    },
+    {
+      name: 'a breakdown above cache_write, clamped',
+      lines: [
+        start('m', u(10, 1, 0, 50)),
+        delta({ ...u(10, 5, 0, 50), cache_creation: cc(80, 0) }),
+      ],
+      agent: 'planner',
+      expected: 50,
+    },
+    {
+      name: 'a synchronous subagent’s result with a breakdown',
+      lines: [agentResult({ ...u(2000, 60, 0, 400), cache_creation: cc(150, 250) })],
+      agent: 'explorer',
+      expected: 150,
+    },
+    {
+      name: 'the remainder event',
+      lines: [result({ m: mu(10, 5, 0, 70) })],
+      agent: 'claude-code',
+      expected: 0,
+    },
+  ]
+  it.each(fiveMinuteRows)('counts cache_write_5m from $name', ({ lines, agent, expected }) => {
+    const event = run(lines).events.find((e) => e.agent === agent)
+    expect(event?.usage.cache_write_5m).toBe(expected)
   })
 
   it('reads the session id from the init line', () => {

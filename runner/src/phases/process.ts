@@ -265,6 +265,11 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
         // Claude Code offers a PowerShell tool on Windows; the guard's command rules read Bash
         // only, so it is turned off here and refused by the guard as well.
         CLAUDE_CODE_USE_POWERSHELL_TOOL: '0',
+        // Verify and help pause past five minutes rarely: they write the cheaper five-minute
+        // cache entries, not the one-hour ones. Set after `childEnv`, so it overrides.
+        ...(input.phase === 'verify' || input.phase === 'help'
+          ? { FORCE_PROMPT_CACHING_5M: '1' }
+          : {}),
       },
       // Stdin carries the prompt and, to stop the turn, an interrupt (AIDP-265).
       stdio: ['pipe', 'pipe', 'pipe'],
