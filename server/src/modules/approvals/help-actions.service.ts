@@ -1,3 +1,4 @@
+import { endRunWithFailure, plainFailure } from '../runs/run-failure.repository.js'
 import type { Kysely, Transaction } from 'kysely'
 import type { Database } from '../../db/schema.js'
 import { ConflictError, NotFoundError } from '../../shared/errors.js'
@@ -328,9 +329,15 @@ export class HelpActionsService {
       // The poller may have moved the card to Failed for this run since the pull request closed.
       if (task.state === 'review') {
         await moveTask(trx, taskId, 'close_pr')
+        const reason = await endRunWithFailure(
+          trx,
+          review.prRunId,
+          plainFailure('pr_closed', 'pull request closed without merging', { stage: 'pr' }),
+          null,
+        )
         await trx
           .updateTable('runs')
-          .set({ failure_reason: 'pull request closed without merging' })
+          .set({ failure_reason: reason })
           .where('id', '=', review.prRunId)
           .execute()
       }

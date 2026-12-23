@@ -1,3 +1,4 @@
+import { insertRunFailure, plainFailure } from './run-failure.repository.js'
 import type { Kysely, Transaction } from 'kysely'
 import type { Database } from '../../db/schema.js'
 import type { Block, Stage } from '../../shared/vocabulary.js'
@@ -169,7 +170,18 @@ export class Sweeper {
         await this.loseSideRun(trx, runId, now)
         return
       }
-      const block: Block = { cause: 'runner_lost', stage: await stageOf(trx, runId) }
+      const stage = await stageOf(trx, runId)
+      const block: Block = { cause: 'runner_lost', stage }
+      // The run stays blocked and is resumed later: its record is not final.
+      await insertRunFailure(
+        trx,
+        runId,
+        plainFailure('runner_lost', 'the runner was lost', { stage }),
+        {
+          final: false,
+          at: now,
+        },
+      )
       await trx
         .updateTable('runs')
         .set({ block: JSON.stringify(block) })

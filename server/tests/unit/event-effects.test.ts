@@ -273,6 +273,8 @@ describe('effectOf', () => {
       ),
     ).toEqual({
       kind: 'run_end',
+      eventId: '00000000-0000-4000-8000-000000000001',
+      failure: null,
       outcome: 'review',
       reason: null,
       prNumber: 7,
@@ -291,6 +293,8 @@ describe('effectOf', () => {
       ),
     ).toEqual({
       kind: 'run_end',
+      eventId: '00000000-0000-4000-8000-000000000001',
+      failure: null,
       outcome: 'review',
       reason: null,
       prNumber: null,
@@ -315,6 +319,8 @@ describe('effectOf', () => {
       effectOf(event('run_end', { outcome: 'drafted', worktree_path: '/w' }, { phase_id: null })),
     ).toEqual({
       kind: 'run_end',
+      eventId: '00000000-0000-4000-8000-000000000001',
+      failure: null,
       outcome: 'drafted',
       reason: null,
       prNumber: null,
@@ -325,9 +331,43 @@ describe('effectOf', () => {
     })
   })
 
+  it('reads a run_end’s failure and a run_failure event, and refuses a cause outside the list', () => {
+    const failure = {
+      cause: 'no_commit',
+      stage: 'tests',
+      phase: 'build',
+      attempt: 3,
+      phase_id: null,
+      reason: 'the build made no commit on attempt 3',
+      detail: { a: 1 },
+    }
+    expect(
+      effectOf(event('run_end', { outcome: 'failed', failure }, { phase_id: null })),
+    ).toMatchObject({
+      failure: {
+        cause: 'no_commit',
+        stage: 'tests',
+        phase: 'build',
+        attempt: 3,
+        phaseId: null,
+        reason: 'the build made no commit on attempt 3',
+        detail: { a: 1 },
+      },
+    })
+    expect(
+      effectOf(event('tool_call', failure, { tool: 'run_failure', phase_id: null })),
+    ).toMatchObject({ kind: 'run_failure', failure: { cause: 'no_commit' } })
+    expect(effectOf(event('tool_call', {}, { tool: 'Read' }))).toBeUndefined()
+    expect(() =>
+      effectOf(event('tool_call', { ...failure, cause: 'bogus' }, { tool: 'run_failure' })),
+    ).toThrow(/failure.cause/)
+  })
+
   it('reads a title run’s end with a suggestion', () => {
     expect(effectOf(event('run_end', { outcome: 'suggested' }, { phase_id: null }))).toMatchObject({
       kind: 'run_end',
+      eventId: '00000000-0000-4000-8000-000000000001',
+      failure: null,
       outcome: 'suggested',
     })
   })

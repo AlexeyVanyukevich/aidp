@@ -1,3 +1,4 @@
+import { endRunWithFailure, plainFailure } from './run-failure.repository.js'
 import { execFile } from 'node:child_process'
 import type { Kysely } from 'kysely'
 import type { Database } from '../../db/schema.js'
@@ -86,12 +87,19 @@ export class PrPoller {
         await this.db.transaction().execute(async (trx) => {
           await moveTask(trx, row.taskId, move)
           if (move === 'merge') await settleStartResult(trx, row.taskId, 'merged')
-          if (move === 'close_pr')
+          if (move === 'close_pr') {
+            const reason = await endRunWithFailure(
+              trx,
+              row.runId,
+              plainFailure('pr_closed', 'pull request closed without merging', { stage: 'pr' }),
+              null,
+            )
             await trx
               .updateTable('runs')
-              .set({ failure_reason: 'pull request closed without merging' })
+              .set({ failure_reason: reason })
               .where('id', '=', row.runId)
               .execute()
+          }
         })
       } catch (error) {
         if (!(error instanceof ConflictError)) throw error

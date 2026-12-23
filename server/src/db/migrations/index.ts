@@ -24,6 +24,7 @@ import * as repoKept from './022_repo_kept.js'
 import * as ideas from './023_ideas.js'
 import * as start from './024_start.js'
 import * as githubToken from './025_github_token.js'
+import * as runFailures from './026_run_failures.js'
 
 /**
  * Listed rather than discovered from disk: a file provider imports at runtime, which fails
@@ -56,4 +57,5 @@ export const migrations: Record<string, Migration> = {
   '023_ideas': ideas,
   '024_start': start,
   '025_github_token': githubToken,
+  '026_run_failures': runFailures,
 }

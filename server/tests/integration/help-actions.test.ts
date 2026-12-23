@@ -508,7 +508,7 @@ describe('Close the pull request, then Re-run (AC12, AC13)', () => {
     expect(await stateOf(w.taskId)).toBe('ready')
     const runs = await db()
       .selectFrom('runs')
-      .select(['status', 'note', 'failure_reason'])
+      .select(['id', 'status', 'note', 'failure_reason'])
       .where('task_id', '=', w.taskId)
       .where('kind', '=', 'delivery')
       .orderBy('created_at')
@@ -516,6 +516,14 @@ describe('Close the pull request, then Re-run (AC12, AC13)', () => {
     expect(runs).toHaveLength(2)
     expect(runs[0]!.failure_reason).toBe('pull request closed without merging')
     expect(runs[1]).toMatchObject({ status: 'queued', note: 'Fix the off by one' })
+    const failures = await db()
+      .selectFrom('run_failures')
+      .select(['final', 'cause', 'reason'])
+      .where('run_id', '=', runs[0]!.id)
+      .execute()
+    expect(failures).toEqual([
+      { final: true, cause: 'pr_closed', reason: 'pull request closed without merging' },
+    ])
   })
 
   it('still queues the Re-run when the poller moved the card to Failed meanwhile', async () => {

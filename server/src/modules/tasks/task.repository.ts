@@ -1,6 +1,7 @@
 import { sql, type Kysely, type Transaction } from 'kysely'
 import type { Database, StartResult } from '../../db/schema.js'
 import { normalisePlatforms, type Platform } from '../../shared/platforms.js'
+import { latestFailures, type CardFailure } from '../runs/run-failure.repository.js'
 import { planToKeepFor } from './plan-history.queries.js'
 import {
   readTitleSuggestion,
@@ -11,6 +12,7 @@ import type {
   ApprovalKind,
   ApprovalStatus,
   Block,
+  FailureCause,
   RunStatus,
   TaskState,
 } from '../../shared/vocabulary.js'
@@ -41,6 +43,8 @@ export interface TaskView {
   block: Block | null
   /** Why the latest run, a draft, failed; null otherwise (slice 3 spec, §5). */
   draft_failure: string | null
+  /** On a Failed card: why its latest spec or delivery run failed; null in any other state. */
+  failure: CardFailure | null
   /** On a Failed card: the run whose accepted plan a Re-run can keep; null when there is none. */
   plan_to_keep: { run: number } | null
   /** The task's latest title run, read for the card; null when there is nothing to show. */
@@ -79,6 +83,8 @@ export interface TaskCard {
   pr_url: string | null
   /** An open question, or an expired one, waits on this card. */
   question_waiting: boolean
+  /** The cause of the failure of a Failed task's latest run; null in any other state. */
+  failure_cause: FailureCause | null
 }
 
 /** The task's latest title run, with the suggestion its artifact holds. */
@@ -246,6 +252,8 @@ export class TaskRepository {
             },
       block: row.state === 'blocked' ? (run?.block ?? null) : null,
       draft_failure: run?.kind === 'spec' && run.status === 'failed' ? run.failure_reason : null,
+      failure:
+        row.state === 'failed' ? ((await latestFailures(this.db, [id])).get(id) ?? null) : null,
       plan_to_keep: kept === undefined ? null : { run: kept.runNumber },
       title_suggestion: readTitleSuggestion(title),
       rephrase: await latestRephrase(this.db, id, row.description_md),
@@ -280,6 +288,10 @@ export class TaskRepository {
               .execute()
           ).map((row) => row.task_id),
     )
+    const failed = await latestFailures(
+      this.db,
+      rows.filter((row) => row.state === 'failed').map((row) => row.id),
+    )
     return rows.map((row) => ({
       id: row.id,
       key: `${projectKey}-${row.number}`,
@@ -295,6 +307,7 @@ export class TaskRepository {
       cost_complete: true,
       pr_url: null,
       question_waiting: waiting.has(row.id),
+      failure_cause: failed.get(row.id)?.cause ?? null,
     }))
   }
 

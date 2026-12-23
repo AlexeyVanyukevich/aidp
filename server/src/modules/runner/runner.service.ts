@@ -4,7 +4,7 @@ import { sql, type Kysely, type Transaction } from 'kysely'
 import type { Database } from '../../db/schema.js'
 import type { Bus } from '../../shared/bus.js'
 import { publish, publishIdeasUpdatedForRun, publishSlotChange } from '../../shared/bus.js'
-import { ConflictError, UnauthorizedError } from '../../shared/errors.js'
+import { ConflictError, UnauthorizedError, ValidationError } from '../../shared/errors.js'
 import { hashToken, newToken } from '../../shared/tokens.js'
 import {
   type Block,
@@ -18,6 +18,12 @@ import { openApproval } from '../approvals/approval.service.js'
 import { planAnswers, planNote, previousPlans } from '../tasks/plan-history.js'
 import { loadPlanHistory } from '../tasks/plan-history.queries.js'
 import { moveFacts, moveTask } from '../tasks/task.moves.js'
+import {
+  endRunWithFailure,
+  insertRunFailure,
+  plainFailure,
+  type FailureRecord,
+} from '../runs/run-failure.repository.js'
 import { effectOf, type Effect } from './event-effects.js'
 import type { RunnerEvent } from './runner.schemas.js'
 
@@ -857,6 +863,48 @@ export class RunnerService {
     await publishSlotChange(trx, taskId, { wake: { runId } })
   }
 
+  /** The final record of a spec or delivery run's end: the runner's, else one the server makes. */
+  private finalFailure(
+    effect: Extract<Effect, { kind: 'run_end' }>,
+    outcome: 'failed' | 'cancelled',
+    saved: boolean,
+  ): FailureRecord {
+    if (!saved)
+      return plainFailure('phase_failed', 'the spec-writer saved no spec', {
+        stage: 'spec',
+        phase: 'spec',
+      })
+    if (effect.failure !== null) return effect.failure
+    if (outcome === 'cancelled')
+      return plainFailure('cancelled', effect.reason ?? 'cancelled by the owner')
+    const reason =
+      effect.reason !== null && effect.reason !== ''
+        ? effect.reason
+        : effect.outcome === 'suggested'
+          ? 'the run ended with the outcome suggested'
+          : 'the run failed'
+    return plainFailure('other', reason)
+  }
+
+  /** A record points at a phase of its own run, or at none. */
+  private async checkPhaseOfRun(
+    trx: Transaction<Database>,
+    runId: string,
+    failure: FailureRecord,
+  ): Promise<void> {
+    if (failure.phaseId === null) return
+    const phase = await trx
+      .selectFrom('phases')
+      .select('id')
+      .where('id', '=', failure.phaseId)
+      .where('run_id', '=', runId)
+      .executeTakeFirst()
+    if (phase === undefined)
+      throw new ValidationError('failure.phase_id is not a phase of this run', {
+        phase_id: failure.phaseId,
+      })
+  }
+
   /** A spec phase's worktree, recorded while the run runs; a `run_end` still sets the column. */
   private async recordWorktree(
     trx: Transaction<Database>,
@@ -991,6 +1039,23 @@ export class RunnerService {
           { recordEvent: false },
         )
         return
+      case 'run_failure': {
+        if (context.helpId != null) return
+        const run = await trx
+          .selectFrom('runs')
+          .select('kind')
+          .where('id', '=', context.runId)
+          .executeTakeFirstOrThrow()
+        // Only a spec or delivery run keeps a record; the other kinds keep `failure_reason`.
+        if (run.kind !== 'spec' && run.kind !== 'delivery') return
+        await this.checkPhaseOfRun(trx, context.runId, effect.failure)
+        await insertRunFailure(trx, context.runId, effect.failure, {
+          final: false,
+          eventId: effect.eventId,
+          at: effect.at,
+        })
+        return
+      }
       case 'run_end': {
         if (context.helpId != null) return
         const kind = await trx
@@ -1023,12 +1088,24 @@ export class RunnerService {
         // `suggested` belongs to a title run; on any other run it is a failure.
         const reported = effect.outcome === 'suggested' ? 'failed' : effect.outcome
         const outcome = saved ? reported : 'failed'
+        let failureReason: string | null = effect.reason
+        if (outcome === 'failed' || outcome === 'cancelled') {
+          const record = this.finalFailure(effect, outcome, saved)
+          await this.checkPhaseOfRun(trx, context.runId, record)
+          failureReason = await endRunWithFailure(
+            trx,
+            context.runId,
+            record,
+            effect.eventId,
+            effect.at,
+          )
+        }
         await trx
           .updateTable('runs')
           .set({
             status: outcome === 'review' || outcome === 'drafted' ? 'succeeded' : outcome,
             ended_at: effect.at,
-            failure_reason: saved ? effect.reason : 'the spec-writer saved no spec',
+            failure_reason: failureReason,
             // A continuing run carries its pull request from the start: a report without one keeps it.
             ...(effect.prNumber === null ? {} : { pr_number: effect.prNumber }),
             ...(effect.prUrl === null ? {} : { pr_url: effect.prUrl }),

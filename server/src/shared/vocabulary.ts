@@ -238,6 +238,31 @@ export const STAGES = [
 ] as const
 export type Stage = (typeof STAGES)[number]
 
+/**
+ * Why a spec or delivery run failed, or a round of it did. A `run_failures` row's `cause` is one
+ * of these; the runner keeps its own copy of the list and a runner test compares the two.
+ */
+export const FAILURE_CAUSES = [
+  'phase_failed',
+  'verify_failed',
+  'attempt_limit',
+  'no_commit',
+  'no_change',
+  'test_command',
+  'files_gate',
+  'base_conflict',
+  'build_stopped',
+  'git_step',
+  'start_failed',
+  'board_refused',
+  'worktree_gone',
+  'pr_closed',
+  'cancelled',
+  'runner_lost',
+  'other',
+] as const
+export type FailureCause = (typeof FAILURE_CAUSES)[number]
+
 export const PENDING_WORK = ['resume', 'cleanup'] as const
 export type PendingWork = (typeof PENDING_WORK)[number]
 
