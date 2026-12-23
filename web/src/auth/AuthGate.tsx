@@ -5,6 +5,7 @@ import { api, ApiError, UNAUTHORIZED } from '../api'
 import { usePage } from '../page'
 import type { Me } from '../types'
 import { ChangePasswordForm, SignInForm } from './Forms'
+import { InviteAccept } from './InviteAccept'
 
 const SignedIn = createContext<Me | undefined>(undefined)
 
@@ -25,6 +26,8 @@ function dropBoardData(client: QueryClient): void {
  */
 export function AuthGate({ children }: { children: ReactNode }) {
   const client = useQueryClient()
+  // `/invite` is not a route of the app: this screen takes it, then the path becomes `/`.
+  const [invitePage, setInvitePage] = useState(() => window.location.pathname === '/invite')
   const me = useQuery({
     queryKey: ME_KEY,
     queryFn: api.me,
@@ -42,10 +45,25 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }, [client])
 
   if (me.data !== undefined) {
+    if (invitePage) {
+      // Before the app mounts, so its router starts at `/`; this also drops the token's fragment.
+      setInvitePage(false)
+      window.history.replaceState(null, '', '/')
+    }
     if (me.data.user.must_change_password) return <ChangePasswordScreen />
     return <SignedIn.Provider value={me.data}>{children}</SignedIn.Provider>
   }
-  if (me.error instanceof ApiError && me.error.status === 401) return <SignInScreen />
+  if (me.error instanceof ApiError && me.error.status === 401) {
+    if (!invitePage) return <SignInScreen />
+    return (
+      <InviteAccept
+        onJoined={(joined) => {
+          dropBoardData(client)
+          client.setQueryData(ME_KEY, joined)
+        }}
+      />
+    )
+  }
   if (me.isError) return <p role="alert">The board could not be reached. Reload to try again.</p>
   return <Loading />
 }
