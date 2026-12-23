@@ -3155,6 +3155,52 @@ nothing.
 Limits: the assertion stops idle sleep only, so a closed lid still sleeps; and the runner's own
 setup and test timer still counts sleep (AIDP-184).
 
+## Why a run failed
+
+A spec or delivery run keeps each failure in table `run_failures` (migration 026), many rows per
+run: `id`, `run_id` (removed with its run), `event_id` (unique, so a replayed event writes no
+second row), `created_at`, `final`, `stage`, `phase`, `attempt`, `phase_id`, `cause`, `reason`
+(not empty) and `detail` (JSON). A failed or cancelled run has exactly one final row, and
+`runs.failure_reason`, which stays, equals its `reason`. A round that fails and goes on, and a
+block the runner or the sweeper leaves, is a non-final row. Title, rephrase, ideas and help runs
+write no row. `cause` is one of `FAILURE_CAUSES` in `server/src/shared/vocabulary.ts`, which a
+database check and the server's validation both enforce; the runner keeps the same list, and a
+runner test compares the two: `phase_failed`, `verify_failed`, `attempt_limit`, `no_commit`,
+`no_change`, `test_command`, `files_gate`, `base_conflict`, `build_stopped`, `git_step`,
+`start_failed`, `board_refused`, `worktree_gone`, `pr_closed`, `cancelled`, `runner_lost` and
+`other`.
+
+Who writes rows. The runner reports a failure that ends the run in a `failure` object of its
+`run_end` (`cause`, `stage`, `phase`, `attempt`, `phase_id`, `reason`, `detail`) and one that does
+not as a `tool_call` event with `tool: 'run_failure'` whose payload is that object; the server
+stores each in the transaction of its event. `phase_id` comes from the runner's own record of the
+phase, and the server refuses one that is not a phase of the run, and an unknown cause, with
+`validation_error`. A `run_end` of outcome `failed` with no `failure` object (an older runner)
+writes a final row with cause `other`, or `cancelled` when the outcome is `cancelled`, and the
+payload's reason. The server writes the rows of its own ends: Cancel of a queued, paused,
+blocked or queued-with-pending run (`cancelled`), the pull request poller and the review's
+close-and-rerun (`pr_closed`), a `drafted` end with no saved spec (`phase_failed`) and a
+`suggested` end on a run that is not a title run (`other`). Cancel of a running run is ended by
+the runner's `run_end`, so it has one row. When the sweeper blocks a lost spec or delivery run it
+writes a non-final `runner_lost` row. A reason is a sentence: a `board_refused` one names the
+request and the answer, and its `detail` holds the method, path, status and the board's body.
+
+Reading. The runs view carries `failures`, the run's rows in the order they were made (`[]` for
+a run that ended before the table). The card view carries `failure`
+(`{ cause, reason, stage, phase, attempt }` of the final row of the latest spec or delivery run,
+else the run's `failure_reason` with cause `other`) for a task in Failed, `null` otherwise, and
+the board's tile data carries `failure_cause`. A Failed card shows "The last run did not finish:
+<reason>." under the state line and announces "<key> failed: <reason>" once when it turns Failed
+while open, not on first load. The tile shows one danger badge with a short label of the cause
+and no sentence. The Timeline shows each row under its phase's band as "<cause label>: <reason>"
+with its detail in a `Detail` disclosure, the final one marked as the run's end, rows with no
+phase in the Runner section, and no step for a `run_failure` event; its `Failed:` line shows the
+final row's reason, or the run's `failure_reason` when it has no rows.
+
+A failed help ends with `the helper ended with an error: <the session's text>`, the text of the
+last process, else the first, cut by the runner so that the whole reason is 500 characters; with
+no text it is `the helper ended with an error`.
+
 ## What the runner reports
 
 A Build's `phase_start` (a start, a resume or a restart, both events of a restart) carries
