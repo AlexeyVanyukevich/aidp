@@ -837,6 +837,12 @@ describe('the owner check in the prompts', () => {
     expect(prompt).toContain('is deleted, and never committed')
   })
 
+  it('tells the builder it may rename to the planned spelling with the report’s commands', () => {
+    expect(AGENTS.builder!.prompt).toContain(
+      'A Bash command may also rename a reported file or folder to the planned spelling the report gives, with the report’s commands; commit that rename.',
+    )
+  })
+
   it('tells the builder uncommitted changes are undone before the test command runs', () => {
     const prompt = AGENTS.builder!.prompt
     expect(prompt).toContain('Before the test command runs, the runner undoes every change')
