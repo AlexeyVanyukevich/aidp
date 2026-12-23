@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatDuration, formatPercent, formatTokens } from '../../src/card/format'
+import { formatDuration, formatPercent, formatSpan, formatTokens } from '../../src/card/format'
 
 describe('format', () => {
   it.each([
@@ -16,6 +16,16 @@ describe('format', () => {
     [3_600_000, '60 min 0 s'],
   ])('formatDuration(%s) → %s', (ms, text) => {
     expect(formatDuration(ms)).toBe(text)
+  })
+  it.each([
+    [null, '—'],
+    [400, '0.4 s'],
+    [3_600_000, '1 h 0 min'],
+    [86_340_000, '23 h 59 min'],
+    [86_400_000, '1 d 0 h'],
+    [183_600_000, '2 d 3 h'],
+  ])('formatSpan(%s) → %s', (ms, text) => {
+    expect(formatSpan(ms)).toBe(text)
   })
   it.each([
     [null, '—'],

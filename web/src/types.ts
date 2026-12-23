@@ -541,3 +541,32 @@ export interface UserCost {
   complete: boolean
   runs: number
 }
+
+interface Share {
+  count: number
+  of: number
+  rate: number | null
+}
+/** What `GET /api/projects/:key/report` answers. */
+export interface ProjectReport {
+  pullRequestMergeRate: Share & { unknown: number }
+  taskDeliveryRate: Share & { unknown: number }
+  withoutSendBack: Share
+  perTask: {
+    sendBacks: number | null
+    redrafts: number | null
+    planChanges: number | null
+    questions: number | null
+  }
+  timeToMergeMs: number | null
+  waiting: {
+    requestsMs: number | null
+    specGateMs: number | null
+    reviewMs: number | null
+    totalMs: number | null
+  }
+  costPerMergedPullRequest: { usd: number | null; complete: boolean }
+  totalSpend: { usd: number; complete: boolean }
+  failures: { cause: FailureCause; count: number }[]
+  cancelled: number
+}

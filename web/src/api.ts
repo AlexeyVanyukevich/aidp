@@ -25,6 +25,7 @@ import type {
   Me,
   Member,
   UserCost,
+  ProjectReport,
 } from './types'
 
 /** One ideas request of a project. */
@@ -126,6 +127,13 @@ export const api = {
   removeMember: (key: string, userId: string) =>
     request<void>('DELETE', `/api/projects/${key}/members/${userId}`),
   costsByUser: (key: string) => request<UserCost[]>('GET', `/api/projects/${key}/costs/by-user`),
+  report: (key: string, range: { from?: string; to?: string }) => {
+    const query = new URLSearchParams(range).toString()
+    return request<ProjectReport>(
+      'GET',
+      `/api/projects/${key}/report${query === '' ? '' : `?${query}`}`,
+    )
+  },
   projects: () => request<ProjectWithLinks[]>('GET', '/api/projects'),
   createProject: (
     input: Omit<ProjectView, 'id' | 'repo_path' | 'repo_kept'> & { repo_path?: string },
