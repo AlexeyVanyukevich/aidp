@@ -4,6 +4,7 @@ import {
   commandProblem,
   inFlightProblem,
   keeperProblem,
+  keptSwitchProblem,
   NO_SHELL,
   repoPathProblem,
 } from '../../src/projectProblems'
@@ -37,6 +38,39 @@ describe('keeperProblem', () => {
     ['a network failure', new Error('offline')],
   ])('says nothing of %s', (_name, error) => {
     expect(keeperProblem(error)).toBeUndefined()
+  })
+})
+
+// A switch to the kept clone refused because a command does not resolve there.
+describe('keptSwitchProblem', () => {
+  it.each([
+    [
+      'setup_command',
+      {},
+      'The setup command does not resolve in the board’s clone of the base branch.',
+    ],
+    [
+      'test_command',
+      { name: 'unit' },
+      'The test command unit does not resolve in the board’s clone of the base branch.',
+    ],
+    [
+      'test_command',
+      {},
+      'A test command does not resolve in the board’s clone of the base branch.',
+    ],
+    ['no_shell', {}, NO_SHELL],
+  ])('%s %j', (reason, more, sentence) => {
+    expect(keptSwitchProblem(refused({ field: 'repo_path', reason, ...more }))).toBe(sentence)
+  })
+
+  it.each([
+    ['another reason', refused({ field: 'repo_path', reason: 'taken' })],
+    ['no reason', refused({ field: 'repo_path' })],
+    ['a keeper reason', refused({ field: 'repo_path', reason: 'clone_failed' })],
+    ['a network failure', new Error('offline')],
+  ])('says nothing of %s', (_name, error) => {
+    expect(keptSwitchProblem(error)).toBeUndefined()
   })
 })
 

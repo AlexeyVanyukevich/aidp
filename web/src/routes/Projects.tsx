@@ -4,7 +4,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Empty, Field, Input, Notice, Radio, RadioGroup, Select } from '@zellige/react'
 import { api } from '../api'
 import { invalidField } from '../errors'
-import { commandProblem, inFlightProblem, keeperProblem, repoPathProblem } from '../projectProblems'
+import {
+  commandProblem,
+  inFlightProblem,
+  keeperProblem,
+  keptSwitchProblem,
+  repoPathProblem,
+} from '../projectProblems'
 import { Loaded } from '../Loaded'
 import { usePage } from '../page'
 import type { ProjectView, ProjectWithLinks } from '../types'
@@ -262,6 +268,7 @@ function RepoPath({
     save.isError && !refused
       ? (inFlightProblem(save.error) ??
         keeperProblem(save.error) ??
+        (invalidField(save.error) === 'repo_path' ? keptSwitchProblem(save.error) : undefined) ??
         'The repository path could not be saved. Try again.')
       : ''
 
