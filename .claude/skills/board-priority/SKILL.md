@@ -42,7 +42,9 @@ that makes it check more. Top to bottom:
    to a batch, find or delete a task.
 9. **The board getting in the owner's way**: cards, columns and layout as the board grows.
 10. **New capabilities nobody is blocked without**: autopilot, releases, upgrades, other agent
-    harnesses, imports, attachments.
+    harnesses, imports, attachments. Testing whether the helpers' suggestions and reviews are
+    fair goes just above autopilot, which would act on them alone: the owner put it there on
+    2026-12-23. The rest of helper independence stays in group 11.
 11. **More checks on agent output, and run corner cases**: Verify, handoffs, build reports,
     commit checks, helper independence, migrations, stopping, rare races in the runner. A task
     here moves up only once it has cost a real run, and its fix should remove or loosen a
