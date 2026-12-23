@@ -69,14 +69,22 @@ export class AuthService {
     const ok = await verifyPassword(password, stored)
     if (row === undefined || row.password_hash === null || !ok) throw new UnauthorizedError()
     const { password_hash: _hash, ...actor } = row
-    const { token, hash } = newToken()
-    const now = this.clock()
-    const expires = new Date(now.getTime() + SESSION_DAYS * 86_400_000)
-    await this.db
-      .insertInto('sessions')
-      .values({ id: randomUUID(), user_id: actor.id, token_hash: hash, expires_at: expires })
-      .execute()
+    const { token, expires } = await this.createSession(this.db, actor.id)
     return { actor, token, expires }
+  }
+
+  /** A session for the user, in the given transaction or connection. */
+  async createSession(
+    db: Kysely<Database>,
+    userId: string,
+  ): Promise<{ token: string; expires: Date }> {
+    const { token, hash } = newToken()
+    const expires = new Date(this.clock().getTime() + SESSION_DAYS * 86_400_000)
+    await db
+      .insertInto('sessions')
+      .values({ id: randomUUID(), user_id: userId, token_hash: hash, expires_at: expires })
+      .execute()
+    return { token, expires }
   }
 
   async signOut(sessionId: string): Promise<void> {
