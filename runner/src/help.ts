@@ -526,7 +526,7 @@ export async function carryHelp(work: HelpWork, deps: HelpDeps): Promise<void> {
             ? resumed && !saved()
               ? 'the helper ended without saving a result, even when asked to save'
               : 'the helper ended without saving a result'
-            : 'the helper ended with an error',
+            : errorReason(text),
     )
   } finally {
     deps.restart?.removeEventListener('abort', onRestart)
@@ -534,6 +534,15 @@ export async function carryHelp(work: HelpWork, deps: HelpDeps): Promise<void> {
     if (token !== '') await api.retire(token).catch(() => undefined)
     if (!isQuestion(work)) await cleanUpHelp(deps.git, config.home, runId)
   }
+}
+
+/** What the board keeps of a failed help's reason: its fail route refuses more. */
+const REASON_LIMIT = 500
+
+/** An errored session's reason: the cause, then the session's own text, cut at its end. */
+export function errorReason(text: string): string {
+  const cause = 'the helper ended with an error'
+  return (text.trim() === '' ? cause : `${cause}: ${text.trim()}`).slice(0, REASON_LIMIT)
 }
 
 /**

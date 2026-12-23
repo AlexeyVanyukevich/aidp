@@ -31,6 +31,8 @@ type Step =
   | { bash: string; background?: boolean }
   | { sleep: number }
   | { exit: number }
+  /** Ends the session with an error result carrying this text, as a usage limit does. */
+  | { errorResult: string }
   | { stubborn: true }
   | { deaf: true }
 type Script = Record<string, Step[][]> & { byTitle?: Record<string, Record<string, Step[][]>> }
@@ -194,6 +196,7 @@ function replay(fixture: string): void {
 }
 
 let paused = false
+let errored = false
 for (const step of steps) {
   if (interrupted) break
   if ('stubborn' in step) {
@@ -256,6 +259,17 @@ for (const step of steps) {
     await new Promise((done) => setTimeout(done, step.sleep))
   } else if ('exit' in step) {
     process.exit(step.exit)
+  } else if ('errorResult' in step) {
+    print({
+      type: 'result',
+      subtype: 'error_during_execution',
+      is_error: true,
+      num_turns: 1,
+      result: step.errorResult,
+      session_id: sessionId,
+    })
+    errored = true
+    break
   }
 }
 
@@ -264,7 +278,7 @@ for (const step of steps) {
 // once got the spec-writer's by also being Opus, replays the others' too. An interrupted call has
 // written its result already.
 const specWriter = agent === 'spec-writer'
-if (!interrupted)
+if (!interrupted && !errored)
   replay(
     paused
       ? specWriter
