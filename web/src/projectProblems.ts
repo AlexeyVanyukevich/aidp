@@ -37,6 +37,7 @@ export function keptSwitchProblem(error: unknown): string | undefined {
         : `The test command ${refusal.name} does not resolve in the board’s clone of the base branch.`
     case 'no_shell':
       return NO_SHELL
+    case undefined:
     default:
       return undefined
   }
