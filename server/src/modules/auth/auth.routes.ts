@@ -26,11 +26,15 @@ function cookieToken(request: FastifyRequest): string | undefined {
   return undefined
 }
 
-/** `Secure` is left to the task that puts the board behind HTTPS. */
+/** `; Secure` when the board's public address is https, else nothing. */
+export function secureFlag(config: { publicUrl?: string | undefined }): string {
+  return config.publicUrl?.startsWith('https:') === true ? '; Secure' : ''
+}
+
 export function setCookie(reply: FastifyReply, token: string, maxAgeSeconds: number): void {
   void reply.header(
     'set-cookie',
-    `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSeconds}`,
+    `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSeconds}${secureFlag(reply.server.config)}`,
   )
 }
 
