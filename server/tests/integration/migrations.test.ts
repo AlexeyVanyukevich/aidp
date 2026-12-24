@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { sql } from 'kysely'
 import { Migrator } from 'kysely/migration'
-import { closeTestDb, getTestDb, resetDb } from './helpers.js'
+import { closeTestDb, createUser, getTestDb, resetDb } from './helpers.js'
 import { migrations } from '../../src/db/migrations/index.js'
 import {
   APPROVAL_STATUSES,
@@ -683,5 +683,31 @@ describe('migration 029', () => {
     await insert(2, 'closed')
     await expect(insert(1, 'closed')).rejects.toThrow(/duplicate key/)
     await expect(insert(3, 'open')).rejects.toThrow(/check constraint/)
+  })
+})
+
+describe('030 user_identities (AC11)', () => {
+  const link = (userId: string, subject: string) =>
+    sql`insert into user_identities (user_id, provider, subject, email)
+      values (${userId}, 'github', ${subject}, 'a@x.io')`.execute(getTestDb())
+
+  it('refuses a second row for one provider and subject, and goes with its user', async () => {
+    const user = await createUser('a@x.io')
+    await link(user.id, '42')
+    await expect(link(user.id, '42')).rejects.toThrow(/user_identities_provider_subject_key/)
+    await sql`delete from users where id = ${user.id}`.execute(getTestDb())
+    const rows = await sql`select 1 from user_identities`.execute(getTestDb())
+    expect(rows.rows).toHaveLength(0)
+  })
+
+  it('drops the table on down', async () => {
+    const db = getTestDb()
+    const migrator = new Migrator({ db, provider: { getMigrations: async () => migrations } })
+    try {
+      expect((await migrator.migrateDown()).error).toBeUndefined()
+      await expect(sql`select 1 from user_identities`.execute(db)).rejects.toThrow()
+    } finally {
+      expect((await migrator.migrateToLatest()).error).toBeUndefined()
+    }
   })
 })
