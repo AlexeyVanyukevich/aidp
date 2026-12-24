@@ -34,7 +34,7 @@ import { registerSpecs } from './modules/specs/spec.routes.js'
 import { registerStream } from './modules/stream/stream.routes.js'
 import { registerTasks } from './modules/tasks/task.routes.js'
 import { Bus } from './shared/bus.js'
-import { ForbiddenOriginError, registerErrorHandler } from './shared/errors.js'
+import { ForbiddenOriginError, ValidationError, registerErrorHandler } from './shared/errors.js'
 import { isAllowedHost, isSameOrigin } from './shared/hosts.js'
 
 export interface AppDeps {
@@ -89,6 +89,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     // 0, so the runner's nulls would arrive as values. Query strings parse their own numbers.
     ajv: { customOptions: { removeAdditional: false, coerceTypes: false } },
     bodyLimit: 5 * 1024 * 1024,
+    // One proxy hop: `request.ip` is the rightmost X-Forwarded-For entry, never one the client wrote.
+    ...(deps.config.trustProxy === true
+      ? { trustProxy: (_address: string, hop: number) => hop < 1 }
+      : {}),
   }).withTypeProvider<TypeBoxTypeProvider>()
 
   app.decorate('db', deps.db)
@@ -148,6 +152,31 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       }
     }
   })
+
+  if (deps.config.publicUrl?.startsWith('https:') === true) {
+    app.addHook('onRequest', async (_request, reply) => {
+      void reply
+        .header('strict-transport-security', 'max-age=31536000; includeSubDomains')
+        .header('x-content-type-options', 'nosniff')
+        .header('x-frame-options', 'DENY')
+    })
+  }
+
+  if (deps.config.authMode === 'hosted') {
+    // A hosted board makes a project from its GitHub repository only, never from a folder on
+    // the server's machine. Refused before any path is read.
+    app.addHook('preValidation', async (request) => {
+      const route = `${request.method} ${request.routeOptions.url ?? ''}`
+      if (route !== 'POST /api/projects' && route !== 'PATCH /api/projects/:key') return
+      const body = request.body as { repo_path?: unknown } | null | undefined
+      if (typeof body?.repo_path === 'string') {
+        throw new ValidationError('A hosted board takes no repo_path', {
+          field: 'repo_path',
+          reason: 'not_allowed_hosted',
+        })
+      }
+    })
+  }
 
   registerAuth(app)
   registerInvitations(app)

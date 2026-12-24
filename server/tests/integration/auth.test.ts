@@ -11,6 +11,7 @@ import {
   TEST_PASSWORD,
   TEST_RUNNER_KEY,
 } from './helpers.js'
+import type { RepoKeeper } from '../../src/modules/projects/repo-keeper.js'
 import { addUser } from '../../src/modules/auth/users.service.js'
 
 beforeEach(resetDb)
@@ -212,6 +213,18 @@ const newProject = (key: string) => ({
   base_branch: 'main',
 })
 
+const fakeKeeper: RepoKeeper = {
+  folder: (key) => `/kept/${key}`,
+  ensure: async (key) => `/kept/${key}`,
+  inBase: async (path, _base, check) => check(path),
+}
+const keptProject = (key: string) => ({
+  key,
+  name: key,
+  github_repo: `acme/${key.toLowerCase()}`,
+  base_branch: 'main',
+})
+
 describe('project creation records the owner', () => {
   it('gives the built-in user an owner row in local mode (AC4)', async () => {
     const app = await buildTestApp({ repoInspector: fakeInspector })
@@ -230,7 +243,7 @@ describe('project creation records the owner', () => {
   })
 
   it('gives the signer the only owner row and hides it from others (AC13)', async () => {
-    const app = await buildTestApp({ ...hosted, repoInspector: fakeInspector })
+    const app = await buildTestApp({ ...hosted, repoKeeper: fakeKeeper })
     const a = await createUser('a@x.io')
     const b = await createUser('b@x.io')
     const cookieA = await signIn(app, 'a@x.io')
@@ -239,7 +252,7 @@ describe('project creation records the owner', () => {
       method: 'POST',
       url: '/api/projects',
       headers: { cookie: cookieA },
-      payload: newProject('AAA'),
+      payload: keptProject('AAA'),
     })
     expect(made.statusCode).toBe(201)
     const rows = await getTestDb()
