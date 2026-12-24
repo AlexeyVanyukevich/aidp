@@ -21,6 +21,7 @@ describe('loadConfig', () => {
       claimWaitMs: 30_000,
       sweepMs: 60_000,
       resumeAtReset: false,
+      trustProxy: false,
       ghBin: 'gh',
       githubApiUrl: 'https://api.github.com',
       authMode: 'local',
@@ -102,5 +103,120 @@ describe('loadConfig', () => {
     ['an empty host list', { ...BASE, ALLOWED_HOSTS: ' , ' }, /ALLOWED_HOSTS/],
   ])('refuses %s', (_name, env, message) => {
     expect(() => loadConfig(env)).toThrow(message)
+  })
+
+  const HOSTED = { ...BASE, AUTH_MODE: 'hosted' }
+  const HTTPS = 'https://board.example.com'
+
+  it.each([
+    ['unset', BASE, '127.0.0.1'],
+    ['localhost', { ...BASE, HOST: 'localhost' }, 'localhost'],
+    [
+      '0.0.0.0 on a hosted board with an https address',
+      { ...HOSTED, HOST: '0.0.0.0', PUBLIC_URL: HTTPS },
+      '0.0.0.0',
+    ],
+  ])('AC1: HOST %s', (_name, env, expected) => {
+    expect(loadConfig(env).host).toBe(expected)
+  })
+
+  it.each([
+    ['0.0.0.0 on a local board', { ...BASE, HOST: '0.0.0.0' }],
+    ['0.0.0.0 with no PUBLIC_URL', { ...HOSTED, HOST: '0.0.0.0' }],
+    [
+      '0.0.0.0 with an http PUBLIC_URL',
+      { ...HOSTED, HOST: '0.0.0.0', PUBLIC_URL: 'http://board.example.com' },
+    ],
+  ])('AC1: HOST %s is refused', (_name, env) => {
+    expect(() => loadConfig(env)).toThrow('Invalid configuration: HOST')
+  })
+
+  it('AC2: PUBLIC_URL adds its lower-cased host name once', () => {
+    const config = loadConfig({ ...BASE, PUBLIC_URL: 'https://Board.Example.com' })
+    expect(config.allowedHosts).toEqual(['localhost', '127.0.0.1', 'board.example.com'])
+    const again = loadConfig({
+      ...BASE,
+      ALLOWED_HOSTS: 'board.example.com',
+      PUBLIC_URL: 'https://Board.Example.com/',
+    })
+    expect(again.allowedHosts).toEqual(['board.example.com'])
+  })
+
+  it.each([
+    ['a path', 'https://board.example.com/path'],
+    ['another scheme', 'ftp://x'],
+    ['not a url', 'not a url'],
+    ['a query', 'https://board.example.com/?a=1'],
+    ['a fragment', 'https://board.example.com/#a'],
+  ])('AC2: PUBLIC_URL with %s is refused', (_name, value) => {
+    expect(() => loadConfig({ ...BASE, PUBLIC_URL: value })).toThrow(
+      'Invalid configuration: PUBLIC_URL',
+    )
+  })
+
+  it.each([
+    ['true', 'true', true],
+    ['false', 'false', false],
+    ['unset', undefined, false],
+  ])('AC2: TRUST_PROXY %s', (_name, value, expected) => {
+    const env = value === undefined ? BASE : { ...BASE, TRUST_PROXY: value }
+    expect(loadConfig(env).trustProxy).toBe(expected)
+  })
+
+  it('AC2: TRUST_PROXY yes is refused', () => {
+    expect(() => loadConfig({ ...BASE, TRUST_PROXY: 'yes' })).toThrow('TRUST_PROXY must be')
+  })
+
+  const OIDC = {
+    OIDC_ISSUER: 'https://idp.example.com',
+    OIDC_CLIENT_ID: 'id',
+    OIDC_CLIENT_SECRET: 'secret',
+  }
+  const GH = { GITHUB_OAUTH_CLIENT_ID: 'id', GITHUB_OAUTH_CLIENT_SECRET: 'secret' }
+
+  it.each([
+    [
+      'only the issuer',
+      { ...HOSTED, PUBLIC_URL: HTTPS, OIDC_ISSUER: OIDC.OIDC_ISSUER },
+      'OIDC_CLIENT_ID',
+    ],
+    [
+      'only a GitHub client id',
+      { ...HOSTED, PUBLIC_URL: HTTPS, GITHUB_OAUTH_CLIENT_ID: 'id' },
+      'GITHUB_OAUTH_CLIENT_SECRET',
+    ],
+    ['a local board', { ...BASE, PUBLIC_URL: HTTPS, ...OIDC }, 'AUTH_MODE'],
+    ['no PUBLIC_URL', { ...HOSTED, ...OIDC }, 'PUBLIC_URL'],
+    [
+      'an http issuer',
+      { ...HOSTED, PUBLIC_URL: HTTPS, ...OIDC, OIDC_ISSUER: 'http://idp.example.com' },
+      'OIDC_ISSUER',
+    ],
+  ])('AC5: %s is refused', (_name, env, named) => {
+    expect(() => loadConfig(env)).toThrow(new RegExp(`Invalid configuration: .*${named}`))
+  })
+
+  it('AC5: a loopback http issuer and a GitHub set are accepted', () => {
+    const oidc = loadConfig({
+      ...HOSTED,
+      PUBLIC_URL: HTTPS,
+      ...OIDC,
+      OIDC_ISSUER: 'http://127.0.0.1:9000',
+      OIDC_NAME: 'Acme',
+    })
+    expect(oidc.oidc).toEqual({
+      issuer: 'http://127.0.0.1:9000',
+      clientId: 'id',
+      clientSecret: 'secret',
+      name: 'Acme',
+    })
+    const github = loadConfig({ ...HOSTED, PUBLIC_URL: HTTPS, ...GH })
+    expect(github.github).toEqual({
+      clientId: 'id',
+      clientSecret: 'secret',
+      url: 'https://github.com',
+    })
+    expect(github.oidc).toBeUndefined()
+    expect(loadConfig({ ...HOSTED, PUBLIC_URL: HTTPS, ...OIDC }).oidc?.name).toBe('OpenID Connect')
   })
 })

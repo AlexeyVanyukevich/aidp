@@ -5,7 +5,10 @@ import { DEFAULT_GITHUB_API_URL } from './modules/github/client.js'
 export interface Config {
   databaseUrl: string
   port: number
-  /** Always loopback: the board has no sign-in, so it must not be reachable from a network. */
+  /**
+   * Loopback unless `HOST` says otherwise, which a hosted board with an https `PUBLIC_URL` alone
+   * may do: without sign-in the board must not be reachable from a network.
+   */
   host: string
   /** Host names a request may be addressed to. Anything else is a DNS-rebinding attempt. */
   allowedHosts: string[]
@@ -28,6 +31,14 @@ export interface Config {
   githubApiUrl?: string
   /** The key saved tokens are encrypted with (`SECRETS_KEY`); unset, no token can be saved. */
   secretsKey?: Buffer
+  /** The board's public address (`PUBLIC_URL`), without a trailing slash. */
+  publicUrl?: string
+  /** Trust one proxy hop's forwarded address (`TRUST_PROXY`). */
+  trustProxy?: boolean
+  /** The OpenID Connect provider, when every `OIDC_*` variable is set. */
+  oidc?: { issuer: string; clientId: string; clientSecret: string; name: string }
+  /** The GitHub sign-in, when its client id and secret are set. */
+  github?: { clientId: string; clientSecret: string; url: string }
   /** `local`: one owner, no sign-in. `hosted`: each person signs in and sees their projects. */
   authMode: 'local' | 'hosted'
   /** The board's home (`BOARD_HOME`, else `~/.aidp`); a kept clone is `<home>/repos/<KEY>`. */
@@ -85,6 +96,44 @@ function secretsKey(env: NodeJS.ProcessEnv): Buffer | undefined {
   return key
 }
 
+const LOOPBACK = ['127.0.0.1', '::1', 'localhost', '[::1]']
+
+function publicUrl(env: NodeJS.ProcessEnv): URL | undefined {
+  const raw = env.PUBLIC_URL?.trim()
+  if (raw === undefined || raw === '') return undefined
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    throw new Error(`Invalid configuration: PUBLIC_URL is not an absolute URL, got "${raw}"`)
+  }
+  if (
+    (url.protocol !== 'http:' && url.protocol !== 'https:') ||
+    url.pathname !== '/' ||
+    url.search !== '' ||
+    url.hash !== ''
+  ) {
+    throw new Error(
+      'Invalid configuration: PUBLIC_URL must be an http or https address with no path, query or fragment',
+    )
+  }
+  return url
+}
+
+function value(env: NodeJS.ProcessEnv, key: string): string | undefined {
+  const raw = env[key]?.trim()
+  return raw === undefined || raw === '' ? undefined : raw
+}
+
+/** A provider's variables: all set or none; the first missing one is named. */
+function group(env: NodeJS.ProcessEnv, keys: string[]): string[] | undefined {
+  const values = keys.map((key) => value(env, key))
+  if (values.every((v) => v === undefined)) return undefined
+  const missing = keys.find((_key, index) => values[index] === undefined)
+  if (missing !== undefined) throw new Error(`Invalid configuration: ${missing} is required`)
+  return values as string[]
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
   const runnerKey = required(env, 'RUNNER_KEY')
   if (runnerKey.length < 32) {
@@ -100,11 +149,60 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   }
 
   const key = secretsKey(env)
+  const mode = authMode(env)
+  const pub = publicUrl(env)
+  if (pub !== undefined && !allowedHosts.includes(pub.hostname.toLowerCase())) {
+    allowedHosts.push(pub.hostname.toLowerCase())
+  }
+  const host = value(env, 'HOST') ?? '127.0.0.1'
+  if (!LOOPBACK.includes(host.toLowerCase())) {
+    if (mode !== 'hosted') {
+      throw new Error('Invalid configuration: HOST outside loopback needs AUTH_MODE=hosted')
+    }
+    if (pub?.protocol !== 'https:') {
+      throw new Error('Invalid configuration: HOST outside loopback needs an https PUBLIC_URL')
+    }
+  }
+  const oidcSet = group(env, ['OIDC_ISSUER', 'OIDC_CLIENT_ID', 'OIDC_CLIENT_SECRET'])
+  const githubSet = group(env, ['GITHUB_OAUTH_CLIENT_ID', 'GITHUB_OAUTH_CLIENT_SECRET'])
+  if (oidcSet !== undefined || githubSet !== undefined) {
+    if (mode !== 'hosted') {
+      throw new Error('Invalid configuration: a sign-in provider needs AUTH_MODE=hosted')
+    }
+    if (pub === undefined) {
+      throw new Error('Invalid configuration: a sign-in provider needs PUBLIC_URL')
+    }
+  }
+  let oidc: Config['oidc']
+  if (oidcSet !== undefined) {
+    const [issuer, clientId, clientSecret] = oidcSet as [string, string, string]
+    let issuerUrl: URL
+    try {
+      issuerUrl = new URL(issuer)
+    } catch {
+      throw new Error('Invalid configuration: OIDC_ISSUER is not an absolute URL')
+    }
+    const secure =
+      issuerUrl.protocol === 'https:' ||
+      (issuerUrl.protocol === 'http:' && LOOPBACK.includes(issuerUrl.hostname))
+    if (!secure) {
+      throw new Error('Invalid configuration: OIDC_ISSUER must be https, or http on loopback')
+    }
+    oidc = { issuer, clientId, clientSecret, name: value(env, 'OIDC_NAME') ?? 'OpenID Connect' }
+  }
+  const github: Config['github'] =
+    githubSet === undefined
+      ? undefined
+      : {
+          clientId: githubSet[0]!,
+          clientSecret: githubSet[1]!,
+          url: (value(env, 'GITHUB_OAUTH_URL') ?? 'https://github.com').replace(/\/+$/, ''),
+        }
 
   return {
     databaseUrl: required(env, 'DATABASE_URL'),
     port: positiveInt(env, 'PORT', 4100),
-    host: '127.0.0.1',
+    host,
     allowedHosts,
     runnerKey,
     logLevel: env.LOG_LEVEL?.trim() || 'info',
@@ -115,7 +213,11 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     ghBin: env.GH_BIN?.trim() || 'gh',
     githubApiUrl: env.GITHUB_API_URL?.trim() || DEFAULT_GITHUB_API_URL,
     ...(key === undefined ? {} : { secretsKey: key }),
-    authMode: authMode(env),
+    ...(pub === undefined ? {} : { publicUrl: pub.origin }),
+    trustProxy: optionalBoolean(env, 'TRUST_PROXY'),
+    ...(oidc === undefined ? {} : { oidc }),
+    ...(github === undefined ? {} : { github }),
+    authMode: mode,
     home: boardHome(env, homedir()),
     cloneBase: cloneBase(env),
   }
