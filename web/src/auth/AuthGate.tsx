@@ -1,11 +1,12 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { Button, Loading } from '@zellige/react'
+import { Button, Loading, Notice } from '@zellige/react'
 import { api, ApiError, UNAUTHORIZED } from '../api'
-import { usePage } from '../page'
+import { readRedirectMarker, usePage } from '../page'
 import type { Me } from '../types'
 import { ChangePasswordForm, SignInForm } from './Forms'
 import { InviteAccept } from './InviteAccept'
+import { ProviderButtons, useProviders } from './ProviderButtons'
 
 const SignedIn = createContext<Me | undefined>(undefined)
 
@@ -26,6 +27,8 @@ function dropBoardData(client: QueryClient): void {
  */
 export function AuthGate({ children }: { children: ReactNode }) {
   const client = useQueryClient()
+  // Read before anything renders: a provider sign-in came back to `/?signed_in=1` or `/?sign_in=failed`.
+  const [marker] = useState(readRedirectMarker)
   // `/invite` is not a route of the app: this screen takes it, then the path becomes `/`.
   const [invitePage, setInvitePage] = useState(() => window.location.pathname === '/invite')
   const me = useQuery({
@@ -54,7 +57,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     return <SignedIn.Provider value={me.data}>{children}</SignedIn.Provider>
   }
   if (me.error instanceof ApiError && me.error.status === 401) {
-    if (!invitePage) return <SignInScreen />
+    if (!invitePage) return <SignInScreen failed={marker === 'sign_in_failed'} />
     return (
       <InviteAccept
         onJoined={(joined) => {
@@ -68,9 +71,19 @@ export function AuthGate({ children }: { children: ReactNode }) {
   return <Loading />
 }
 
-function SignInScreen() {
+export const REFUSED = 'That account cannot sign in here.'
+
+function SignInScreen({ failed }: { failed: boolean }) {
   const client = useQueryClient()
   const heading = usePage('Sign in', 'sign-in')
+  const { providers, failed: unknown } = useProviders()
+  // The live region is in the page first; the message is written into it afterwards.
+  const [refused, setRefused] = useState('')
+  useEffect(() => {
+    if (!failed) return undefined
+    const timer = setTimeout(() => setRefused(REFUSED), 0)
+    return () => clearTimeout(timer)
+  }, [failed])
   const signIn = useMutation({
     mutationFn: (v: { email: string; password: string }) => api.signIn(v.email, v.password),
     onSuccess: (me) => {
@@ -83,11 +96,20 @@ function SignInScreen() {
       <h1 ref={heading} tabIndex={-1}>
         Sign in
       </h1>
-      <SignInForm
-        busy={signIn.isPending}
-        error={signIn.isError ? 'That email and password do not match.' : undefined}
-        onSubmit={(email, password) => signIn.mutate({ email, password })}
-      />
+      <Notice tone="danger" className="announce">
+        {refused}
+      </Notice>
+      {providers === undefined && !unknown ? (
+        <Loading />
+      ) : providers !== undefined && !providers.password ? (
+        <ProviderButtons providers={providers} />
+      ) : (
+        <SignInForm
+          busy={signIn.isPending}
+          error={signIn.isError ? 'That email and password do not match.' : undefined}
+          onSubmit={(email, password) => signIn.mutate({ email, password })}
+        />
+      )}
     </main>
   )
 }

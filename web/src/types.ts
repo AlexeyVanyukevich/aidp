@@ -530,6 +530,12 @@ export interface Me {
   user: AuthUser
   mode: 'local' | 'hosted'
 }
+/** How a hosted board lets a person sign in: the password, or one or both providers. */
+export interface Providers {
+  password: boolean
+  oidc: { name: string } | null
+  github: boolean
+}
 export interface Member {
   user_id: string
   email: string | null

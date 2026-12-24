@@ -12,6 +12,7 @@ import {
   repoPathProblem,
 } from '../projectProblems'
 import { Loaded } from '../Loaded'
+import { useMe } from '../auth/AuthGate'
 import { usePage } from '../page'
 import type { ProjectView, ProjectWithLinks } from '../types'
 
@@ -88,6 +89,8 @@ const BLANK: Record<FieldName, string> = {
 }
 
 export function Projects() {
+  // A hosted board makes projects from their GitHub repository only: no choice of where it lives.
+  const hosted = useMe()?.mode === 'hosted'
   const heading = usePage('Projects', 'projects')
   const client = useQueryClient()
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects })
@@ -152,7 +155,7 @@ export function Projects() {
                     </Link>
                     <span className="muted">{project.github_repo}</span>
                     <DefaultTestCommand project={project} />
-                    <RepoPath project={project} announce={setAnnouncement} />
+                    <RepoPath project={project} announce={setAnnouncement} hosted={hosted} />
                     <SetupCommand project={project} />
                     <Links project={project} all={list} announce={setAnnouncement} />
                   </li>
@@ -169,7 +172,7 @@ export function Projects() {
         <form className="register" onSubmit={submit}>
           {FIELDS.map((f) => (
             <Fragment key={f.name}>
-              {f.name === 'repo_path' && (
+              {f.name === 'repo_path' && !hosted && (
                 <WhereGroup label={WHERE_LABEL} value={where} onChange={setWhere} />
               )}
               {(f.name !== 'repo_path' || where === 'own') && (
@@ -244,9 +247,11 @@ function DefaultTestCommand({ project }: { project: ProjectWithLinks }) {
 function RepoPath({
   project,
   announce,
+  hosted,
 }: {
   project: ProjectView
   announce: (message: string) => void
+  hosted: boolean
 }) {
   const client = useQueryClient()
   const [editing, setEditing] = useState(false)
@@ -290,18 +295,20 @@ function RepoPath({
         <span className="muted">
           {`Repository path: ${project.repo_path}${project.repo_kept ? ' (kept by the board)' : ''}`}
         </span>
-        <Button
-          ref={edit}
-          type="button"
-          onClick={() => {
-            setValue(project.repo_kept ? '' : project.repo_path)
-            setWhere(project.repo_kept ? 'kept' : 'own')
-            save.reset()
-            setEditing(true)
-          }}
-        >
-          {`Edit repository path of ${project.key}`}
-        </Button>
+        {!hosted && (
+          <Button
+            ref={edit}
+            type="button"
+            onClick={() => {
+              setValue(project.repo_kept ? '' : project.repo_path)
+              setWhere(project.repo_kept ? 'kept' : 'own')
+              save.reset()
+              setEditing(true)
+            }}
+          >
+            {`Edit repository path of ${project.key}`}
+          </Button>
+        )}
       </>
     )
   }
