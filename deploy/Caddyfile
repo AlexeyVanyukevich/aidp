@@ -1,0 +1,11 @@
+# Caddy gets and renews the certificate for SITE_ADDRESS, then forwards to the board. It keeps the
+# Host header, and puts the client's address in X-Forwarded-For. With no proxy list trusted, it
+# replaces any X-Forwarded-For the client sent, so the board's per-address limits are not the
+# client's to set.
+{$SITE_ADDRESS} {
+	# The runner's and the MCP server's routes stay closed until a hosted runner opens them.
+	@closed path /api/runner/* /mcp*
+	respond @closed 404
+
+	reverse_proxy server:4100
+}
