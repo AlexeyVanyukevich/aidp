@@ -3358,8 +3358,9 @@ Code misses part of it and which is not compared.
 ## Users and sign-in
 
 **Two modes.** `AUTH_MODE` is `local` (unset means this) or `hosted`; any other value stops the
-start with `Invalid configuration: AUTH_MODE must be local or hosted`. The bind address and
-`ALLOWED_HOSTS` are the same in both. In `local` mode there is one owner and no sign-in: every
+start with `Invalid configuration: AUTH_MODE must be local or hosted`. The bind address
+stays on loopback unless `HOST` names another address, which is accepted only on a `hosted` board
+with an https `PUBLIC_URL`; `PUBLIC_URL` also adds its host to `ALLOWED_HOSTS`. In `local` mode there is one owner and no sign-in: every
 request acts as the built-in user, no membership check hides a project (a project with no
 membership row is still listed), and `POST /api/auth/sign-in` answers `404 not_found`.
 `GET /api/auth/me` answers `{ user, mode }` in both.
@@ -3413,8 +3414,8 @@ trusted proxy list, so Caddy replaces any `X-Forwarded-For` a client sent. The s
 
 **Passwords and sessions.** Passwords are salted `scrypt` hashes (`node:crypto`), compared in
 constant time, at least 12 characters. In `hosted` mode `POST /api/auth/sign-in` (`email`,
-`password`) sets the cookie `board_session` (`HttpOnly`, `SameSite=Lax`, `Path=/`; `Secure` waits
-for HTTPS) holding a random token; only its hash is stored, and a session lasts 14 days from the
+`password`) sets the cookie `board_session` (`HttpOnly`, `SameSite=Lax`, `Path=/`; `Secure` when
+`PUBLIC_URL` is https) holding a random token; only its hash is stored, and a session lasts 14 days from the
 injected clock. An unknown email, a wrong password and the built-in user's email all answer the
 same `401 unauthorized`. `POST /api/auth/sign-out` deletes the session; `POST /api/auth/password`
 (`current`, `next`) changes the password and deletes the user's other sessions. A user whose
