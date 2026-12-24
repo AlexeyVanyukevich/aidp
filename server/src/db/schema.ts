@@ -362,6 +362,17 @@ export interface InvitationsTable {
   expires_at: Timestamp
 }
 
+/** A person's sign-in at a provider: `github`, or `oidc:<issuer>`; unique by provider and subject. */
+export interface UserIdentitiesTable {
+  id: Generated<string>
+  user_id: string
+  provider: string
+  subject: string
+  /** The email last seen at the provider; it decides nothing. */
+  email: string
+  created_at: Generated<Date>
+}
+
 /** One failure of a spec or delivery run: the one that ended it (final) or a round that went on. */
 export interface RunFailuresTable {
   id: Generated<string>
@@ -391,6 +402,7 @@ export interface Database {
   sessions: SessionsTable
   project_members: ProjectMembersTable
   invitations: InvitationsTable
+  user_identities: UserIdentitiesTable
   projects: ProjectsTable
   project_links: ProjectLinksTable
   project_test_commands: ProjectTestCommandsTable
