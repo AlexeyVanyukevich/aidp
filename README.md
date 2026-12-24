@@ -210,9 +210,44 @@ A forgotten password is replaced with `./run user:reset`. To go back to `local` 
 `AUTH_MODE=local` (or remove it) and restart: the accounts and memberships stay in the database,
 unused.
 
-Hosted mode cannot yet be offered to other machines. The server still answers only on
-127.0.0.1, its session cookie has no `Secure` flag, sign-in attempts are not limited (opening an invitation link is), and any
-signed-in user can register a project at any path on the server's machine.
+### On one small server
+
+The repository ships a stack for one small VPS: the board, its PostgreSQL and Caddy, which gets
+the HTTPS certificate. Only Caddy publishes ports (80 and 443); the board and the database are
+reachable only inside the stack.
+
+1. Point a DNS record at the server and open ports 80 and 443.
+2. On the server, with Docker, copy `deploy/.env.example` to `deploy/.env` and fill it in:
+   `SITE_ADDRESS` (the DNS name), `PUBLIC_URL` (`https://` and that name), the three secrets
+   (the file says how to generate each) and at least one sign-in provider.
+3. Register the OAuth apps with their redirect addresses, `<PUBLIC_URL>/api/auth/oidc/callback`
+   for an OpenID Connect provider and `<PUBLIC_URL>/api/auth/github/callback` for GitHub, and put
+   their client ids and secrets in `deploy/.env`. With a provider configured, passwords are off.
+4. From `deploy/`, run `docker compose up -d`. The image is built on the server.
+5. Make the first account, then sign in with a provider whose verified email is that address:
+
+       docker compose exec server npm run user:add -w server -- you@example.com
+
+   The one-time password it prints is not needed once a provider is set. Further people join
+   through an invitation on the Settings page, which they open and then sign in with a provider
+   whose verified email is the one invited. Nobody else can sign in.
+
+What this stack does and does not do:
+
+- The first account makes the projects. `project:hand-over` applies only to a restored local
+  database whose projects the built-in user owns; a fresh stack has nothing to hand over.
+- A project is made from its GitHub repository only: the board keeps the clone under
+  `BOARD_HOME`. The container holds no git credential, so a private repository fails with
+  `clone_failed`, and no other way exists yet. A path on the server is refused.
+- The stack has no runner, so no task is carried out on it yet. The proxy answers 404 for
+  `/api/runner/` and `/mcp`.
+- Failed sign-ins and failed provider callbacks are limited to 10 per address in 15 minutes.
+
+**Backup.** Two named volumes hold state: `db-data` (the database) and `board-home` (the kept
+clones, at `BOARD_HOME`). Dump the database with
+`docker compose exec db pg_dump -U board board > board.sql` and copy the `board-home` volume
+(for example with a throwaway container that tars `/data`). Keep `.env` too: losing `SECRETS_KEY`
+makes the saved GitHub tokens unreadable.
 
 ## Conventions
 

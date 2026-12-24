@@ -3376,6 +3376,41 @@ proposal settled) sets `created_by`, and every path that inserts a run (a draft 
 run, a rerun, a help's run) sets `started_by`, to the requester; a run the board starts with no
 user's request stores null.
 
+**Providers, hosting and limits (AIDP-304).** `HOST` (default `127.0.0.1`; another host needs
+`AUTH_MODE=hosted` and an https `PUBLIC_URL`), `PUBLIC_URL` (adds its host name to `ALLOWED_HOSTS`;
+when https, every cookie is `Secure` and every response carries `Strict-Transport-Security`,
+`X-Content-Type-Options: nosniff` and `X-Frame-Options: DENY`) and `TRUST_PROXY` (Fastify
+`trustProxy: 1`: `request.ip` is the rightmost `X-Forwarded-For` entry, one proxy's view) are read
+by `loadConfig`. Providers come from the environment, all of a provider's variables or none:
+OpenID Connect (`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_NAME`) and GitHub
+(`GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`, `GITHUB_OAUTH_URL`); a provider needs
+`hosted` and a `PUBLIC_URL`. `GET /api/auth/providers` answers `{ password, oidc, github }`;
+`password` is true only while no provider is configured, and with a provider `sign-in`,
+`password` and `invitation/accept` answer `404`. `POST /api/auth/{oidc,github}/start` takes
+`{ invitation? }`, answers `{ url }` (state, PKCE S256, and a nonce for OpenID Connect) and sets
+`board_login` (`HttpOnly`, `SameSite=Lax`, `Path=/api/auth`, 10 minutes). The callbacks check the
+state, exchange the code, and read a verified email (the ID token is checked by `openid-client`;
+for GitHub the primary verified email and the user's id). They resolve the person in order: an
+identity row (`user_identities`, migration `030`, unique on `provider` and `subject`, provider
+`github` or `oidc:<issuer>`); a valid invitation for that same email, which in one transaction
+makes the user with no password and adds them as `member`; a non-built-in user with that email,
+whose identity is then linked. Otherwise nobody is made. Linking clears `must_change_password`.
+Success is `302` to `/?signed_in=1`; every failure is the same `302` to `/?sign_in=failed`. The web
+app reads that marker once, removes it with `history.replaceState`, and counts the page shown as
+arrived, so focus moves to its `h1`. Failed password sign-ins (`400` or `401`) are limited per
+address, 10 in 15 minutes, to `429 rate_limited` with `Retry-After`, apart from the invitation
+accept limit; the two callbacks share one further limit, each failure redirect counting one. In
+`hosted` mode `repo_path` is refused (`400`, `not_allowed_hosted`) and the Projects page offers no
+repository-path choice. A restricted session (`must_change_password`) answers `401` on every
+route while a provider is configured, so the gate shows the provider buttons.
+
+**Deployment.** The `Dockerfile` builds the server and the web app into one Node 24 image that
+runs as a non-root user with `git`. `deploy/docker-compose.yml` runs `db` (PostgreSQL 16, a named
+volume, no published port), `server` (`hosted`, `HOST=0.0.0.0`, `TRUST_PROXY=true`, `BOARD_HOME`
+on a named volume) and `proxy` (Caddy, the only service that publishes 80 and 443). The
+`deploy/Caddyfile` answers `404` for `/api/runner/*` and `/mcp*`, keeps `Host`, and sets no
+trusted proxy list, so Caddy replaces any `X-Forwarded-For` a client sent. The stack has no runner.
+
 **Passwords and sessions.** Passwords are salted `scrypt` hashes (`node:crypto`), compared in
 constant time, at least 12 characters. In `hosted` mode `POST /api/auth/sign-in` (`email`,
 `password`) sets the cookie `board_session` (`HttpOnly`, `SameSite=Lax`, `Path=/`; `Secure` waits
@@ -3434,7 +3469,7 @@ unknown, expired, used, replaced or revoked token, and one whose email now has a
 answer the same `401 unauthorized`. The route counts per client address (`request.ip`), in memory,
 with the injected clock: after 10 answers of `400` or `401` within 15 minutes it answers `429
 rate_limited` with `Retry-After`, before the body is validated, until the window passes; a `200`
-does not count. Sign-in attempts are still not limited (AIDP-304's). The Settings page's Members
+does not count. The Settings page's Members
 section gives the owner an invitation form (a Copy button and a live region announce the link) and
 a list of pending invitations with Revoke buttons. `/invite` is not a route of the app: the auth
 gate shows a "Join the board" page to a signed-out visitor there, reads the token from the
@@ -3515,16 +3550,16 @@ a test, edit a file or commit.
 own runner connecting to it (AIDP-308). A hosted sandbox (AIDP-310) is not chosen. A web edition
 with no connected runner carries a task through its plan and no further.
 
-| Task     | Title                                     | State at writing | Takes as given                                                                                                                       |
-| -------- | ----------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| AIDP-303 | Agent accounts and keys in the app        | backlog          | account, keys                                                                                                                        |
-| AIDP-304 | The board as a website                    | backlog          | editions; password sign-in exists (AIDP-309); AIDP-304 decides hosting, HTTPS, the database and whether to change the sign-in method |
-| AIDP-305 | MCP reachable by API requests             | backlog          | where agents run, hooks, code access                                                                                                 |
-| AIDP-306 | A runner that calls the Claude API        | backlog          | where agents run, keys, hooks, code access                                                                                           |
-| AIDP-307 | Edition and capability list               | backlog          | editions, Build and Verify                                                                                                           |
-| AIDP-308 | The owner's runner serving a hosted board | backlog          | editions, Build and Verify                                                                                                           |
-| AIDP-309 | Users, sessions and project membership    | done             | account, keys                                                                                                                        |
-| AIDP-310 | Hosted sandbox for Build and Verify       | backlog          | editions, Build and Verify (a sandbox is not chosen)                                                                                 |
+| Task     | Title                                     | State at writing | Takes as given                                                                                                                  |
+| -------- | ----------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| AIDP-303 | Agent accounts and keys in the app        | backlog          | account, keys                                                                                                                   |
+| AIDP-304 | The board as a website                    | done             | Docker stack, HTTPS through Caddy, PostgreSQL in the stack; OpenID Connect and GitHub sign-in replace passwords when configured |
+| AIDP-305 | MCP reachable by API requests             | backlog          | where agents run, hooks, code access                                                                                            |
+| AIDP-306 | A runner that calls the Claude API        | backlog          | where agents run, keys, hooks, code access                                                                                      |
+| AIDP-307 | Edition and capability list               | backlog          | editions, Build and Verify                                                                                                      |
+| AIDP-308 | The owner's runner serving a hosted board | backlog          | editions, Build and Verify                                                                                                      |
+| AIDP-309 | Users, sessions and project membership    | done             | account, keys                                                                                                                   |
+| AIDP-310 | Hosted sandbox for Build and Verify       | backlog          | editions, Build and Verify (a sandbox is not chosen)                                                                            |
 
 ## Security
 
@@ -3538,9 +3573,9 @@ gate and the Bash hook allow only the text the owner reviewed at that path, in t
 at `HEAD`, and a `migration` request whose `context_md` is wrapped in a code fence is refused;
 see "Migration approval".
 
-In `local` mode (the default) there is no sign-in: the server binds 127.0.0.1, answers only to `ALLOWED_HOSTS`, and refuses writes
+In `local` mode (the default) there is no sign-in: the server binds 127.0.0.1 (`HOST` changes it only on a hosted board behind https), answers only to `ALLOWED_HOSTS`, and refuses writes
 from a foreign `Origin`. In `hosted` mode every `/api/` route also needs a session (see "Users and
-sign-in"). The runner authenticates with `RUNNER_KEY`; each `claude` process gets
+sign-in"), sign-in is through a provider when one is set, failed sign-ins are limited per address, and behind an https `PUBLIC_URL` cookies are `Secure` and responses carry the security headers. The runner authenticates with `RUNNER_KEY`; each `claude` process gets
 a run token limited to its run, retired five minutes after the process exits. The runner's own
 events use a separate run token, issued when it takes up the run, that lasts 12 hours; a single
 carry longer than that has its events refused. Runner credentials
