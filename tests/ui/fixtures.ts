@@ -8,6 +8,7 @@ import pg from 'pg'
 import { fakeClaude, fakeGh } from '../../runner/tests/fake/programs.js'
 import { testDatabaseName, withDatabase } from '../../server/tests/test-database.js'
 import { fakeGithub } from './fake-github.js'
+import { fakeProviders, GITHUB_CLIENT_ID, OIDC_CLIENT_ID, providerPublished } from './fake-oidc.js'
 import {
   cloneBase,
   DATABASE_URL_VARIABLE,
@@ -35,6 +36,10 @@ class Cleanup {
   private readonly directories: string[] = []
 
   constructor(private readonly adminUrl: string) {}
+
+  adopt(fake: { close(): Promise<void> }): void {
+    this.fakes.push(fake)
+  }
 
   directory(prefix: string): string {
     const dir = mkdtempSync(join(tmpdir(), prefix))
@@ -306,7 +311,71 @@ async function startHosted(cleanup: Cleanup): Promise<void> {
   }
 }
 
+/** A hosted server with an OpenID Connect and a GitHub sign-in, both served by a fake of the journey's own. */
+async function startProviderServer(cleanup: Cleanup): Promise<void> {
+  const root = cleanup.directory('board-ui-providers-')
+  const port = await freePort()
+  const databaseUrl = await cleanup.database()
+  const home = join(root, 'server-home')
+  mkdirSync(home)
+  const baseURL = `http://127.0.0.1:${port}`
+  const email = 'person@example.com'
+  const fake = await fakeProviders(email)
+  const env = {
+    ...process.env,
+    DATABASE_URL: databaseUrl,
+    RUNNER_KEY,
+    PORT: String(port),
+    LOG_LEVEL: 'warn',
+    PR_POLL_MS: '3600000',
+    GIT_CLONE_BASE: join(root, 'clones'),
+    BOARD_HOME: home,
+    AUTH_MODE: 'hosted',
+    PUBLIC_URL: baseURL,
+    OIDC_ISSUER: fake.url,
+    OIDC_CLIENT_ID,
+    OIDC_CLIENT_SECRET: 'journey-secret',
+    GITHUB_OAUTH_CLIENT_ID: GITHUB_CLIENT_ID,
+    GITHUB_OAUTH_CLIENT_SECRET: 'journey-secret',
+    GITHUB_OAUTH_URL: fake.url,
+    ...githubSettings(fake.url),
+  }
+  await migrate(env)
+  const made = await runTool('npx', ['tsx', 'server/scripts/user-add.ts', email], env)
+  if (made.status !== 0) throw new Error(`user:add failed:\n${made.stdout}\n${made.stderr}`)
+  const key = 'PRVX'
+  const db = new pg.Client({ connectionString: databaseUrl })
+  await db.connect()
+  try {
+    await db.query(
+      `insert into projects (key, name, repo_path, github_repo, base_branch)
+       values ($1, 'Provider project', $2, 'owner/provider', 'main')`,
+      [key, targetRepository(root, 'provider')],
+    )
+  } finally {
+    await db.end()
+  }
+  const handOver = await runTool(
+    'npx',
+    ['tsx', 'server/scripts/project-hand-over.ts', email, key],
+    env,
+  )
+  if (handOver.status !== 0)
+    throw new Error(`project:hand-over failed:\n${handOver.stdout}\n${handOver.stderr}`)
+  cleanup.start('providers', process.execPath, serverArgs, isolated(root, env))
+  await waitForHealth(port)
+  providerPublished.runtime = { baseURL, email, key }
+  // The fake ends with the worker's other fakes.
+  cleanupFake(cleanup, fake)
+}
+
+function cleanupFake(cleanup: Cleanup, fake: { close(): Promise<void> }): void {
+  cleanup.adopt(fake)
+}
+
 interface WorkerFixtures {
+  /** A hosted server whose only way in is a provider; started only in a worker whose test lists it. */
+  providerServer: undefined
   /** The worker's own database, server, runner and repositories; started for every worker. */
   stack: undefined
   /** A server in `hosted` mode on a database of its own; started only in a worker whose test lists it. */
@@ -326,6 +395,19 @@ export const test = base.extend<object, WorkerFixtures>({
       }
     },
     { scope: 'worker', auto: true, timeout: 240_000 },
+  ],
+  providerServer: [
+    async ({ stack: _stack }, use) => {
+      const cleanup = new Cleanup(adminUrl())
+      await started(cleanup, () => startProviderServer(cleanup))
+      try {
+        await use(undefined)
+      } finally {
+        providerPublished.runtime = undefined
+        await cleanup.run()
+      }
+    },
+    { scope: 'worker', timeout: 240_000 },
   ],
   hostedServer: [
     async ({ stack: _stack }, use) => {
