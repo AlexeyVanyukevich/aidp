@@ -1,6 +1,10 @@
 # The board as one image: the server and the built web app. It has no runner.
 FROM node:24-bookworm-slim AS build
 WORKDIR /app
+# The lockfile pins three git dependencies as ssh URLs; npm ci needs git and HTTPS for them.
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+  && apt-get clean \
+  && git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
 COPY package.json package-lock.json ./
 COPY platform/package.json platform/
 COPY server/package.json server/
