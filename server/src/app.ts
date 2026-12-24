@@ -7,6 +7,7 @@ import type { Kysely } from 'kysely'
 import type { Config } from './config.js'
 import type { Database } from './db/schema.js'
 import { registerAuth } from './modules/auth/auth.routes.js'
+import { registerProviders } from './modules/auth/providers.routes.js'
 import { registerInvitations } from './modules/auth/invitations.routes.js'
 import { registerMembershipHook } from './modules/auth/access.js'
 import { registerApprovals } from './modules/approvals/approval.routes.js'
@@ -180,6 +181,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   registerAuth(app)
   registerInvitations(app)
+  registerProviders(app)
   registerMembershipHook(app)
 
   app.get('/api/health', async () => ({ status: 'ok' }))
