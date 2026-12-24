@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
-import { NotFoundError, UnauthorizedError } from '../../shared/errors.js'
+import { NotFoundError, RateLimitedError, UnauthorizedError } from '../../shared/errors.js'
+import { createFailureLimiter } from '../../shared/rate-limit.js'
 import { AuthService, SESSION_DAYS, type Actor } from './auth.service.js'
 import { isHosted } from './access.js'
 import { PasswordBody, SignInBody } from './auth.schemas.js'
@@ -31,11 +32,16 @@ export function secureFlag(config: { publicUrl?: string | undefined }): string {
   return config.publicUrl?.startsWith('https:') === true ? '; Secure' : ''
 }
 
+export function sessionCookie(
+  config: { publicUrl?: string | undefined },
+  token: string,
+  maxAgeSeconds: number,
+): string {
+  return `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSeconds}${secureFlag(config)}`
+}
+
 export function setCookie(reply: FastifyReply, token: string, maxAgeSeconds: number): void {
-  void reply.header(
-    'set-cookie',
-    `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSeconds}${secureFlag(reply.server.config)}`,
-  )
+  void reply.header('set-cookie', sessionCookie(reply.server.config, token, maxAgeSeconds))
 }
 
 /** Routes a restricted session (a one-time password not yet changed) may still use. */
@@ -44,12 +50,21 @@ const RESTRICTED_OK = new Set([
   'POST /api/auth/password',
   'POST /api/auth/sign-out',
 ])
+/** With a provider configured the password screen is gone: a restricted session may only sign out. */
+const RESTRICTED_OK_WITH_PROVIDER = new Set(['POST /api/auth/sign-out'])
+
+const SIGN_IN_ATTEMPTS = 10
+const SIGN_IN_WINDOW_MS = 15 * 60_000
 
 function isPublic(method: string, path: string): boolean {
   return (
     (method === 'GET' && path === '/api/health') ||
     (method === 'POST' && path === '/api/auth/sign-in') ||
     (method === 'POST' && path === '/api/auth/invitation/accept') ||
+    (method === 'GET' && path === '/api/auth/providers') ||
+    (method === 'POST' && (path === '/api/auth/oidc/start' || path === '/api/auth/github/start')) ||
+    (method === 'GET' &&
+      (path === '/api/auth/oidc/callback' || path === '/api/auth/github/callback')) ||
     path.startsWith('/api/runner/')
   )
 }
@@ -62,6 +77,14 @@ export function registerAuth(instance: FastifyInstance): void {
   app.decorateRequest('actor', null)
   app.decorateRequest('sessionId', null)
   const hosted = isHosted(app)
+  const providerConfigured = app.config.oidc !== undefined || app.config.github !== undefined
+  const restrictedOk = providerConfigured ? RESTRICTED_OK_WITH_PROVIDER : RESTRICTED_OK
+  // Failed password sign-ins by address; the invitation accept route keeps its own count.
+  const signInLimiter = createFailureLimiter({
+    clock: app.clock,
+    max: SIGN_IN_ATTEMPTS,
+    windowMs: SIGN_IN_WINDOW_MS,
+  })
 
   app.addHook('onRequest', async (request) => {
     const path = request.url.split('?')[0] ?? ''
@@ -74,7 +97,7 @@ export function registerAuth(instance: FastifyInstance): void {
     const token = cookieToken(request)
     const session = token === undefined ? undefined : await auth.session(token)
     if (session === undefined) throw new UnauthorizedError()
-    if (session.actor.must_change_password && !RESTRICTED_OK.has(`${request.method} ${path}`)) {
+    if (session.actor.must_change_password && !restrictedOk.has(`${request.method} ${path}`)) {
       throw new UnauthorizedError()
     }
     request.actor = session.actor
@@ -84,17 +107,39 @@ export function registerAuth(instance: FastifyInstance): void {
   const needHosted = (): void => {
     if (!hosted) throw new NotFoundError('Route not found')
   }
+  /** The password routes exist only while no provider is configured. */
+  const needPassword = (): void => {
+    needHosted()
+    if (providerConfigured) throw new NotFoundError('Route not found')
+  }
   const actorOf = (request: FastifyRequest): Actor => {
     if (request.actor === null) throw new UnauthorizedError()
     return request.actor
   }
 
-  app.post('/api/auth/sign-in', { schema: { body: SignInBody } }, async (request, reply) => {
-    needHosted()
-    const { actor, token } = await auth.signIn(request.body.email, request.body.password)
-    setCookie(reply, token, SESSION_DAYS * 86_400)
-    return { user: actor, mode: 'hosted' as const }
-  })
+  // Checked before the body is validated and counted from the answer, so a body the schema
+  // refuses counts like a wrong password.
+  app.post(
+    '/api/auth/sign-in',
+    {
+      schema: { body: SignInBody },
+      onRequest: async (request) => {
+        if (!hosted) return
+        if (providerConfigured) throw new NotFoundError('Route not found')
+        const wait = signInLimiter.retryAfter(request.ip)
+        if (wait !== null) throw new RateLimitedError(wait)
+      },
+      onResponse: async (request, reply) => {
+        if (reply.statusCode === 400 || reply.statusCode === 401) signInLimiter.fail(request.ip)
+      },
+    },
+    async (request, reply) => {
+      needPassword()
+      const { actor, token } = await auth.signIn(request.body.email, request.body.password)
+      setCookie(reply, token, SESSION_DAYS * 86_400)
+      return { user: actor, mode: 'hosted' as const }
+    },
+  )
 
   app.get('/api/auth/me', async (request) => ({
     user: actorOf(request),
@@ -108,14 +153,23 @@ export function registerAuth(instance: FastifyInstance): void {
     reply.status(204)
   })
 
-  app.post('/api/auth/password', { schema: { body: PasswordBody } }, async (request, reply) => {
-    needHosted()
-    await auth.changePassword(
-      actorOf(request),
-      request.sessionId ?? '',
-      request.body.current,
-      request.body.next,
-    )
-    reply.status(204)
-  })
+  app.post(
+    '/api/auth/password',
+    {
+      schema: { body: PasswordBody },
+      onRequest: async () => {
+        if (hosted && providerConfigured) throw new NotFoundError('Route not found')
+      },
+    },
+    async (request, reply) => {
+      needPassword()
+      await auth.changePassword(
+        actorOf(request),
+        request.sessionId ?? '',
+        request.body.current,
+        request.body.next,
+      )
+      reply.status(204)
+    },
+  )
 }

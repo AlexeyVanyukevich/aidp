@@ -69,6 +69,9 @@ export function registerInvitations(instance: FastifyInstance): void {
       schema: { body: AcceptInvitationBody },
       onRequest: async (request) => {
         if (!hosted) return
+        if (app.config.oidc !== undefined || app.config.github !== undefined) {
+          throw new NotFoundError('Route not found')
+        }
         const wait = limiter.retryAfter(request.ip)
         if (wait !== null) throw new RateLimitedError(wait)
       },
@@ -78,6 +81,10 @@ export function registerInvitations(instance: FastifyInstance): void {
     },
     async (request, reply) => {
       needHosted()
+      // With a provider configured a person joins through the provider, never with a password.
+      if (app.config.oidc !== undefined || app.config.github !== undefined) {
+        throw new NotFoundError('Route not found')
+      }
       const { actor, token, expires } = await service.accept(
         request.body.token,
         request.body.password,
