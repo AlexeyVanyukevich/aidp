@@ -382,9 +382,9 @@ describe('the accept limit (AC9)', () => {
     }
   })
 
-  it('does not limit sign-in', async () => {
+  it('does not block failed sign-ins below the sign-in limit', async () => {
     const w = await world()
-    for (let i = 0; i < 11; i++) {
+    for (let i = 0; i < 10; i++) {
       const response = await w.app.inject({
         method: 'POST',
         url: '/api/auth/sign-in',
@@ -392,7 +392,7 @@ describe('the accept limit (AC9)', () => {
       })
       expect(response.statusCode).toBe(401)
     }
-    expect(TEST_PASSWORD.length).toBeGreaterThan(11)
+    expect(TEST_PASSWORD.length).toBeGreaterThan(10)
   })
 })
 
