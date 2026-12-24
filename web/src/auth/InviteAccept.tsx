@@ -4,6 +4,7 @@ import { Button, Field, Input, Notice } from '@zellige/react'
 import { api, ApiError } from '../api'
 import { usePage } from '../page'
 import type { Me } from '../types'
+import { ProviderButtons, useProviders } from './ProviderButtons'
 
 export const INVALID_LINK = 'This invitation link is not valid or has expired.'
 export const TRY_LATER = 'Too many attempts. Try again later.'
@@ -61,6 +62,7 @@ export function InviteAccept({ onJoined }: { onJoined: (me: Me) => void }) {
   const heading = usePage('Join the board', 'invite')
   const [token] = useState(() => inviteToken(window.location.hash))
   const [missing, setMissing] = useState(false)
+  const { providers } = useProviders()
   const accept = useMutation({
     mutationFn: (password: string) => api.acceptInvitation(token ?? '', password),
     onSuccess: onJoined,
@@ -70,15 +72,27 @@ export function InviteAccept({ onJoined }: { onJoined: (me: Me) => void }) {
       <h1 ref={heading} tabIndex={-1}>
         Join the board
       </h1>
-      <p>Choose a password to create your account and join the project.</p>
-      <InviteForm
-        busy={accept.isPending}
-        error={missing ? INVALID_LINK : accept.isError ? inviteError(accept.error) : undefined}
-        onSubmit={(password) => {
-          if (token === undefined) setMissing(true)
-          else accept.mutate(password)
-        }}
-      />
+      {providers !== undefined && !providers.password ? (
+        <>
+          <p>Sign in to create your account and join the project.</p>
+          <ProviderButtons
+            providers={providers}
+            {...(token === undefined ? {} : { invitation: token })}
+          />
+        </>
+      ) : (
+        <>
+          <p>Choose a password to create your account and join the project.</p>
+          <InviteForm
+            busy={accept.isPending}
+            error={missing ? INVALID_LINK : accept.isError ? inviteError(accept.error) : undefined}
+            onSubmit={(password) => {
+              if (token === undefined) setMissing(true)
+              else accept.mutate(password)
+            }}
+          />
+        </>
+      )}
     </main>
   )
 }

@@ -23,6 +23,7 @@ import type {
   TaskView,
   CostSummary,
   Me,
+  Providers,
   Member,
   UserCost,
   ProjectReport,
@@ -111,6 +112,13 @@ export const api = {
   me: () => request<Me>('GET', '/api/auth/me'),
   signIn: (email: string, password: string) =>
     request<Me>('POST', '/api/auth/sign-in', { email, password }),
+  providers: () => request<Providers>('GET', '/api/auth/providers'),
+  startProvider: (provider: 'oidc' | 'github', invitation?: string) =>
+    request<{ url: string }>(
+      'POST',
+      `/api/auth/${provider}/start`,
+      invitation === undefined ? {} : { invitation },
+    ),
   signOut: () => request<void>('POST', '/api/auth/sign-out'),
   changePassword: (current: string, next: string) =>
     request<void>('POST', '/api/auth/password', { current, next }),
