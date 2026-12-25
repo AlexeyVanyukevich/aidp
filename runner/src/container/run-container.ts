@@ -3,6 +3,7 @@ import type { Server } from 'node:net'
 import { join } from 'node:path'
 import { BOARD_CHECKOUT } from '../child-env.js'
 import type { Isolation } from '../contract.js'
+import { realExec } from '../exec.js'
 import { IsolationError, type ContainerEngine, type EngineProcess } from './engine.js'
 import { resolveImage, type ImageOptions } from './image.js'
 import { IN_CONTAINER, translatePaths } from './paths.js'
@@ -67,6 +68,16 @@ export function commandEnv(
   extra: Record<string, string> = {},
 ): Record<string, string> {
   return { ...listed(env, names), ...extra }
+}
+
+/** The author git resolves in the first of `dirs` there is; the machine's own when none. */
+export async function hostIdentity(dirs: string[]): Promise<{ name: string; email: string }> {
+  const dir = dirs.find((candidate) => existsSync(candidate))
+  const read = async (key: string) =>
+    (
+      await realExec('git', [...(dir === undefined ? [] : ['-C', dir]), 'config', '--get', key])
+    ).stdout.trim()
+  return { name: await read('user.name'), email: await read('user.email') }
 }
 
 /** A board on this machine's loopback, which a container reaches through a forwarder. */
