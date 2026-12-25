@@ -115,8 +115,13 @@ export interface TaskView {
   title_suggestion: TitleSuggestion | null
   /** The task's latest rephrase run; null before any. */
   rephrase: RephraseView | null
-  /** The task whose run in the same project holds this task's queued run back; null otherwise. */
-  waiting_for: { key: string } | null
+  /** What holds this task's queued spec or delivery run back; null when nothing does. */
+  waiting_for: WaitingFor | null
+}
+/** The tasks a queued run waits for, and whether any one of their runs ending lets it go. */
+export interface WaitingFor {
+  keys: string[]
+  one_frees: boolean
 }
 export const FAILURE_CAUSES = [
   'phase_failed',
