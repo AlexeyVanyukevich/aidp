@@ -34,6 +34,9 @@ export interface TestCommand {
   is_default: boolean
 }
 export interface ProjectWithLinks extends ProjectView {
+  run_limit: number
+  run_image: string | null
+  container_env: string[]
   batch_suggest: BatchSuggest
   /** Whether a GitHub token is saved; the token itself is never sent. */
   has_github_token: boolean

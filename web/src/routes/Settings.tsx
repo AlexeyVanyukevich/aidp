@@ -10,6 +10,7 @@ import { invalidField } from '../errors'
 import { commandProblem } from '../projectProblems'
 import { Loaded } from '../Loaded'
 import { usePage } from '../page'
+import { ProjectRuns } from './ProjectRuns'
 import { testCommandsKey } from '../stream'
 import type { BatchSuggest, TestCommand } from '../types'
 
@@ -51,6 +52,14 @@ export function Settings() {
           const project = list.find((entry) => entry.key === key)
           return project === undefined ? null : (
             <GithubToken projectKey={key} saved={project.has_github_token} announce={setStatus} />
+          )
+        }}
+      </Loaded>
+      <Loaded query={projects} failure="This project could not be loaded.">
+        {(list) => {
+          const project = list.find((entry) => entry.key === key)
+          return project === undefined ? null : (
+            <ProjectRuns key={key} projectKey={key} saved={project} announce={setStatus} />
           )
         }}
       </Loaded>
