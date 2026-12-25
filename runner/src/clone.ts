@@ -20,7 +20,7 @@ export interface IsolatedOptions {
 }
 
 /** No git step on the runner's machine runs a hook, or a file monitor, a clone's config names. */
-const hookless =
+export const hookless =
   (exec: Exec): Exec =>
   (cmd, args, options) =>
     exec(
