@@ -113,6 +113,15 @@ export interface SpecsTable {
   created_at: Generated<Date>
 }
 
+/** A spec version's prototype: one static page, the labels of its states, the parts the kit lacks. */
+export interface SpecPrototypesTable {
+  spec_id: string
+  html: string
+  states: JSONColumnType<string[], string, string>
+  kit_gaps: JSONColumnType<string[], string, string>
+  created_at: Generated<Date>
+}
+
 export interface RunsTable {
   id: Generated<string>
   /** Null for an ideas run and a project-level help, which have a project instead. */
@@ -408,6 +417,7 @@ export interface Database {
   project_test_commands: ProjectTestCommandsTable
   tasks: TasksTable
   specs: SpecsTable
+  spec_prototypes: SpecPrototypesTable
   runs: RunsTable
   run_tokens: RunTokensTable
   helps: HelpsTable

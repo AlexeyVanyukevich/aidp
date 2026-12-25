@@ -13,6 +13,12 @@ export interface SpecRow {
   approval_note: string | null
 }
 
+export interface PrototypeRow {
+  html: string
+  states: string[]
+  kit_gaps: string[]
+}
+
 type Db = Kysely<Database> | Transaction<Database>
 const COLUMNS = [
   'id',
@@ -115,5 +121,61 @@ export class SpecRepository {
       })
       .where('id', '=', id)
       .execute()
+  }
+
+  /** The version a spec run wrote and still holds as its draft, if it has saved one. */
+  async ownDraft(db: Db, runId: string): Promise<{ id: string; version: number } | undefined> {
+    return db
+      .selectFrom('specs')
+      .select(['id', 'version'])
+      .where('run_id', '=', runId)
+      .where('status', '=', 'draft')
+      .executeTakeFirst()
+  }
+
+  /** The version's one prototype, replacing the earlier. */
+  async savePrototype(db: Db, specId: string, prototype: PrototypeRow): Promise<void> {
+    const values = {
+      html: prototype.html,
+      states: JSON.stringify(prototype.states),
+      kit_gaps: JSON.stringify(prototype.kit_gaps),
+    }
+    await db
+      .insertInto('spec_prototypes')
+      .values({ spec_id: specId, ...values })
+      .onConflict((oc) => oc.column('spec_id').doUpdateSet(values))
+      .execute()
+  }
+
+  async getPrototype(db: Db, specId: string): Promise<PrototypeRow | undefined> {
+    return db
+      .selectFrom('spec_prototypes')
+      .select(['html', 'states', 'kit_gaps'])
+      .where('spec_id', '=', specId)
+      .executeTakeFirst()
+  }
+
+  /** The prototype of the task's latest version, with that version's number; null when none. */
+  async latestPrototype(
+    db: Db,
+    taskId: string,
+  ): Promise<{ version: number; prototype: PrototypeRow | null; previousHadOne: boolean } | null> {
+    const latest = await db
+      .selectFrom('specs')
+      .select(['id', 'version'])
+      .where('task_id', '=', taskId)
+      .orderBy('version', 'desc')
+      .limit(1)
+      .executeTakeFirst()
+    if (latest === undefined) return null
+    const prototype = (await this.getPrototype(db, latest.id)) ?? null
+    const previous = await db
+      .selectFrom('specs')
+      .innerJoin('spec_prototypes', 'spec_prototypes.spec_id', 'specs.id')
+      .select('specs.id')
+      .where('specs.task_id', '=', taskId)
+      .where('specs.version', '=', latest.version - 1)
+      .executeTakeFirst()
+    return { version: latest.version, prototype, previousHadOne: previous !== undefined }
   }
 }
