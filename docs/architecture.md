@@ -874,10 +874,32 @@ offering the line's choices as options without the "(recommended)" mark and givi
 as the question's recommendation, and never decides it. A line that begins with "Decision:" is the
 owner's decision on the finding above it, and the writer follows it.
 
+**The prototype.** For a task that changes what a user sees, the spec-writer judges from the
+description and the code, saves the spec, then one static HTML page with `save_prototype` (`html` of
+at most 60,000 characters, `states` of 1 to 20 labels, `kit_gaps` of 0 to 20 notes). The page is
+stored in `spec_prototypes`, one row per spec version (`spec_id` primary key, deleted with its spec);
+a later call of the same run replaces it, and it is refused before the run has saved a version. A
+prototype belongs to its version alone: a redraft's version, a version the owner saves by hand and
+an approval copy or change none. The pure `checkPrototype` (`server/src/modules/specs/prototype-check.ts`)
+refuses the elements `script`, `iframe`, `object`, `embed`, `link`, `base` and `meta`, any `on…`
+attribute, `javascript:`, `action` and `formaction`, and any URL that is neither `#fragment` nor
+`data:image/…`. On a redraft the writer reads the earlier page with `get_prototype` (a spec run's
+tool, the latest version's page) before `save_spec`, and saves again after it, changed or not, while
+the task still changes a screen. A task with no screen change saves none and says so in `## Context`.
+The prototype settles layout, hierarchy, wording and visual states; the spec's text settles focus
+order, accessible names, announcements and every Then. `GET /api/specs/:id/prototype` answers a
+version's `{ html, states, kit_gaps }`, or `not_found`. A delivery claim carries `spec.prototype`
+(`null` when none). For the Plan, Build and Verify phases the runner writes the page to
+`prototype.html` in the run directory, and the handoff holds a `<prototype spec_version characters
+path>` element with one `<state>` per label and one `<kit_gap>` per note, never the page; each phase
+reads the file only when it works on the screen. `get_decision` for `spec_review` also returns
+`prototype` and `previous_version_had_prototype`, and the helper's review reports what the page
+lacks against the text.
+
 The runner (`runner/src/drafting.ts`) checks out a detached worktree of `origin/<base>` — no
 branch, nothing is pushed — then runs one phase, `spec`: the spec-writer on Sonnet at high effort,
 with Read, Grep, Glob and the board's `get_task`, `get_spec`, `list_projects`, `list_tasks`,
-`read_task`, `save_spec`, `log_step` and `request_approval`. Its handoff carries the task's description, and for a redraft the version and
+`read_task`, `save_spec`, `save_prototype`, `get_prototype`, `log_step` and `request_approval`. Its handoff carries the task's description, and for a redraft the version and
 the note, then `<base branch="<base_branch>" commit="<sha>"/>`: the worktree's full HEAD when the
 handoff is built, at the first start and at a restart. Its instructions carry the Spec tab's
 template word for word and tell it to ask every open question in one batch. The phase pauses,
@@ -3564,6 +3586,14 @@ with no connected runner carries a task through its plan and no further.
 
 ## Security
 
+A prototype is agent-written HTML, so it is checked on save (`checkPrototype`), shown in an
+`iframe` with an empty `sandbox` (no script, no same origin, no forms, no popups) and
+`referrerpolicy="no-referrer"`, whose `srcdoc` begins with a Content-Security-Policy meta
+(`default-src 'none'; style-src 'unsafe-inline'; img-src data:`), so it never runs script, never
+loads from the network and never shares the board's origin or session. The frame has `tabindex` 0 so
+the keyboard reaches it. axe cannot scan inside it (no script runs there, and `AxeBuilder` errors on
+it), so the journey scans what is around it and the page's own accessibility is the spec-writer's.
+
 New migrations, and changes to migrations from the base branch, need the owner's approval. A new
 migration whose name sorts at or before a sibling's, in the worktree or on `origin/<base>` as last
 fetched, is refused by the guard and by the `migration` request, never put to the owner; see
@@ -3784,7 +3814,11 @@ The header's count of waiting questions is text, not announced.
 **The spec gate.** A card in Spec review opens on the Approvals tab, and the card announces a draft
 that is ready as "v<n> is ready to review in Approvals." While the card is in Spec review and has
 a version, the tab shows a section under an `h3` "Spec review": an `h4` "Spec v<n>" with the latest
-version formatted (headings from `h5`), an `h4` "Lint" with the version's lint in the Spec tab's
+version formatted (headings from `h5`), the version's prototype when it has one (an `h4` "Prototype
+v<n>": the width choice "Prototype width" of 1280 px, checked first, and 360 px, then the frame, in
+a box that scrolls sideways so the card keeps its width, and the lists of states and kit gaps; a
+version with none whose previous version had one shows "Spec v<n> has no prototype; v<n-1> had
+one." instead, and approving is not blocked), an `h4` "Lint" with the version's lint in the Spec tab's
 words, the button "Edit on the Spec tab", and the one form. The gate is a view of the card's state,
 not an approval record: its form calls `POST /api/specs/:id/approve` and `POST
 /api/tasks/:id/actions/redraft`, and past spec decisions do not join the Answered list. The form is
