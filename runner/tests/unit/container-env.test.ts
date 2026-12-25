@@ -1,10 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { childEnv } from '../../src/child-env.js'
 import { checkTestCommand, missingProgram } from '../../src/command-check.js'
 import { RunContainer } from '../../src/container/run-container.js'
+import { realExec, type Exec } from '../../src/exec.js'
 import { linkedInContainer } from '../../src/linked.js'
 import { runProcess } from '../../src/phases/process.js'
 import { prepareContainerRunDir } from '../../src/phases/run-dir.js'
@@ -141,6 +143,69 @@ describe('what an isolated run’s processes are given (AC20)', () => {
     expect(result.timedOut).toBe(true)
     expect(run.engine.containers.get(`board-run-${run.runId}`)?.running).toBe(false)
   }, 20_000)
+})
+
+describe('the context ceiling’s read of an isolated run’s clone (R14)', () => {
+  /** One message past the ceiling, then the turn's end once the runner has read git. */
+  const CROSSES = `
+    const fs = require('node:fs')
+    const say = (line) => process.stdout.write(JSON.stringify(line) + '\\n')
+    const stream = (event) => say({ type: 'stream_event', parent_tool_use_id: null, event })
+    stream({ type: 'message_start', message: { model: 'm', usage: {} } })
+    stream({ type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { input_tokens: 170000 } })
+    const wait = setInterval(() => {
+      if (!fs.existsSync(process.argv[1])) return
+      clearInterval(wait)
+      say({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0, modelUsage: {} })
+      process.exit(0)
+    }, 10)
+  `
+
+  it('runs no program the clone’s configuration names', async () => {
+    const read = join(home, 'ceiling-read')
+    const ran = join(home, 'fsmonitor-ran')
+    const run = isolated(() => ({ cmd: process.execPath, args: ['-e', CROSSES, read] }))
+    const git = (...args: string[]) => execFileSync('git', ['-C', run.worktree, ...args])
+    git('init', '-q')
+    git('-c', 'user.name=t', '-c', 'user.email=t@x', 'commit', '-q', '--allow-empty', '-m', 'one')
+    git('config', 'core.fsmonitor', `echo ran > "${ran.replaceAll('\\', '/')}" #`)
+    const ceilingExec: Exec = async (cmd, args, options) => {
+      const out = await realExec(cmd, args, options)
+      if (args.includes('status')) writeFileSync(read, '')
+      return out
+    }
+    await runProcess(
+      {
+        runId: run.runId,
+        phaseId: 'p1',
+        phase: 'build',
+        attempt: 1,
+        prompt: 'go',
+        sessionId: 's1',
+        resume: false,
+        worktree: run.worktree,
+        runDir: run.runDir,
+        budgetUsd: null,
+        baseline: {},
+        token: 'run-token',
+      },
+      {
+        sink: { send: () => Promise.resolve() } as unknown as EventSink,
+        claudeBin: join(home, 'no-such-claude'),
+        boardUrl: 'http://127.0.0.1:4100',
+        allowUntested: false,
+        runnerCode: 'code',
+        pauseGraceMs: 100,
+        stopGraceMs: 100,
+        markerPollMs: 50,
+        contextCeiling: 150_000,
+        ceilingExec,
+        box: run.box,
+      },
+    )
+    expect(existsSync(read)).toBe(true)
+    expect(existsSync(ran)).toBe(false)
+  }, 30_000)
 })
 
 describe('the command checks of an isolated run', () => {

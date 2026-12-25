@@ -8,6 +8,7 @@ import { describeProcess, endTree, isAlive, nodeHost, pathOf } from '@board/plat
 import { newEvent, type EventSink } from '../sink.js'
 import { StreamNormalizer } from '../stream/normalize.js'
 import { childEnv } from '../child-env.js'
+import { hookless } from '../clone.js'
 import { isUntestedClaudeVersion, TESTED_CLAUDE_SERIES } from '../claude-version.js'
 import type { RunContainer } from '../container/run-container.js'
 import { IN_CONTAINER } from '../container/paths.js'
@@ -401,6 +402,9 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
 
   // The ceiling's check runs as each main-session message ends, one at a time, in order (R3).
   const ceiling = input.phase === 'build' ? deps.contextCeiling : undefined
+  // An isolated run's clone is the agent's to configure, and this machine reads it.
+  const exec = deps.ceilingExec ?? realExec
+  const ceilingExec = box === undefined ? exec : hookless(exec)
   let ceilingState = startCeiling()
   let ceilingStop: CeilingStop | null = null
   let lastSeen: unknown = null
@@ -409,7 +413,7 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
     if (ceiling === undefined || stopping || exited) return
     try {
       const read = needsRead(ceilingState, ceiling, message.context)
-        ? await readGit(input.worktree, deps.ceilingExec ?? realExec)
+        ? await readGit(input.worktree, ceilingExec)
         : null
       if (stopping || exited) return
       const out = decide(ceilingState, ceiling, message, read, readExcluded(input.runDir))
