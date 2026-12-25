@@ -187,6 +187,8 @@ export interface RunWork {
     criteria: SpecCriterion[]
     /** The owner's note for the planner, given at the spec gate; null or absent when none. */
     approval_note?: string | null
+    /** The version's prototype page; null or absent when it has none (an older board). */
+    prototype?: { html: string; states: string[]; kit_gaps: string[] } | null
   } | null
   project: {
     key: string

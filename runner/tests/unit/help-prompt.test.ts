@@ -438,3 +438,19 @@ describe('the shared save paragraph of the helper’s instructions', () => {
     expect(paragraph('code_review')).not.toContain('Only what save_help_result saves reaches')
   })
 })
+
+describe('the helper’s review of a prototype (AC16)', () => {
+  const review = prompt.split('\n\n').find((p) => p.startsWith('review:'))!
+
+  it.each([
+    'a state the description or the spec’s text implies that `states` lacks',
+    'a kit gap the page shows but `kit_gaps` does not name',
+    'wording on the page that differs from the spec’s text',
+    'a disagreement between the page and the text',
+    'the prototype settles layout, hierarchy, wording and visual states',
+    'previous_version_had_prototype',
+    'under unsure that you read the page’s HTML and did not see it rendered',
+  ])('says %s', (phrase) => {
+    expect(review).toContain(phrase)
+  })
+})

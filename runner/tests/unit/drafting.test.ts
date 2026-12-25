@@ -242,3 +242,21 @@ describe('the spec run’s handoff', () => {
     },
   )
 })
+
+describe('the spec run’s handoff with a base version that has a prototype', () => {
+  it('carries no prototype element and writes no page', async () => {
+    const h = harness({})
+    const run = {
+      ...SPEC_RUN,
+      spec: {
+        version: 1,
+        body_md: 'v1',
+        criteria: [],
+        prototype: { html: '<p>PAGE</p>', states: ['default'], kit_gaps: [] },
+      },
+    }
+    await draft({ kind: 'start', run }, h)
+    expect(h.handoffs['spec-1'] ?? '').not.toContain('<prototype')
+    expect(existsSync(join(runDirOf(h.home), 'prototype.html'))).toBe(false)
+  })
+})
