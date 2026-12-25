@@ -17,7 +17,15 @@ describe('keysFor', () => {
     [
       { topic: 'run.event', runId: 'r', taskId: 't' },
       // A spec run's save arrives as a run event: the Spec tab shows each version it saves.
-      [['board'], ['runs', 't'], ['costs', 't'], ['events', 'r'], ['specs', 't']],
+      [
+        ['board'],
+        ['runs', 't'],
+        ['costs', 't'],
+        ['events', 'r'],
+        ['specs', 't'],
+        // save_prototype follows save_spec: the page asked for in between must be asked again.
+        ['prototype'],
+      ],
     ],
     [
       { topic: 'help.updated', taskId: 't' },

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { flushSync } from 'react-dom'
+import { PrototypeSection } from './PrototypeSection'
 import { Button, Empty, Field, Markdown, Radio, RadioGroup, Textarea } from '@zellige/react'
 import { api } from '../api'
 import { isConflict } from '../errors'
@@ -373,6 +374,7 @@ function SingleForm({
 function SpecGate({
   task,
   latest,
+  previous,
   helps,
   onProblem,
   onAnnounce,
@@ -381,6 +383,7 @@ function SpecGate({
 }: {
   task: TaskView
   latest: SpecView
+  previous: SpecView | undefined
   helps: HelpView[]
   onProblem: (text: string) => void
   onAnnounce: (message: string) => void
@@ -477,6 +480,7 @@ function SpecGate({
       <h3 id={headingId}>Spec review</h3>
       <h4>Spec v{latest.version}</h4>
       <Markdown source={latest.body_md} headingLevel={5} />
+      <PrototypeSection spec={latest} previous={previous} level={4} />
       <h4>Lint</h4>
       {latest.lint.approvable ? (
         <p>{lintSummary(latest.lint)}</p>
@@ -695,6 +699,7 @@ export function ApprovalsTab({
               <SpecGate
                 task={task}
                 latest={latest}
+                previous={specs.data?.find((s) => s.version === latest.version - 1)}
                 helps={helps.data ?? []}
                 onProblem={onProblem}
                 onAnnounce={onAnnounce}

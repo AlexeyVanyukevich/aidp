@@ -50,6 +50,13 @@ export interface IdeasView {
   helps: HelpView[]
 }
 
+/** A spec version's prototype page, with the labels of its states and the parts the kit lacks. */
+export interface PrototypeView {
+  html: string
+  states: string[]
+  kit_gaps: string[]
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -234,6 +241,15 @@ export const api = {
   redraft: (id: string, note: string) =>
     request<TaskView>('POST', `/api/tasks/${id}/actions/redraft`, { note }),
   specs: (taskId: string) => request<SpecView[]>('GET', `/api/tasks/${taskId}/specs`),
+  /** A version's prototype, or null when it has none. */
+  specPrototype: async (specId: string): Promise<PrototypeView | null> => {
+    try {
+      return await request<PrototypeView>('GET', `/api/specs/${specId}/prototype`)
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return null
+      throw error
+    }
+  },
   saveSpec: (taskId: string, body_md: string) =>
     request<SpecView>('POST', `/api/tasks/${taskId}/specs`, { body_md }),
   approve: (specId: string, note?: string) =>

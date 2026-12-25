@@ -6,6 +6,7 @@ import { api, ApiError } from '../api'
 import { useAnnouncer } from '../announce'
 import { invalidField, isConflict } from '../errors'
 import { Loaded } from '../Loaded'
+import { PrototypeSection } from './PrototypeSection'
 import type { SpecView, TaskView } from '../types'
 import {
   DRAFT_LOCK,
@@ -626,6 +627,13 @@ function SpecEditor({
             <Markdown source={text} headingLevel={4} />
           )}
         </section>
+      )}
+      {!open && shown && !changed && (
+        <PrototypeSection
+          spec={shown}
+          previous={specs.find((s) => s.version === shown.version - 1)}
+          level={3}
+        />
       )}
       {!open && changed && <p className="muted">Unsaved changes. Lint runs when you save.</p>}
       {!open && shown && !changed && task.state === 'spec_review' && (
