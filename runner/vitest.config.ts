@@ -20,7 +20,19 @@ export default defineConfig({
           ...shared,
           name: 'unit',
           include: ['tests/**/*.test.ts'],
-          exclude: ['tests/integration/scenarios/**'],
+          exclude: ['tests/integration/scenarios/**', 'tests/integration/containers/**'],
+        },
+      },
+      {
+        test: {
+          ...shared,
+          name: 'containers',
+          include: ['tests/integration/containers/**/*.test.ts'],
+          // Builds the images once and removes what the suite labelled; says whether it ran.
+          globalSetup: ['./tests/integration/containers/setup.ts'],
+          // A container and its own Docker daemon take a while to start, above all on Windows.
+          testTimeout: 300_000,
+          hookTimeout: 300_000,
         },
       },
       {
