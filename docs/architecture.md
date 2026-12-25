@@ -36,7 +36,7 @@ stripping before anything else of the repository is built: erasable syntax only 
 cannot strip), no relative imports, and `@board/platform` by the package's own name, which Node
 resolves through its `exports`. The root's `package.json` declares both packages the logic and
 its launcher load, `@board/platform` and charter. Everything it touches outside its files comes in as a `Machine`: charter's core
-(typed there by what is used of it, since the core ships no types, CHR-18), the process host,
+(typed there by what is used of it, so a dataset stubs no more than that), the process host,
 the clock, the signals, the part starts and the HTTP and port checks; its datasets inject them.
 Every program a scenario starts goes through the core: `run` for a step on the terminal, `ask`
 for a question (`pg_isready`), so npm and npx start as the running Node with npm's own script

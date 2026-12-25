@@ -81,9 +81,8 @@ starts a `postgres:16-alpine` container, as on the owner's machines and on Ubunt
 `TEST_DATABASE_URL` names a PostgreSQL server, the helper makes a database there for the run
 instead (`aidp_test_` and 32 hex digits, UTF-8 with the C locale, as the container's sorts) and
 drops it at the end. In CI that server is PostgreSQL 17, preinstalled, on Windows, and PostgreSQL
-16 from Homebrew on macOS: those runners cannot run a Linux container. This departs on purpose
-from charter's rule that the database is started by Testcontainers, and keeps its point, a real
-database (CHR-19).
+16 from Homebrew on macOS: those runners cannot run a Linux container. charter's database-test
+rule allows both, since 3.9.0.
 
 One test does not use the helper. The root suite's `tests/integration/run-db-ready.test.ts`
 starts a `postgres:16-alpine` container of its own, to check `./run`'s readiness command while

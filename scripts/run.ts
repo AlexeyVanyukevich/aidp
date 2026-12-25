@@ -31,9 +31,8 @@ import {
 } from '@board/platform'
 
 /**
- * What `./run` takes from charter's Node core, `charter/core/lib`. Declared here because charter
- * 3.7.0 ships no type declarations for it (CHR-18), and injected, so a dataset can stub `die` to
- * throw and `run`, `ask` and `startOf` to record.
+ * What `./run` takes from charter's Node core, `charter/core/lib`: only what is used of it, and
+ * injected, so a dataset can stub `die` to throw and `run`, `ask` and `startOf` to record.
  */
 export interface Core {
   BOLD: string

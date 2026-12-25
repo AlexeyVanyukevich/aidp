@@ -50,7 +50,7 @@ async function main(part: string): Promise<number> {
     )
   }
   const args = command.args
-  // charter 3.7.0's core has no type declarations (CHR-18): typed here by what is used of it.
+  // Typed by what is used of charter's core.
   const specifier: string = 'charter/core/lib'
   const core: Pick<Core, 'startOf'> = await import(specifier)
   let start

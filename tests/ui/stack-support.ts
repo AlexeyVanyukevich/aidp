@@ -611,7 +611,7 @@ export async function waitForHealth(port: number): Promise<void> {
 
 /** Runs `npm` or `npx` as `./run` starts them: through cmd.exe and their `.cmd` on Windows. */
 export async function runTool(name: 'npm' | 'npx', args: string[], env: NodeJS.ProcessEnv) {
-  // charter 3.7.0's core has no type declarations (CHR-18): typed by what `./run` uses of it.
+  // Typed by what `./run` uses of charter's core.
   const specifier: string = 'charter/core/lib'
   const core: Pick<Core, 'startOf'> = await import(specifier)
   const start = core.startOf(name, args)

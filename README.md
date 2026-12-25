@@ -251,6 +251,6 @@ makes the saved GitHub tokens unreadable.
 
 ## Conventions
 
-This repository follows the shared `charter` package, at `v3.3.0`: `charter.json` records which
+This repository follows the shared `charter` package, at `v3.9.0`: `charter.json` records which
 of its modules each workspace takes, and `CONTRIBUTING.md` holds this repository's own
 conventions. The web app's widgets come from the zellige component kit.
