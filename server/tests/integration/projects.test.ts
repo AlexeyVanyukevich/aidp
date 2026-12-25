@@ -984,3 +984,106 @@ describe('a change of repo_path', () => {
     expect(await stored()).toBe('/repos/moved')
   })
 })
+
+describe('how many runs go at once, and what their containers are given', () => {
+  const post = () => app.inject({ method: 'POST', url: '/api/projects', payload: VALID })
+  const patch = (payload: unknown) =>
+    app.inject({ method: 'PATCH', url: '/api/projects/PAY', payload: payload as object })
+  const stored = async () => (await app.inject({ method: 'GET', url: '/api/projects' })).json()[0]
+  const DEFAULTS = { run_limit: 1, run_image: null, container_env: [] as string[] }
+
+  it('starts a new project at one run, the default image and no names (AC1)', async () => {
+    expect((await post()).json()).toMatchObject(DEFAULTS)
+    expect(await stored()).toMatchObject(DEFAULTS)
+  })
+
+  it.each<[unknown, number]>([
+    [1, 200],
+    [10, 200],
+    [0, 400],
+    [11, 400],
+    [1.5, 400],
+    ['2', 400],
+    [null, 400],
+  ])('PATCH run_limit %j answers %i (AC1)', async (value, status) => {
+    await post()
+    const response = await patch({ run_limit: value })
+    expect(response.statusCode).toBe(status)
+    if (status === 200) {
+      expect(response.json().run_limit).toBe(value)
+      expect((await stored()).run_limit).toBe(value)
+    } else {
+      expect(response.json().error).toBe('validation_error')
+      expect(JSON.stringify(response.json())).toContain('run_limit')
+      expect((await stored()).run_limit).toBe(1)
+    }
+  })
+
+  it.each<[string | null]>([['ghcr.io/acme/board-run:2'], [null]])(
+    'stores the image %j (AC2)',
+    async (image) => {
+      await post()
+      expect((await patch({ run_image: 'acme/first' })).statusCode).toBe(200)
+      const response = await patch({ run_image: image })
+      expect(response.statusCode).toBe(200)
+      expect((await stored()).run_image).toBe(image)
+    },
+  )
+
+  it.each(['-v', 'a b', ''])('refuses the image %j', async (image) => {
+    await post()
+    const response = await patch({ run_image: image })
+    expect(response.statusCode).toBe(400)
+    expect(JSON.stringify(response.json())).toContain('run_image')
+  })
+
+  it('stores the names alone, once each (AC2)', async () => {
+    await post()
+    const response = await patch({ container_env: ['NPM_TOKEN', '_x1', 'NPM_TOKEN'] })
+    expect(response.statusCode).toBe(200)
+    expect((await stored()).container_env).toEqual(['NPM_TOKEN', '_x1'])
+  })
+
+  it.each([
+    'a b',
+    '1X',
+    'runner_key',
+    'SECRETS_KEY',
+    'DATABASE_URL',
+    'PORT',
+    'BOARD_X',
+    'claude_code_oauth_token',
+    'ANTHROPIC_API_KEY',
+    'GH_TOKEN',
+    'github_token',
+    'GH_ENTERPRISE_TOKEN',
+    'GITHUB_ENTERPRISE_TOKEN',
+    'Path',
+    'HOME',
+    'CLAUDE_CONFIG_DIR',
+    'NODE_OPTIONS',
+    'GIT_CONFIG_COUNT',
+    'DOCKER_HOST',
+  ])('refuses the name %j and names it (AC2)', async (name) => {
+    await post()
+    const response = await patch({ container_env: ['NPM_TOKEN', name] })
+    expect(response.statusCode).toBe(400)
+    expect(response.json()).toMatchObject({
+      error: 'validation_error',
+      details: { field: 'container_env', name },
+    })
+    expect((await stored()).container_env).toEqual([])
+  })
+
+  it('refuses a 51st name and names it (AC2)', async () => {
+    await post()
+    const names = Array.from({ length: 51 }, (_, index) => `NAME_${index}`)
+    const response = await patch({ container_env: names })
+    expect(response.statusCode).toBe(400)
+    expect(response.json()).toMatchObject({
+      error: 'validation_error',
+      details: { field: 'container_env', name: 'NAME_50' },
+    })
+    expect((await stored()).container_env).toEqual([])
+  })
+})

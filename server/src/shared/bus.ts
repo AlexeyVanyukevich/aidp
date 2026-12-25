@@ -57,6 +57,31 @@ export async function publishSlotChange(
     if (row.task_id !== null) await publish(trx, { topic: 'task.updated', taskId: row.task_id })
 }
 
+/**
+ * A project's `run_limit` changed, in the caller's transaction: every task of it with a queued
+ * spec or delivery run gets `task.updated`, and waiting claims wake to take one the new limit
+ * admits.
+ */
+export async function publishRunLimitChange(
+  trx: Transaction<Database>,
+  projectId: string,
+): Promise<void> {
+  const waiting = await trx
+    .selectFrom('runs')
+    .innerJoin('tasks', 'tasks.id', 'runs.task_id')
+    .select(['runs.id', 'runs.task_id'])
+    .where('tasks.project_id', '=', projectId)
+    .where('runs.status', '=', 'queued')
+    .where('runs.queued_at', 'is not', null)
+    .where('runs.kind', 'in', ['spec', 'delivery'])
+    .execute()
+  const first = waiting[0]
+  if (first === undefined) return
+  await publish(trx, { topic: 'run.queued', runId: first.id })
+  for (const taskId of new Set(waiting.map((row) => row.task_id)))
+    if (taskId !== null) await publish(trx, { topic: 'task.updated', taskId })
+}
+
 /** Tells a project's Ideas page that something on it changed; delivered at commit like any notice. */
 export async function publishIdeasUpdated(
   db: Kysely<Database> | Transaction<Database>,

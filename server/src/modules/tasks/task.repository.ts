@@ -57,7 +57,7 @@ export interface TaskView {
    * The task whose run, in this project, holds back this task's queued spec or delivery run: the
    * one that has run longest when several could be named. Null when nothing waits.
    */
-  waiting_for: { key: string } | null
+  waiting_for: WaitingFor | null
 }
 
 export interface RephraseView {
@@ -150,8 +150,67 @@ async function latestRephrase(
   }
 }
 
+/** The tasks a queued run waits for, and whether any one of their runs ending lets it go. */
+export interface WaitingFor {
+  keys: string[]
+  one_frees: boolean
+}
+
+/**
+ * Which of the running runs, longest-running first, hold back a queued run of the mode given: the
+ * claim's two rules, the limit and at most one run that is not isolated. Null when neither does.
+ */
+function holders<T extends { isolated: boolean | null }>(
+  running: readonly T[],
+  limit: number,
+  isolated: boolean,
+): { named: T[]; oneFrees: boolean } | null {
+  const claimable = (others: readonly T[]) =>
+    others.length < limit && (isolated || others.every((other) => other.isolated === true))
+  if (claimable(running)) return null
+  const plain = isolated ? undefined : running.find((other) => other.isolated !== true)
+  const named =
+    running.length < limit || (running.length === limit && plain !== undefined)
+      ? [plain as T]
+      : [...running]
+  return {
+    named,
+    oneFrees: named.every((one) => claimable(running.filter((other) => other !== one))),
+  }
+}
+
 export class TaskRepository {
   constructor(private readonly db: Kysely<Database>) {}
+
+  /** What holds back a queued spec or delivery run by the claim's rules; null when nothing does. */
+  private async waitingFor(runId: string, projectId: string): Promise<WaitingFor | null> {
+    const project = await this.db
+      .selectFrom('projects')
+      .select(['key', 'run_limit'])
+      .where('id', '=', projectId)
+      .executeTakeFirstOrThrow()
+    const queued = await this.db
+      .selectFrom('runs')
+      .select(['kind', 'isolated', 'queued_at'])
+      .where('id', '=', runId)
+      .executeTakeFirstOrThrow()
+    if (queued.queued_at === null || (queued.kind !== 'spec' && queued.kind !== 'delivery'))
+      return null
+    const running = await this.db
+      .selectFrom('runs')
+      .innerJoin('tasks', 'tasks.id', 'runs.task_id')
+      .select(['tasks.number', 'runs.isolated'])
+      .where('tasks.project_id', '=', projectId)
+      .where('runs.status', '=', 'running')
+      .where('runs.kind', 'in', ['spec', 'delivery'])
+      .orderBy('runs.started_at')
+      .orderBy('runs.created_at')
+      .execute()
+    const isolated = queued.isolated ?? project.run_limit > 1
+    const held = holders(running, project.run_limit, isolated)
+    if (held === null) return null
+    return { keys: held.named.map((r) => `${project.key}-${r.number}`), one_frees: held.oneFrees }
+  }
 
   async get(id: string): Promise<TaskView | undefined> {
     const row = await this.db
@@ -211,20 +270,7 @@ export class TaskRepository {
       .limit(1)
       .executeTakeFirst()
     const title = await latestTitleRun(this.db, id)
-    const blocker =
-      run?.status === 'queued'
-        ? await this.db
-            .selectFrom('runs')
-            .innerJoin('tasks', 'tasks.id', 'runs.task_id')
-            .select(['tasks.number'])
-            .where('tasks.project_id', '=', row.project_id)
-            .where('runs.status', '=', 'running')
-            .where('runs.kind', 'in', ['spec', 'delivery'])
-            .orderBy('runs.started_at')
-            .orderBy('runs.created_at')
-            .limit(1)
-            .executeTakeFirst()
-        : undefined
+    const waiting = run?.status === 'queued' ? await this.waitingFor(run.id, row.project_id) : null
     const kept = row.state === 'failed' ? await planToKeepFor(this.db, id) : undefined
     return {
       id: row.id,
@@ -258,7 +304,7 @@ export class TaskRepository {
       title_suggestion: readTitleSuggestion(title),
       rephrase: await latestRephrase(this.db, id, row.description_md),
       has_pull_request: delivery?.pr_number != null,
-      waiting_for: blocker === undefined ? null : { key: `${row.project_key}-${blocker.number}` },
+      waiting_for: waiting,
     }
   }
 

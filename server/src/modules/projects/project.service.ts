@@ -14,6 +14,7 @@ import {
   type ProjectRepository,
   type ProjectView,
   type ProjectWithLinks,
+  type RunSettings,
   type TestCommandView,
 } from './project.repository.js'
 import type { BatchSuggest } from '../../shared/vocabulary.js'
@@ -26,6 +27,10 @@ import {
   storedForm,
   type PathRules,
 } from './repo-path.js'
+
+/** What registration does not take: the board sets it, or a later PATCH does. */
+type Unregistered =
+  'id' | 'setup_command' | 'batch_suggest' | 'repo_path' | 'repo_kept' | keyof RunSettings
 
 /** What saving a project's GitHub token needs. */
 export interface TokenDeps {
@@ -191,10 +196,7 @@ export class ProjectService {
    * exist would otherwise surface as a failed run, after tokens were spent finding out.
    */
   async create(
-    body: Omit<
-      ProjectView,
-      'id' | 'setup_command' | 'batch_suggest' | 'repo_path' | 'repo_kept'
-    > & {
+    body: Omit<ProjectView, Unregistered> & {
       repo_path?: string | undefined
       setup_command?: string | null
     },
@@ -236,7 +238,7 @@ export class ProjectService {
 
   /** A project whose clone the board keeps: made (or reused) first, the setup command checked in it. */
   private async createKept(
-    body: Omit<ProjectView, 'id' | 'setup_command' | 'batch_suggest' | 'repo_path' | 'repo_kept'>,
+    body: Omit<ProjectView, Unregistered>,
     setupCommand: string | null,
     ownerId: string,
   ): Promise<ProjectView> {
@@ -327,6 +329,9 @@ export class ProjectService {
       setup_command?: string | null | undefined
       batch_suggest?: BatchSuggest | undefined
       repo_path?: string | null | undefined
+      run_limit?: number | undefined
+      run_image?: string | null | undefined
+      container_env?: string[] | undefined
     },
   ): Promise<ProjectView> {
     const raw = body.repo_path
@@ -378,12 +383,25 @@ export class ProjectService {
     return result
   }
 
-  /** The setup command and batch-suggest changes of a PATCH, the command checked where `project` is. */
+  /** Every change of a PATCH but the path, the setup command checked where `project` is. */
   private async otherChanges(
-    body: { setup_command?: string | null | undefined; batch_suggest?: BatchSuggest | undefined },
+    body: {
+      setup_command?: string | null | undefined
+      batch_suggest?: BatchSuggest | undefined
+      run_limit?: number | undefined
+      run_image?: string | null | undefined
+      container_env?: string[] | undefined
+    },
     project: ProjectView,
-  ): Promise<{ setup_command?: string | null; batch_suggest?: BatchSuggest }> {
-    const changes: { setup_command?: string | null; batch_suggest?: BatchSuggest } = {}
+  ): Promise<RunSettings & { setup_command?: string | null; batch_suggest?: BatchSuggest }> {
+    const changes: RunSettings & {
+      setup_command?: string | null
+      batch_suggest?: BatchSuggest
+    } = {}
+    if (body.container_env !== undefined)
+      changes.container_env = checkContainerEnv(body.container_env)
+    if (body.run_limit !== undefined) changes.run_limit = body.run_limit
+    if (body.run_image !== undefined) changes.run_image = body.run_image
     if (body.setup_command !== undefined) {
       const setupCommand = blankToNull(body.setup_command)
       if (setupCommand !== null) await this.checkSetupCommand(setupCommand, project)
@@ -649,4 +667,37 @@ function refusal(failure: KeeperFailure, field: string): ValidationError {
         output: failure.output,
       })
   }
+}
+
+const MAX_NAMES = 50
+
+const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
+
+/**
+ * Names no container is given from the runner's environment, compared ignoring case: the board's
+ * and Claude's keys, any GitHub token, and what would break the container if the value of the
+ * runner's machine replaced the image's.
+ */
+const REFUSED = [
+  /^(RUNNER_KEY|SECRETS_KEY|DATABASE_URL|PORT|CLAUDE_CODE_OAUTH_TOKEN)$/i,
+  /^(BOARD_|ANTHROPIC_)/i,
+  /^(GH|GITHUB)(_ENTERPRISE)?_TOKEN$/i,
+  /^(PATH|HOME|CLAUDE_CONFIG_DIR|NODE_OPTIONS)$/i,
+  /^(GIT_CONFIG_|DOCKER_)/i,
+]
+
+/** The names to store, each once; a refusal names the name. */
+function checkContainerEnv(names: readonly string[]): string[] {
+  const refuse = (message: string, name: string): never => {
+    throw new ValidationError(message, { field: 'container_env', name })
+  }
+  const unique = [...new Set(names)]
+  const over = unique[MAX_NAMES]
+  if (over !== undefined) refuse(`At most ${MAX_NAMES} names; ${over} is one too many`, over)
+  for (const name of unique) {
+    if (!NAME.test(name)) refuse(`${name} is not a variable name`, name)
+    if (REFUSED.some((rule) => rule.test(name)))
+      refuse(`${name} is never given to a container`, name)
+  }
+  return unique
 }
