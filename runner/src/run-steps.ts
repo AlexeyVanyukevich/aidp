@@ -8,6 +8,8 @@ import type { Checkpoint, PhaseName as AnyPhaseName, Stage, Work } from './contr
 type PhaseName = Exclude<AnyPhaseName, 'help'>
 import type { RunnerConfig } from './config.js'
 import { GitError, type Git } from './git.js'
+import { IsolationError } from './container/engine.js'
+import type { RunContainer } from './container/run-container.js'
 import { rolloverNote } from './context-ceiling.js'
 import { prepareLinked, removeLinked, restoreLinked } from './linked.js'
 import { CODE_CHECK_COMMAND, CODE_CHECK_OUTPUT, StartFailure } from './phases/process.js'
@@ -94,6 +96,8 @@ export interface RunDeps {
   phases: Phases
   /** Runs a project command; the real one when absent. */
   runTests?: typeof runTestCommand
+  /** An isolated run's container, where its processes and commands run. */
+  box?: RunContainer
   config: RunnerConfig
   /** The runner's code fingerprint at its start, and the source of its current one. */
   runnerCode: string
@@ -248,6 +252,7 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
     ...(deps.shutdown === undefined ? {} : { shutdown: deps.shutdown }),
     ...(deps.pauseRequested === undefined ? {} : { pauseRequested: deps.pauseRequested }),
     contextCeiling: deps.config.contextCeilingTokens,
+    ...(deps.box === undefined ? {} : { box: deps.box }),
     timing: {
       pauseGraceMs: deps.config.pauseGraceMs,
       stopGraceMs: deps.config.stopGraceMs,
@@ -402,6 +407,7 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
     const result = await (deps.runTests ?? runTestCommand)(command, io.worktree, {
       timeoutMs: deps.config.testTimeoutMs,
       ...(deps.shutdown === undefined ? {} : { signal: deps.shutdown }),
+      ...(deps.box === undefined ? {} : { box: deps.box }),
     })
     if (recorded) growIgnored(io.runDir, newPaths(before, await deps.git.ignoredPaths(io.worktree)))
     // A command the daemon's stop ended, or that ended while it stopped, is never judged: the
@@ -439,9 +445,26 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
       await beforeBlock?.()
       await block('step_failed', { command, output: result.output.slice(-4_096) })
     }
+    deps.box?.setupDone()
     // The commit setup ran on, so a later rebase of the branch is known to make setup owed.
     if (base !== undefined)
       writeMark(io.runDir, 'setup', await deps.git.mergeBase(io.worktree, base))
+  }
+
+  /**
+   * A resumed isolated run whose container was made again has nothing setup installed in the old
+   * one: setup runs again before any process (R24). `after` records what it wrote.
+   */
+  const setupInContainer = async (
+    command: string | null,
+    base: string,
+    after: () => Promise<void>,
+  ): Promise<void> => {
+    if (deps.box === undefined || command === null) return
+    await deps.box.ensure()
+    if (!deps.box.setupOwed()) return
+    await runSetup(command, after, base)
+    await after()
   }
 
   /**
@@ -943,7 +966,9 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
           reason:
             error instanceof GitError
               ? `A git step failed: ${error.command}`
-              : `Claude Code could not be started: ${error.command}`,
+              : error instanceof IsolationError
+                ? 'The run could not be isolated'
+                : `Claude Code could not be started: ${error.command}`,
           detail: { command: error.command, output: error.output },
         }).catch(() => undefined)
         await block('step_failed', { command: error.command, output: error.output }).catch(
@@ -1002,6 +1027,8 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
         })
         throw error
       }
+      // The container holds the clone's mount: it goes first.
+      await deps.box?.remove()
       await removeWorktree('run_end', where.repo, io.worktree)
       await removeLinked(deps.git, linkedDir, io.runDir, removals, 'run_end').catch(() => undefined)
     }
@@ -1016,6 +1043,7 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
     execSetup,
     runSetup,
     setupOwed,
+    setupInContainer,
     undoUncommitted,
     undoVerifierFiles,
     runnerEvent,

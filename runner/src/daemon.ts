@@ -2,6 +2,8 @@ import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path'
 import { BoardApi } from './api.js'
 import { IsolatedGit, type Mirrored } from './clone.js'
+import { dockerEngine, type ContainerEngine } from './container/engine.js'
+import { removeContainer, RunContainer, sweepContainers } from './container/run-container.js'
 import { ConfigurationError, loadRunnerConfig, type RunnerConfig } from './config.js'
 import type { RunKind, Work } from './contract.js'
 import { carryOut, cleanUp, type Outcome, type Phases } from './delivery.js'
@@ -57,6 +59,7 @@ const PHASES: Phases = {
 export class Daemon {
   private readonly api: BoardApi
   private readonly git: Git
+  private readonly engine: ContainerEngine
   private readonly fingerprint: () => string
   private readonly startCode: string
   private readonly handoffPath: string
@@ -87,6 +90,8 @@ export class Daemon {
     private readonly overrides: Partial<{
       api: BoardApi
       git: Git
+      /** The container engine of isolated runs; the `docker` command unless given. */
+      engine: ContainerEngine
       /** git's credential for github.com: real git unless a test injects a lookup. */
       credential: CredentialLookup
       /** Where `BOARD_GITHUB_TOKEN` is read: the daemon's own environment unless given. */
@@ -104,6 +109,7 @@ export class Daemon {
       handoffPath: string
     }> = {},
   ) {
+    this.engine = overrides.engine ?? dockerEngine()
     this.fingerprint = overrides.fingerprint ?? runnerCode
     this.startCode = this.fingerprint()
     this.handoffPath = overrides.handoffPath ?? join(config.home, 'handoff.json')
@@ -197,6 +203,8 @@ export class Daemon {
   /** Never handed on: a cleanup runs no hook, so the old code carries it out. */
   private async cleanUp(work: Extract<Work, { kind: 'cleanup' }>): Promise<void> {
     const { id, repo_path, isolated, project_key } = work.run
+    // The container holds the clone's mount: it goes first.
+    if (isolated === true) await removeContainer(this.engine, this.config.home, id)
     await cleanUp(work, {
       git:
         isolated === true && project_key !== undefined
@@ -219,6 +227,41 @@ export class Daemon {
       project,
       links: [...links, ...readLinked(paths.runDir)],
     })
+  }
+
+  /** An isolated run's container, made when the run first needs it. */
+  private container(work: Extract<Work, { kind: 'start' | 'resume' }>): RunContainer | undefined {
+    const { run } = work
+    if (!run.isolation) return undefined
+    const paths = runPaths(this.config.home, run.id)
+    const { getuid, getgid } = process
+    return new RunContainer({
+      engine: this.engine,
+      home: this.config.home,
+      runId: run.id,
+      worktree: paths.worktree,
+      runDir: paths.runDir,
+      linked: () => readLinked(paths.runDir),
+      isolation: run.isolation,
+      boardUrl: this.config.boardUrl,
+      env: this.overrides.env ?? process.env,
+      identity: () =>
+        this.identityOf([run.project.repo_path, join(this.config.home, 'repos', run.project.key)]),
+      // On Linux what the container writes into its mounts is the runner's own user's.
+      ...(process.platform === 'linux' && getuid !== undefined && getgid !== undefined
+        ? { user: { uid: getuid(), gid: getgid() } }
+        : {}),
+    })
+  }
+
+  /** The author git resolves in the first of `dirs` there is; the machine's own when none. */
+  private async identityOf(dirs: string[]): Promise<{ name: string; email: string }> {
+    const dir = dirs.find((candidate) => existsSync(candidate))
+    const read = async (key: string) =>
+      (
+        await realExec('git', [...(dir === undefined ? [] : ['-C', dir]), 'config', '--get', key])
+      ).stdout.trim()
+    return { name: await read('user.name'), email: await read('user.email') }
   }
 
   /** `movedCode`, remembered: the first loop to see it stops both from claiming. */
@@ -402,6 +445,7 @@ export class Daemon {
     const git = work.run.isolation
       ? this.isolatedGit(runId, work.run.project, work.run.links ?? [])
       : this.git
+    const box = this.container(work)
     let token = ''
     // Only the main lane's runs hold the Mac awake; title and rephrase runs do not.
     const release =
@@ -412,6 +456,7 @@ export class Daemon {
       const deps = {
         api: this.api,
         git,
+        ...(box === undefined ? {} : { box }),
         sink: new EventSink(
           this.api,
           join(this.config.home, 'runs', runId, 'events.ndjson'),
@@ -429,8 +474,8 @@ export class Daemon {
           }),
         checkCommand:
           this.overrides.checkCommand ??
-          ((command, worktree, env) =>
-            checkTestCommand(command, worktree, env, this.config.projectShell ?? 'sh')),
+          ((command, worktree, env, _shell, contained) =>
+            checkTestCommand(command, worktree, env, this.config.projectShell ?? 'sh', contained)),
         config: this.config,
         runnerCode: this.startCode,
         currentCode: this.fingerprint,
@@ -456,6 +501,8 @@ export class Daemon {
             checkCommand: deps.checkCommand,
           })
     } finally {
+      // A paused or blocked run keeps its container, stopped; a removed one is left alone.
+      await box?.stop()
       // Whatever the carry came to, an isolated run's commits are in its mirror now.
       if (work.run.isolation)
         await git
@@ -479,6 +526,8 @@ export class Daemon {
    */
   async loop(stop: AbortSignal): Promise<void> {
     const taken = this.readHandoff()
+    // A daemon that died left these running: only the runs taken over are carried on.
+    await sweepContainers(this.engine, this.config.home, new Set(taken.map((work) => work.run.id)))
     this.titleLane = this.titleLoop(stop)
     this.helpLane = this.helpLoop(stop)
     await this.mainLoop(stop, taken)

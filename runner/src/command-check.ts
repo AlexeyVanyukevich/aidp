@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import type { RunContainer } from './container/run-container.js'
 
 /** What the static check found: the command cannot exist in the worktree. */
 export interface MissingCommand {
@@ -13,6 +14,8 @@ export type CheckTestCommand = (
   env: NodeJS.ProcessEnv,
   /** The shell project commands run in: `sh`, or Git for Windows' bash on Windows. */
   shell?: string,
+  /** An isolated run's container, where its commands run. */
+  box?: RunContainer,
 ) => Promise<MissingCommand | null>
 
 const RESERVED = new Set([
@@ -56,9 +59,22 @@ function resolves(
   cwd: string,
   env: NodeJS.ProcessEnv,
   shell: string,
+  box?: RunContainer,
 ): Promise<boolean> {
+  const script = ['-c', 'command -v -- "$1"', 'sh', word]
+  if (box !== undefined)
+    return box.spawn(['sh', ...script], box.commandEnv()).then(
+      (child) =>
+        new Promise<boolean>((resolve) => {
+          child.stdin.end()
+          child.stdout.resume()
+          child.stderr.resume()
+          child.on('error', () => resolve(true))
+          child.on('close', (code) => resolve(code === 0))
+        }),
+    )
   return new Promise((resolve) => {
-    const child = spawn(shell, ['-c', 'command -v -- "$1"', 'sh', word], {
+    const child = spawn(shell, script, {
       cwd,
       env,
       stdio: 'ignore',
@@ -113,10 +129,11 @@ export async function missingProgram(
   worktree: string,
   env: NodeJS.ProcessEnv,
   shell: string,
+  box?: RunContainer,
 ): Promise<string | null> {
   const word = programWord(command)
   if (word === null || word.includes('/')) return null
-  return (await resolves(word, worktree, env, shell)) ? null : word
+  return (await resolves(word, worktree, env, shell, box)) ? null : word
 }
 
 /**
@@ -124,11 +141,17 @@ export async function missingProgram(
  * first word must resolve with `command -v`, and an `npm test` or `npm run <name>` must name a
  * script of the worktree's package.json. A command whose shape the check cannot read passes.
  */
-export const checkTestCommand: CheckTestCommand = async (command, worktree, env, shell = 'sh') => {
+export const checkTestCommand: CheckTestCommand = async (
+  command,
+  worktree,
+  env,
+  shell = 'sh',
+  box,
+) => {
   const words = command.trim().split(/\s+/)
   const word = programWord(command)
   if (word === null) return null
-  if (!(await resolves(word, worktree, env, shell)))
+  if (!(await resolves(word, worktree, env, shell, box)))
     return { message: `No command \`${word}\` resolves in the worktree.` }
   if (word !== 'npm') return null
   if (words.some((w) => QUOTING.test(w))) return null

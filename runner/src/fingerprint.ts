@@ -30,7 +30,8 @@ export function runnerCode(dir: string = RUNNER_DIR): string {
     join(basename(root), file),
   )
   const platform = tsFiles(checkout, join(checkout, 'platform', 'src'))
-  const files = [...runner, ...platform].sort()
+  // "/" on every platform, before the sort: a run's container hashes the same files on Linux.
+  const files = [...runner, ...platform].map((file) => file.replaceAll('\\', '/')).sort()
   const hash = createHash('sha256')
   for (const file of files) {
     hash.update(file)

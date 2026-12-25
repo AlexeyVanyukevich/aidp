@@ -37,6 +37,7 @@ import {
   clearUntested,
   isApprovedList,
   prepareRunDir,
+  prepareContainerRunDir,
   readAllowed,
   readApproved,
   readExcluded,
@@ -70,6 +71,7 @@ import {
 import { ApiError } from './api.js'
 import { childEnv } from './child-env.js'
 import { missingProgram, type CheckTestCommand } from './command-check.js'
+import { DEFAULT_IMAGE } from './container/image.js'
 import {
   REMINDER_TEXT,
   stoppedBuildBlock,
@@ -326,6 +328,7 @@ export async function carryOut(
       timeoutMs: deps.config.testTimeoutMs,
       ...(passedAt === '' ? {} : { env: { BOARD_TESTS_PASSED_AT: passedAt } }),
       ...(deps.shutdown === undefined ? {} : { signal: deps.shutdown }),
+      ...(deps.box === undefined ? {} : { box: deps.box }),
     })
     if (classifyTestRun(result) === 'passed') writeFileSync(passedFile, head)
     if (ignoredBefore !== null)
@@ -821,7 +824,8 @@ export async function carryOut(
         'the claim’s approved_migrations is not a list of { path, content } entries; the board and the runner are out of step',
       )
     approvedClaim = claimed
-    prepareRunDir(runDir)
+    if (deps.box === undefined) prepareRunDir(runDir)
+    else prepareContainerRunDir(runDir)
     // A kept clone whose folder is gone is made again before the first git step on it.
     await deps.git.ensureClone(project)
     writeBaseBranch(runDir, project.base_branch)
@@ -873,7 +877,12 @@ export async function carryOut(
             output: `A rebase of ${branch} is in progress in ${worktree}. Abort it with \`git rebase --abort\`, then Resume.`,
           })
       }
-      if (!refreshAtPlan) await steps.restoreLinkedCheckouts()
+      if (!refreshAtPlan) {
+        await steps.restoreLinkedCheckouts()
+        // The builder's unfinished edits are still here: only what setup adds is the runner's.
+        const before = deps.box === undefined ? [] : await uncommitted()
+        await steps.setupInContainer(earlySetup, project.base_branch, () => excludeMade(before))
+      }
     }
 
     if (kept !== null) state.planId = kept.artifact_id
@@ -917,17 +926,27 @@ export async function carryOut(
               worktree,
               childEnv(process.env),
               deps.config.projectShell ?? 'sh',
+              deps.box,
             )
             if (lacking !== null)
               await steps.block('step_failed', {
                 command,
-                output: `No command \`${lacking}\` resolves on the runner's machine: install it, then Resume.`,
+                output:
+                  deps.box === undefined
+                    ? `No command \`${lacking}\` resolves on the runner's machine: install it, then Resume.`
+                    : `The run’s container has no command \`${lacking}\`: its image lacks it. Set the project’s image, in its settings, to one built FROM ${DEFAULT_IMAGE} that has it, then Resume.`,
               })
           }
           // A command that cannot exist is no failure of the code: no Plan, no Build.
           const missing = startRun
             ? null
-            : await deps.checkCommand(project.test_command, worktree, childEnv(process.env))
+            : await deps.checkCommand(
+                project.test_command,
+                worktree,
+                childEnv(process.env),
+                deps.config.projectShell,
+                deps.box,
+              )
           if (missing !== null)
             await steps.block('cannot_run', {
               missing: 'command',
