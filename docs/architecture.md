@@ -958,7 +958,7 @@ A title run has a claim lane of its own. `POST /api/runner/claim` takes an optio
 which defaults to `spec` and `delivery`, so a title run goes only to a claim that names it; the
 daemon's main loop claims `spec` and `delivery`, and a second loop claims `title` and
 `rephrase` only, so a title or rephrase run starts while another task's run is in progress. A queued title run whose card has left
-Backlog and Spec review is cancelled at claim. Cleanup rows go to the lane of their run's kind.
+Backlog and Spec review is cancelled at claim. A cleanup row goes to the loop that claims its run's kind.
 Once either loop sees the runner's code move, neither sends a new claim request; the daemon waits
 for each open claim request (at most the claim wait), hands on a main-loop start or resume,
 carries out a cleanup, and ends a title claim failed with "the runner stopped" (a title claim is
@@ -3843,8 +3843,8 @@ other checkout or task worktree. The daemon computes it once at start and gives 
   daemon whose code moved claims nothing, logs a
   `board-cli: ` line, and exits with status 75. A daemon whose code has not moved never exits for
   this reason.
-- **The handoff.** Right after a claim returns a start or a resume, a lane makes the same
-  check. When the code has moved the lane carries nothing out: it adds the claim to a list. The
+- **The handoff.** Right after a claim returns a start or a resume, the main loop makes the same
+  check. When the code has moved it carries nothing out: it adds the claim to a list. The
   daemon waits for every run in hand and the title lane, heartbeating every listed claim meanwhile
   and once more at the end, so the sweeper does not lose them. It then writes
   `<BOARD_HOME>/handoff.json` (one write to a temporary name, then a rename), a list holding each
