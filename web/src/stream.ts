@@ -52,6 +52,8 @@ export function keysFor(message: BoardMessage): QueryKey[] {
     ['costs', message.taskId],
     ['events', message.runId],
     ['specs', message.taskId],
+    // save_prototype follows save_spec: the page asked for in between must be asked again.
+    ['prototype'],
   ]
 }
 
