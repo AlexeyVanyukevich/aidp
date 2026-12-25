@@ -19,10 +19,16 @@ const received: { path: string; host: string; token: string; body: string }[] = 
 let board: Server
 let boardUrl: string
 
+/** Every event the runner sent the board. */
+const sent: { type: string; payload?: Record<string, unknown> }[] = []
+
 const api = {
   issueToken: async () => 'phase-token',
   retire: async () => undefined,
-  sendEvents: async (_: string, batch: unknown[]) => batch.length,
+  sendEvents: async (_: string, batch: typeof sent) => {
+    sent.push(...batch)
+    return batch.length
+  },
 } as unknown as BoardApi
 
 describe.skipIf(suite === null)('a phase and a test command in a container', () => {
@@ -117,6 +123,34 @@ describe.skipIf(suite === null)('a phase and a test command in a container', () 
       "import('/board/runner/src/fingerprint.ts').then((m) => console.log(m.runnerCode()))",
     )
     expect(inside).toBe(runnerCode())
+  })
+
+  it('records the clone’s path on this machine, never the container’s (AC24)', async () => {
+    const run = suiteRun({ boardUrl })
+    sent.length = 0
+    const result = await runPhase(
+      {
+        runId: run.id,
+        phase: 'spec',
+        attempt: 1,
+        handoff: '[]',
+        worktree: run.worktree,
+        runDir: run.runDir,
+        budgetUsd: null,
+      },
+      {
+        api,
+        sink: new EventSink(api, join(run.runDir, 'events.ndjson'), () => 'phase-token'),
+        claudeBin: 'claude',
+        boardUrl,
+        runnerCode: runnerCode(),
+        allowUntested: false,
+        box: run.box,
+      },
+    )
+    expect(result.ok, result.summary).toBe(true)
+    const started = sent.filter((event) => event.type === 'phase_start')
+    expect(started.map((event) => event.payload?.worktree_path)).toEqual([run.worktree])
   })
 
   it('gives a test command the listed names and a temporary home, not the token (AC20)', async () => {

@@ -3,7 +3,12 @@ import { join } from 'node:path'
 import { BoardApi } from './api.js'
 import { IsolatedGit, type Mirrored } from './clone.js'
 import { dockerEngine, type ContainerEngine } from './container/engine.js'
-import { removeContainer, RunContainer, sweepContainers } from './container/run-container.js'
+import {
+  hostIdentity,
+  removeContainer,
+  RunContainer,
+  sweepContainers,
+} from './container/run-container.js'
 import { ConfigurationError, loadRunnerConfig, type RunnerConfig } from './config.js'
 import type { RunKind, Work } from './contract.js'
 import { carryOut, cleanUp, type Outcome, type Phases } from './delivery.js'
@@ -257,22 +262,12 @@ export class Daemon {
       boardUrl: this.config.boardUrl,
       env: this.containerSource(run.isolation.container_env),
       identity: () =>
-        this.identityOf([run.project.repo_path, join(this.config.home, 'repos', run.project.key)]),
+        hostIdentity([run.project.repo_path, join(this.config.home, 'repos', run.project.key)]),
       // On Linux what the container writes into its mounts is the runner's own user's.
       ...(process.platform === 'linux' && getuid !== undefined && getgid !== undefined
         ? { user: { uid: getuid(), gid: getgid() } }
         : {}),
     })
-  }
-
-  /** The author git resolves in the first of `dirs` there is; the machine's own when none. */
-  private async identityOf(dirs: string[]): Promise<{ name: string; email: string }> {
-    const dir = dirs.find((candidate) => existsSync(candidate))
-    const read = async (key: string) =>
-      (
-        await realExec('git', [...(dir === undefined ? [] : ['-C', dir]), 'config', '--get', key])
-      ).stdout.trim()
-    return { name: await read('user.name'), email: await read('user.email') }
   }
 
   /** `movedCode`, remembered: the first loop to see it stops both from claiming. */

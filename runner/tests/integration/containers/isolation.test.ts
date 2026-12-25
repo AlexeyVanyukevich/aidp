@@ -1,9 +1,9 @@
-import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
+import { hostIdentity } from '../../../src/container/run-container.js'
 import { cleanUp, docker, git, inBox, suite, suiteRun } from './fixtures.js'
 
 /** Whether anything on this machine's loopback takes a connection to `port`. */
@@ -64,15 +64,17 @@ describe.skipIf(suite === null)('what keeps two runs apart', () => {
       '[user]\n\tname = The Owner\n\temail = owner@host.example\n[credential]\n\thelper = store\n',
     )
     const before = readFileSync(config, 'utf8')
-    const host = (key: string) =>
-      execFileSync('git', ['config', '--get', key], {
-        env: { ...process.env, GIT_CONFIG_GLOBAL: config },
-        cwd: dir,
-        encoding: 'utf8',
-      }).trim()
+    const global = process.env.GIT_CONFIG_GLOBAL
+    // The runner's own git now reads this file, as it reads the owner's.
+    process.env.GIT_CONFIG_GLOBAL = config
     try {
       const run = suiteRun({
-        identity: () => Promise.resolve({ name: host('user.name'), email: host('user.email') }),
+        identity: () => hostIdentity([dir]),
+        env: {
+          BOARD_CLAUDE_TOKEN: 'suite-token',
+          GH_TOKEN: 'host-gh',
+          GITHUB_TOKEN: 'host-github',
+        },
       })
       const committed = await inBox(run.box, 'git commit -q --allow-empty -m two')
       expect(committed).toEqual({ code: 0, output: '' })
@@ -82,12 +84,21 @@ describe.skipIf(suite === null)('what keeps two runs apart', () => {
       const read = await inBox(
         run.box,
         'git ls-remote --get-url ssh://git@github.com/x/y.git; git config --get-all credential.helper; env | grep -ci "GH_TOKEN\\|GITHUB_TOKEN"; ls ~/.ssh ~/.git-credentials 2>/dev/null; true',
+        run.box.commandEnv(),
       )
       expect(read.output).toBe('https://github.com/x/y.git\n0\n')
       expect(readFileSync(config, 'utf8')).toBe(before)
     } finally {
+      if (global === undefined) delete process.env.GIT_CONFIG_GLOBAL
+      else process.env.GIT_CONFIG_GLOBAL = global
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  it('takes the runner’s user and group, and its home with them (AC29)', async () => {
+    const run = suiteRun({ user: { uid: 4242, gid: 4343 } })
+    const said = await inBox(run.box, 'id -u; id -g; stat -c %u:%g /home/node')
+    expect(said).toEqual({ code: 0, output: '4242\n4343\n4242:4343\n' })
   })
 
   it('leaves what the container writes to this machine’s user (AC29)', async () => {
