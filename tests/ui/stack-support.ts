@@ -78,6 +78,20 @@ Failed deliveries back off.
 ## Open questions
 `
 const SAVE = { tool: 'save_spec', args: { body_md: DRAFTED } }
+/** A static page that is accessible in itself: inline CSS, no script, no network. */
+const PROTOTYPE_HTML = `<main style="font-family:sans-serif;max-width:100%;padding:8px">
+<h1 style="font-size:1.2rem">Retry banner</h1>
+<section><h2 style="font-size:1rem">Default</h2><p style="color:#222">Delivery failed. Retrying in 1 second.</p></section>
+<section><h2 style="font-size:1rem">Error</h2><p style="color:#900">Giving up after 3 tries.</p></section>
+</main>`
+const SAVE_PROTOTYPE = {
+  tool: 'save_prototype',
+  args: {
+    html: PROTOTYPE_HTML,
+    states: ['Default', 'Error'],
+    kit_gaps: ['A banner that counts down'],
+  },
+}
 /** A spec-writer that asks a batch of two, then saves once answered. */
 const drafting = {
   'spec-writer': [
@@ -139,6 +153,8 @@ export const SCRIPT = {
     'Rephrase slowly': { rephraser: [[{ sleep: 6_000 }, SAVE_DESCRIPTION]] },
     'Rephrase nothing': { rephraser: [[]] },
     'Draft a retry spec': drafting,
+    // A first run that saves a prototype, then a redraft that saves none.
+    'Prototype a screen': { 'spec-writer': [[SAVE, SAVE_PROTOTYPE], [SAVE]] },
     'Help with colours': {
       ...colours,
       helper: [
