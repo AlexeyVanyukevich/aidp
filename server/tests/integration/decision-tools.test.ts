@@ -1098,7 +1098,16 @@ describe('get_decision: previous, for a spec review in review mode', () => {
   it('is absent from a restate help, whose record keeps its shape', async () => {
     const s = await reviewOn([GOOD_SPEC, `${GOOD_SPEC}\n`], 'restate')
     const { record } = await previousOf(s)
-    expect(Object.keys(record)).toEqual(['decision', 'mode', 'subject', 'task', 'spec', 'lint'])
+    expect(Object.keys(record)).toEqual([
+      'decision',
+      'mode',
+      'subject',
+      'task',
+      'spec',
+      'prototype',
+      'previous_version_had_prototype',
+      'lint',
+    ])
     expect(record.spec).toEqual({ version: 2, body_md: `${GOOD_SPEC}\n` })
   })
 
