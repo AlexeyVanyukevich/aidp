@@ -6,7 +6,7 @@ import type { SpecCriterion } from '../../shared/vocabulary.js'
 import { lockProjectOfTask } from '../projects/project.repository.js'
 import { moveTask } from '../tasks/task.moves.js'
 import { parseSpec, type LintFinding } from './spec-parser.js'
-import type { SpecRepository, SpecRow } from './spec.repository.js'
+import type { PrototypeRow, SpecRepository, SpecRow } from './spec.repository.js'
 
 export interface SpecView {
   id: string
@@ -133,6 +133,12 @@ export class SpecService {
   async list(taskId: string): Promise<SpecView[]> {
     const start = await isStartTask(this.db, taskId)
     return (await this.specs.list(taskId)).map((row) => toSpecView(row, start))
+  }
+
+  async prototype(specId: string): Promise<PrototypeRow> {
+    const found = await this.specs.getPrototype(this.db, specId)
+    if (found === undefined) throw new NotFoundError('This version has no prototype')
+    return found
   }
 
   async save(taskId: string, body: string): Promise<SpecView> {
