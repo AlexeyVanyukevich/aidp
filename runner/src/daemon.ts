@@ -96,6 +96,8 @@ export class Daemon {
       credential: CredentialLookup
       /** Where `BOARD_GITHUB_TOKEN` is read: the daemon's own environment unless given. */
       env: NodeJS.ProcessEnv
+      /** The Claude token a run's container is given, when it is not in `env`. */
+      claudeToken: string
       phases: Phases
       runTests: typeof runTestCommand
       checkCommand: CheckTestCommand
@@ -229,6 +231,15 @@ export class Daemon {
     })
   }
 
+  /** What an isolated run's container reads of the runner's environment: the token and `names`. */
+  private containerSource(names: readonly string[]): NodeJS.ProcessEnv {
+    const env = this.overrides.env ?? process.env
+    return {
+      ...Object.fromEntries(names.map((name) => [name, env[name]])),
+      BOARD_CLAUDE_TOKEN: this.overrides.claudeToken ?? env.BOARD_CLAUDE_TOKEN,
+    }
+  }
+
   /** An isolated run's container, made when the run first needs it. */
   private container(work: Extract<Work, { kind: 'start' | 'resume' }>): RunContainer | undefined {
     const { run } = work
@@ -244,7 +255,7 @@ export class Daemon {
       linked: () => readLinked(paths.runDir),
       isolation: run.isolation,
       boardUrl: this.config.boardUrl,
-      env: this.overrides.env ?? process.env,
+      env: this.containerSource(run.isolation.container_env),
       identity: () =>
         this.identityOf([run.project.repo_path, join(this.config.home, 'repos', run.project.key)]),
       // On Linux what the container writes into its mounts is the runner's own user's.
@@ -737,6 +748,10 @@ export async function main(): Promise<void> {
   let config: RunnerConfig
   let ghLine: string | null
   let untestedLine: string | undefined
+  // Taken out of this process's environment before anything is started, so that no process on
+  // this machine inherits it: only a run's container is given it.
+  const claudeToken = process.env.BOARD_CLAUDE_TOKEN
+  delete process.env.BOARD_CLAUDE_TOKEN
   try {
     const loaded = loadRunnerConfig(process.env)
     const where = { platform: process.platform, env: process.env }
@@ -763,7 +778,7 @@ export async function main(): Promise<void> {
   const stop = new AbortController()
   const unwatch = watchStop({ platform: process.platform, home: config.home, controller: stop })
   console.log(`board-cli: runner ${config.runnerId} claiming from ${config.boardUrl}`)
-  await new Daemon(config).loop(stop.signal)
+  await new Daemon(config, claudeToken === undefined ? {} : { claudeToken }).loop(stop.signal)
   unwatch()
 }
 

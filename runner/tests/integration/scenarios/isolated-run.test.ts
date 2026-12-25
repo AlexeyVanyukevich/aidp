@@ -26,6 +26,7 @@ import {
 import { FakeEngine, type FakeExec } from '../../fake/fake-engine.js'
 import type { EngineResult } from '../../../src/container/engine.js'
 import { BOARD_CHECKOUT } from '../../../src/child-env.js'
+import { scriptProgram } from '../../fake/programs.js'
 
 useScenarioBoard(import.meta.filename)
 
@@ -180,6 +181,8 @@ describe('AC19: where each kind of run is carried out', () => {
     expect(engine.shells(TEST)).toHaveLength(1)
     // The command check before Plan.
     expect(engine.execs.some((e) => e.argv[2]?.startsWith('command -v'))).toBe(true)
+    // Every git step of the runner's is this machine's: none went to the container.
+    expect(engine.calls.filter((args) => args.includes('git'))).toEqual([])
   })
 
   it('runs an isolated spec run’s setup and spec-writer in its container', async () => {
@@ -193,6 +196,7 @@ describe('AC19: where each kind of run is carried out', () => {
     ).toBe('drafted')
     expect(engine.shells(SETUP)).toHaveLength(1)
     expect(engine.claudes()).toHaveLength(1)
+    expect(engine.calls.filter((args) => args.includes('git'))).toEqual([])
     expect(containers(engine)).toEqual([])
   })
 
@@ -212,6 +216,34 @@ describe('AC19: where each kind of run is carried out', () => {
     expect(await f.daemonWith({}, { engine }).runOnce()).toBe(row.outcome)
     expect(engine.calls).toEqual([])
   })
+})
+
+describe('AC20: the runner’s Claude token at its start', () => {
+  it('is not given to the version check the daemon starts', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'version-check-'))
+    const seen = join(dir, 'seen')
+    const claude = scriptProgram(
+      dir,
+      'claude',
+      `import { writeFileSync } from 'node:fs'
+if (process.argv.includes('--version')) {
+  writeFileSync(${JSON.stringify(seen)}, process.env.BOARD_CLAUDE_TOKEN ?? 'no token')
+  console.log('2.1.332 (Claude Code)')
+}
+`,
+    )
+    const f = fleet({}, { CLAUDE_BIN: claude, BOARD_CLAUDE_TOKEN: 'secret-token' })
+    // Where the stop request goes on Windows, which the daemon may not have made yet.
+    mkdirSync(f.home, { recursive: true })
+    const runner = f.child()
+    try {
+      await vi.waitFor(() => expect(readFileSync(seen, 'utf8')).not.toBe(''), { timeout: 30_000 })
+    } finally {
+      runner.stop()
+      await runner.exited()
+    }
+    expect(readFileSync(seen, 'utf8')).toBe('no token')
+  }, 60_000)
 })
 
 describe('AC26: an isolated run’s container through its life', () => {

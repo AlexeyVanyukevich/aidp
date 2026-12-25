@@ -1155,7 +1155,8 @@ the runner's. Claude Code gets the phase's board variables, its two Claude setti
 `BOARD_HOME` and, for a test command, `BOARD_TESTS_PASSED_AT`, and never the token. The values go
 to the launcher in the container (`runner/src/container/launch.ts`) on stdin, so none is in a
 `docker` command line. `BOARD_CLAUDE_TOKEN` reaches no process the runner starts on its own
-machine. An agent's own Bash calls are part of its Claude Code process and see the token.
+machine: the daemon takes it out of its own environment before it starts one. An agent's own Bash
+calls are part of its Claude Code process and see the token.
 
 Commits made in the container carry the author name and email git resolves for the project's
 repository on the runner's machine. The container's git configuration alone rewrites
