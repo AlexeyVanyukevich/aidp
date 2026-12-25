@@ -35,10 +35,10 @@ export class Git {
    * repository's remote refs and worktree list take one change at a time: two fetches of one
    * base collide on its ref lock.
    */
-  private readonly queues = new Map<string, Promise<unknown>>()
+  protected queues = new Map<string, Promise<unknown>>()
 
   constructor(
-    private readonly exec: Exec,
+    protected readonly exec: Exec,
     /** The GitHub CLI, the fallback when there is no token, or null on a runner without one. */
     private readonly ghBin: string | null,
     /** The disk repository paths are judged on; this machine's unless a test injects one. */
@@ -47,19 +47,33 @@ export class Git {
       realpath: (path) => realpathSync.native(path),
     },
     /** Where a clone comes from: `<base>/<github_repo>.git` (`GIT_CLONE_BASE`). */
-    private readonly cloneBase: string = (
+    protected readonly cloneBase: string = (
       process.env.GIT_CLONE_BASE?.trim() || 'https://github.com'
     ).replace(/\/+$/, ''),
     access: GithubAccess = {},
   ) {
+    this.access = access
     this.env = access.env ?? process.env
     this.credential = access.credential ?? gitCredentialLookup({ env: this.env })
     this.github = createGithubApi(access)
   }
 
+  private readonly access: GithubAccess
   private readonly env: NodeJS.ProcessEnv
   private readonly credential: CredentialLookup
   private readonly github: ReturnType<typeof createGithubApi>
+
+  /** What a second `Git`, sharing this one's repository queues, is made from. */
+  parts() {
+    return {
+      exec: this.exec,
+      ghBin: this.ghBin,
+      disk: this.disk,
+      cloneBase: this.cloneBase,
+      access: this.access,
+      queues: this.queues,
+    }
+  }
 
   /**
    * One key for every spelling of a repository: Git Bash's read first, made absolute, then its
@@ -127,7 +141,7 @@ export class Git {
   }
 
   /** Runs `step` once every step queued before it on `repo` has settled, whatever its outcome. */
-  private exclusive<T>(repo: string, step: () => Promise<T>): Promise<T> {
+  protected exclusive<T>(repo: string, step: () => Promise<T>): Promise<T> {
     const key = this.queueKey(repo)
     const result = (this.queues.get(key) ?? Promise.resolve()).then(step)
     const settled = result.catch(() => undefined)
@@ -138,7 +152,7 @@ export class Git {
     return result
   }
 
-  private async run(
+  protected async run(
     cmd: string,
     args: string[],
     options: { cwd?: string; input?: string } = {},
@@ -158,7 +172,7 @@ export class Git {
   }
 
   /** Fetches the base a run starts from; an origin without it is told in the board's words. */
-  private async fetchRequired(repo: string, base: string): Promise<void> {
+  protected async fetchRequired(repo: string, base: string): Promise<void> {
     const command = `git -C ${repo} fetch origin ${base}`
     const result = await this.exec('git', ['-C', repo, 'fetch', 'origin', base], {})
     if (result.code === 0) return
@@ -676,6 +690,11 @@ export class Git {
 
   async currentBranch(dir: string): Promise<string> {
     return (await this.run('git', ['-C', dir, 'rev-parse', '--abbrev-ref', 'HEAD'])).trim()
+  }
+
+  /** A worktree's commits are in its repository already; a clone keeps them in its mirror. */
+  keepBranch(): Promise<void> {
+    return Promise.resolve()
   }
 
   /** A run's own branch, so a resumed `prepare` can create it afresh. */
