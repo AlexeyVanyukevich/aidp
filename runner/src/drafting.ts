@@ -3,7 +3,7 @@ import type { Work } from './contract.js'
 import { isManagedProject } from './managed-project.js'
 import { buildHandoff } from './phases/handoff.js'
 import { linkedForHandoff } from './linked.js'
-import { clearPendingAnswer, prepareRunDir } from './phases/run-dir.js'
+import { clearPendingAnswer, prepareContainerRunDir, prepareRunDir } from './phases/run-dir.js'
 import { End, runPaths, runSteps, type RunDeps } from './run-steps.js'
 
 /**
@@ -45,7 +45,8 @@ export async function draftSpec(
 
   return steps.carry({ repo: project.repo_path, branch: null }, async () => {
     if (run.kind !== 'spec') throw new End('failed', 'a delivery run is not a spec run')
-    prepareRunDir(runDir)
+    if (deps.box === undefined) prepareRunDir(runDir)
+    else prepareContainerRunDir(runDir)
     await deps.git.ensureClone(project)
     // A resumed run whose worktree is gone gets a detached one of the base again; the refresh
     // below runs setup and the linked checkouts.

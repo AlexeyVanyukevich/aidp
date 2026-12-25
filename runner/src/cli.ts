@@ -8,7 +8,7 @@ import { runnerCode } from './fingerprint.js'
 import { Git } from './git.js'
 import { allowOutput, decide, denyOutput } from './hooks/guard.js'
 import { hookToEvent, pausedBy, savedBy } from './hooks/hook-event.js'
-import { readLinkedStrict } from './linked.js'
+import { linkedInContainer, readLinkedStrict } from './linked.js'
 import { readMigrationSiblings } from './hooks/migration-siblings.js'
 import { configDir } from './phases/config-dir.js'
 import {
@@ -38,6 +38,13 @@ function worktreeOf(): { path: string } | { reason: string } {
   } catch (error) {
     return { reason: `BOARD_WORKTREE is ${value}, which does not resolve: ${String(error)}` }
   }
+}
+
+/** The linked checkouts at the paths this process sees: a run's container has its own. */
+function linkedHere(runDir: string) {
+  const listed = readLinkedStrict(runDir)
+  const inside = process.env.BOARD_LINKED_DIR
+  return inside === undefined || inside === '' ? listed : linkedInContainer(listed, inside)
 }
 
 async function readStdin(): Promise<Record<string, unknown>> {
@@ -200,7 +207,7 @@ async function check(): Promise<void> {
       allowedFiles: readAllowed(runDir),
       approvedMigrations: readApproved(runDir),
       paused: existsSync(join(runDir, PAUSED_MARKER)),
-      linked: readLinkedStrict(runDir),
+      linked: linkedHere(runDir),
       runDir,
       cwd,
       configDir: configDir(process.env, homedir()),

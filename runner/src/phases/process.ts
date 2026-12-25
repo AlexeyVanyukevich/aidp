@@ -9,6 +9,8 @@ import { newEvent, type EventSink } from '../sink.js'
 import { StreamNormalizer } from '../stream/normalize.js'
 import { childEnv } from '../child-env.js'
 import { isUntestedClaudeVersion, TESTED_CLAUDE_SERIES } from '../claude-version.js'
+import type { RunContainer } from '../container/run-container.js'
+import { IN_CONTAINER } from '../container/paths.js'
 import { PHASES, helpModel, type HelpMode } from './agents.js'
 import { addDirsOf, buildClaudeArgs } from './claude-args.js'
 import { CODE_MOVED_MARKER, PAUSED_MARKER, readExcluded } from './run-dir.js'
@@ -63,6 +65,8 @@ export interface ProcessDeps extends ProcessTiming {
   contextCeiling?: number
   /** Runs the ceiling's git reads; the real one when absent. */
   ceilingExec?: Exec
+  /** An isolated run's container: the process runs in it rather than on this machine. */
+  box?: RunContainer
 }
 
 export type Stopped = 'no' | 'paused' | 'cancelled' | 'shutdown' | 'ceiling'
@@ -220,7 +224,9 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
   const { model, effort } =
     input.phase === 'help' && input.helpMode !== undefined ? helpModel(input.helpMode) : config
   const label = `${input.phase}-${input.attempt}`
-  await endLeftover(input, deps)
+  const { box } = deps
+  // A container an earlier daemon left is stopped as it is made ready, which ends what was in it.
+  if (box === undefined) await endLeftover(input, deps)
   rmSync(join(input.runDir, PAUSED_MARKER), { force: true })
 
   const normalizer = new StreamNormalizer({
@@ -231,7 +237,11 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
   })
   const markerPath = join(input.runDir, CODE_MOVED_MARKER)
   const restarted = input.resume && existsSync(markerPath)
-  const prompt = restarted ? `${CODE_RESTARTED}\n\n${input.prompt}` : input.prompt
+  const said = restarted ? `${CODE_RESTARTED}\n\n${input.prompt}` : input.prompt
+  const prompt = box === undefined ? said : box.translate(said)
+  const runDir = box === undefined ? input.runDir : IN_CONTAINER.runDir
+  const inRunDir = (file: string) => (box === undefined ? join(runDir, file) : `${runDir}/${file}`)
+  const addDirs = addDirsOf(input.runDir)
   const args = buildClaudeArgs({
     sessionId: input.sessionId,
     resume: input.resume,
@@ -240,49 +250,53 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
     effort,
     permissionMode: config.permissionMode,
     tools: config.tools,
-    agentsPath: join(input.runDir, 'agents.json'),
-    settingsPath: join(input.runDir, 'settings.json'),
-    mcpPath: join(input.runDir, 'mcp.json'),
+    agentsPath: inRunDir('agents.json'),
+    settingsPath: inRunDir('settings.json'),
+    mcpPath: inRunDir('mcp.json'),
     budgetUsd: input.budgetUsd,
-    addDirs: addDirsOf(input.runDir),
+    addDirs: box === undefined ? addDirs : addDirs.map((dir) => box.translate(dir)),
   })
+  /** What the process is given beyond the environment it starts with. */
+  const vars: Record<string, string> = {
+    BOARD_URL: deps.boardUrl,
+    BOARD_RUN_TOKEN: input.token,
+    BOARD_RUN_ID: input.runId,
+    BOARD_PHASE_ID: input.phaseId,
+    BOARD_PHASE: input.phase,
+    BOARD_AGENT: config.agent,
+    BOARD_RUN_DIR: runDir,
+    BOARD_WORKTREE: box === undefined ? input.worktree : IN_CONTAINER.worktree,
+    BOARD_RUNNER_CODE: deps.runnerCode,
+    ...(box === undefined ? {} : { BOARD_LINKED_DIR: IN_CONTAINER.linked }),
+    // Claude Code offers a PowerShell tool on Windows; the guard's command rules read Bash
+    // only, so it is turned off here and refused by the guard as well.
+    CLAUDE_CODE_USE_POWERSHELL_TOOL: '0',
+    // Verify and help pause past five minutes rarely: they write the cheaper five-minute
+    // cache entries, not the one-hour ones. Set after `childEnv`, so it overrides.
+    ...(input.phase === 'verify' || input.phase === 'help' ? { FORCE_PROMPT_CACHING_5M: '1' } : {}),
+  }
   let exited = false
   let child: ChildProcessByStdio<Writable, Readable, Readable>
-  try {
-    child = spawn(deps.claudeBin, args, {
-      cwd: input.worktree,
-      env: {
-        ...childEnv(process.env),
-        BOARD_URL: deps.boardUrl,
-        BOARD_RUN_TOKEN: input.token,
-        BOARD_RUN_ID: input.runId,
-        BOARD_PHASE_ID: input.phaseId,
-        BOARD_PHASE: input.phase,
-        BOARD_AGENT: config.agent,
-        BOARD_RUN_DIR: input.runDir,
-        BOARD_WORKTREE: input.worktree,
-        BOARD_RUNNER_CODE: deps.runnerCode,
-        // Claude Code offers a PowerShell tool on Windows; the guard's command rules read Bash
-        // only, so it is turned off here and refused by the guard as well.
-        CLAUDE_CODE_USE_POWERSHELL_TOOL: '0',
-        // Verify and help pause past five minutes rarely: they write the cheaper five-minute
-        // cache entries, not the one-hour ones. Set after `childEnv`, so it overrides.
-        ...(input.phase === 'verify' || input.phase === 'help'
-          ? { FORCE_PROMPT_CACHING_5M: '1' }
-          : {}),
-      },
-      // Stdin carries the prompt and, to stop the turn, an interrupt (AIDP-265).
-      stdio: ['pipe', 'pipe', 'pipe'],
-      // Its own process group: Ctrl-C at the daemon's terminal reaches the daemon, which stops
-      // the process itself and blocks the run, rather than the process dying under it; the group
-      // is what `endTree` ends. On Windows `detached` gives no group, only a console whose
-      // children would each open a window. There `windowsHide` gives it a hidden console of its
-      // own, which no terminal's Ctrl-C reaches, and the interrupt on stdin stops it.
-      detached: process.platform !== 'win32',
-      windowsHide: true,
-    })
-  } catch (error) {
-    throw new StartFailure(deps.claudeBin, syncOutput(error, deps))
+  if (box !== undefined) {
+    child = await box.spawn(['claude', ...args], box.claudeEnv(vars))
+  } else {
+    try {
+      child = spawn(deps.claudeBin, args, {
+        cwd: input.worktree,
+        env: { ...childEnv(process.env), ...vars },
+        // Stdin carries the prompt and, to stop the turn, an interrupt (AIDP-265).
+        stdio: ['pipe', 'pipe', 'pipe'],
+        // Its own process group: Ctrl-C at the daemon's terminal reaches the daemon, which stops
+        // the process itself and blocks the run, rather than the process dying under it; the group
+        // is what `endTree` ends. On Windows `detached` gives no group, only a console whose
+        // children would each open a window. There `windowsHide` gives it a hidden console of its
+        // own, which no terminal's Ctrl-C reaches, and the interrupt on stdin stops it.
+        detached: process.platform !== 'win32',
+        windowsHide: true,
+      })
+    } catch (error) {
+      throw new StartFailure(deps.claudeBin, syncOutput(error, deps))
+    }
   }
   rmSync(markerPath, { force: true })
   // Attached before the first write: a process that has exited, or never started, makes a write
@@ -314,7 +328,7 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
       resolve({ code: code ?? 1 })
     })
   })
-  if (child.pid !== undefined) writeFileSync(pidFile(input), String(child.pid))
+  if (box === undefined && child.pid !== undefined) writeFileSync(pidFile(input), String(child.pid))
 
   let stopped: Stopped = 'no'
   let interrupted = false
@@ -346,9 +360,12 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
     }
     timers.push(
       setTimeout(() => {
-        if (exited || child.pid === undefined) return
+        if (exited) return
         // Ended before its result, its totals miss part of the turn; after it, they are whole.
         if (!resultSeen) interrupted = true
+        // Stopping the container ends the process and everything it started.
+        if (box !== undefined) return void box.stop()
+        if (child.pid === undefined) return
         void endTree(child.pid, {
           platform: process.platform,
           host: nodeHost,
@@ -432,7 +449,8 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
       isUntestedClaudeVersion(normalizer.version)
     ) {
       untested = new StartFailure(VERSION_CHECK_COMMAND, untestedVersionOutput(normalizer.version))
-      if (child.pid !== undefined)
+      if (box !== undefined) treeEnded = box.stop()
+      else if (child.pid !== undefined)
         treeEnded = endTree(child.pid, { platform: process.platform, host: nodeHost, graceMs: 0 })
       return
     }
@@ -465,6 +483,8 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
   // A marker that went down as the process ended still means it paused.
   if ((stopped === 'no' || stopped === 'ceiling') && existsSync(join(input.runDir, PAUSED_MARKER)))
     stopped = 'paused'
+  // A stopped process may have left others running in its container: none outlives the stop.
+  if (box !== undefined && stopped !== 'no') await box.stop()
   await pending
   await checks
 

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { IN_CONTAINER } from '../container/paths.js'
 import { CLI_PATH } from '../self.js'
 import { AGENTS, helpModel, type HelpMode } from './agents.js'
 import { configDir, rulePath } from './config-dir.js'
@@ -10,13 +11,19 @@ import { configDir, rulePath } from './config-dir.js'
  * A hook in Claude Code's exec form: this Node running `board-cli.mjs`, with no shell on any OS.
  * `block` makes a hook that cannot run, or ends other than 0 or 2, block the call: the guard's.
  */
-function hook(args: string[], block = false) {
+function hook(cli: Cli, args: string[], block = false) {
   return {
     type: 'command',
-    command: process.execPath,
-    args: [CLI_PATH, ...args],
+    command: cli.node,
+    args: [cli.path, ...args],
     ...(block ? { onFailure: 'block' } : {}),
   }
+}
+
+/** The Node and the `board-cli.mjs` a hook runs: this machine's, or a run container's. */
+interface Cli {
+  node: string
+  path: string
 }
 
 /** Everything a phase needs that must not end up in the target repository. */
@@ -25,6 +32,7 @@ export function prepareRunDir(
   env: { CLAUDE_CONFIG_DIR?: string | undefined } = process.env,
   home: string = homedir(),
   platform: NodeJS.Platform = process.platform,
+  cli: Cli = { node: process.execPath, path: CLI_PATH },
 ): void {
   mkdirSync(dir, { recursive: true })
   const saved = rulePath(configDir(env, home, platform), platform)
@@ -50,11 +58,13 @@ export function prepareRunDir(
           ],
         },
         hooks: {
-          PreToolUse: [{ matcher: '*', hooks: [hook(['guard'], true)] }],
-          PostToolUse: [{ matcher: '*', hooks: [hook(['event', 'PostToolUse'])] }],
-          PostToolUseFailure: [{ matcher: '*', hooks: [hook(['event', 'PostToolUseFailure'])] }],
-          SubagentStart: [{ hooks: [hook(['event', 'SubagentStart'])] }],
-          SubagentStop: [{ hooks: [hook(['event', 'SubagentStop'])] }],
+          PreToolUse: [{ matcher: '*', hooks: [hook(cli, ['guard'], true)] }],
+          PostToolUse: [{ matcher: '*', hooks: [hook(cli, ['event', 'PostToolUse'])] }],
+          PostToolUseFailure: [
+            { matcher: '*', hooks: [hook(cli, ['event', 'PostToolUseFailure'])] },
+          ],
+          SubagentStart: [{ hooks: [hook(cli, ['event', 'SubagentStart'])] }],
+          SubagentStop: [{ hooks: [hook(cli, ['event', 'SubagentStop'])] }],
         },
       },
       null,
@@ -411,4 +421,12 @@ export function readRollover(dir: string): RolloverRecord | null {
   } catch {
     return null
   }
+}
+
+/** The run directory of an isolated run: its files are read inside the run's container. */
+export function prepareContainerRunDir(dir: string): void {
+  prepareRunDir(dir, { CLAUDE_CONFIG_DIR: IN_CONTAINER.claude }, IN_CONTAINER.home, 'linux', {
+    node: 'node',
+    path: `${IN_CONTAINER.runner}/bin/board-cli.mjs`,
+  })
 }

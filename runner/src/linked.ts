@@ -138,3 +138,14 @@ export function linkedForHandoff(runDir: string) {
     note: c.note,
   }))
 }
+
+/**
+ * The checkouts as a run's container has them: each under `dir` by its project's key. The file
+ * keeps the runner's own paths, which the runner and a help read.
+ */
+export function linkedInContainer<T extends { key: string; path: string }>(
+  listed: T[],
+  dir: string,
+): T[] {
+  return listed.map((checkout) => ({ ...checkout, path: `${dir}/${checkout.key}` }))
+}

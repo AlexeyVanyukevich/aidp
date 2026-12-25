@@ -1,4 +1,13 @@
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -98,6 +107,24 @@ describe('runnerCode', () => {
     writeFileSync(join(other, 'platform', 'src', 'index.ts'), 'changed')
     expect(runnerCode(dir)).toBe(before)
     expect(runnerCode(dir)).toBe(before)
+  })
+
+  // The guard in a run's container must compute what the runner computed on its own machine.
+  it('hashes each path with "/", whatever the platform’s separator', () => {
+    const dir = copy()
+    const hash = createHash('sha256')
+    for (const file of [
+      'platform/src/index.ts',
+      'runner/bin/board-cli.mjs',
+      'runner/src/a.ts',
+      'runner/src/sub/b.ts',
+    ]) {
+      hash.update(file)
+      hash.update('\0')
+      hash.update(readFileSync(join(dir, '..', file)))
+      hash.update('\0')
+    }
+    expect(runnerCode(dir)).toBe(hash.digest('hex'))
   })
 
   // The guard refuses every call when the fingerprint cannot be computed.

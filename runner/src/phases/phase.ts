@@ -6,6 +6,7 @@ import type { Exec } from '../exec.js'
 import type { PhaseName, SessionTotals } from '../contract.js'
 import { runnerCode } from '../fingerprint.js'
 import { newEvent, type EventSink } from '../sink.js'
+import type { RunContainer } from '../container/run-container.js'
 import { classifyRefusal, type Refusal } from '../refusal.js'
 import { PHASES } from './agents.js'
 import { CODE_MOVED_MARKER } from './run-dir.js'
@@ -49,6 +50,8 @@ export interface PhaseDeps {
   contextCeiling?: number
   /** Runs the ceiling's git reads; the real one when absent. */
   ceilingExec?: Exec
+  /** An isolated run's container. */
+  box?: RunContainer
 }
 
 /**
@@ -146,6 +149,7 @@ async function step(
         ...(deps.pauseRequested === undefined ? {} : { pauseRequested: deps.pauseRequested }),
         ...(deps.contextCeiling === undefined ? {} : { contextCeiling: deps.contextCeiling }),
         ...(deps.ceilingExec === undefined ? {} : { ceilingExec: deps.ceilingExec }),
+        ...(deps.box === undefined ? {} : { box: deps.box }),
         ...(deps.timing ?? DEFAULT_TIMING),
       },
     )

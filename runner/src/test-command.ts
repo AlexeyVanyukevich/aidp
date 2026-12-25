@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { childEnv } from './child-env.js'
+import type { RunContainer } from './container/run-container.js'
 import { endTree, nodeHost, projectShell } from '@board/platform'
 import type { Refusal } from './refusal.js'
 
@@ -39,6 +40,8 @@ export async function runTestCommand(
     env?: Record<string, string>
     shell?: string
     signal?: AbortSignal
+    /** An isolated run's container: the command runs in its clone there. */
+    box?: RunContainer
   },
 ): Promise<TestRun> {
   const maxBytes = options.maxBytes ?? 1_048_576
@@ -52,9 +55,13 @@ export async function runTestCommand(
       durationMs: 0,
       stopped: true,
     }
-  let shell: string
+  const { box } = options
+  // A run that cannot be isolated blocks: the error is the caller's, not the command's result.
+  await box?.ensure()
+  let shell = 'sh'
   try {
-    shell = options.shell ?? projectShell({ platform: process.platform, env: process.env })
+    if (box === undefined)
+      shell = options.shell ?? projectShell({ platform: process.platform, env: process.env })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     return {
@@ -66,9 +73,10 @@ export async function runTestCommand(
       stopped: false,
     }
   }
-  let home: string
+  // In a container the temporary home is made there, by the launcher.
+  let home = ''
   try {
-    home = await mkdtemp(join(tmpdir(), 'aidp-command-'))
+    if (box === undefined) home = await mkdtemp(join(tmpdir(), 'aidp-command-'))
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     return {
@@ -80,16 +88,25 @@ export async function runTestCommand(
       stopped: false,
     }
   }
+  const contained =
+    box === undefined
+      ? null
+      : await box.spawn([shell, '-c', command], box.commandEnv(options.env), {
+          temporaryHome: true,
+        })
+  contained?.stdin.end()
   return new Promise((resolve) => {
-    const child = spawn(shell, ['-c', command], {
-      cwd,
-      env: { ...childEnv(process.env), ...options.env, BOARD_HOME: home },
-      // A process group of its own, which `endTree` ends; on Windows `detached` would only give
-      // it a console window of its own, and `endTree` follows its children there instead.
-      detached: process.platform !== 'win32',
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
+    const child =
+      contained ??
+      spawn(shell, ['-c', command], {
+        cwd,
+        env: { ...childEnv(process.env), ...options.env, BOARD_HOME: home },
+        // A process group of its own, which `endTree` ends; on Windows `detached` would only
+        // give it a console window of its own, and `endTree` follows its children instead.
+        detached: process.platform !== 'win32',
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
     // Chunks are queued and the oldest dropped once the rest alone fill the cap, so a chunk
     // costs nothing in proportion to what is kept; the queue is joined once, at close.
     const chunks: Buffer[] = []
@@ -119,7 +136,7 @@ export async function runTestCommand(
       clearTimeout(timer)
       options.signal?.removeEventListener('abort', onStop)
       try {
-        await rm(home, { recursive: true, force: true })
+        if (home !== '') await rm(home, { recursive: true, force: true })
       } catch {
         // A directory that cannot be removed does not change what the command did.
       }
@@ -141,13 +158,18 @@ export async function runTestCommand(
     }
     /** Ends the command and what it started; a process left holding a pipe is not waited for. */
     const end = () => {
-      if (ending || child.pid === undefined) return
+      if (ending || (box === undefined && child.pid === undefined)) return
       ending = true
-      void endTree(child.pid, {
-        platform: process.platform,
-        host: nodeHost,
-        graceMs: TREE_GRACE_MS,
-      }).then(() => {
+      // Stopping the container ends the command and everything it started.
+      void (
+        box !== undefined
+          ? box.stop()
+          : endTree(child.pid!, {
+              platform: process.platform,
+              host: nodeHost,
+              graceMs: TREE_GRACE_MS,
+            })
+      ).then(() => {
         setTimeout(() => {
           child.stdout.destroy()
           child.stderr.destroy()
