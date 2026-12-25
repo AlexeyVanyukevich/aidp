@@ -6,7 +6,7 @@ import { expect, test } from './fixtures'
 import type { APIRequestContext, Locator, Page } from '@playwright/test'
 import { appUrl, expectAccessible, registerProject, tabTo } from './helpers'
 
-// A fixed zone, clock and locale: the day boundaries and the order of a date field's parts.
+// A fixed zone and clock: the day boundaries.
 test.use({ timezoneId: 'Europe/Berlin', locale: 'en-US' })
 
 const NOON = new Date('2026-05-30T12:00:00Z')
@@ -35,13 +35,48 @@ function reportRequests(page: Page, key: string): Record<string, string>[] {
   return seen
 }
 
-/** Focuses a date field afresh, so what is typed starts at its month. */
+/** Focuses a date field afresh, so what is typed starts at its first part. */
 async function enter(page: Page, field: Locator): Promise<void> {
   await page.getByRole('button', { name: 'Apply' }).focus()
   await field.focus()
 }
 
-/** Empties the month, day and year, one part at a time. */
+/**
+ * The order of a date field's parts, as indexes into year, month, day. Chromium on macOS takes it
+ * from the system's region, whatever locale the test sets, so it is read from a field on a page of
+ * its own: ArrowUp in each part shows which one it is.
+ */
+async function partOrder(page: Page): Promise<number[]> {
+  const scratch = await page.context().newPage()
+  await scratch.setContent('<input type="date" value="2026-05-10">')
+  const field = scratch.locator('input')
+  await field.focus()
+  const order: number[] = []
+  let before = (await field.inputValue()).split('-')
+  for (let part = 0; part < 3; part++) {
+    await scratch.keyboard.press('ArrowUp')
+    const after = (await field.inputValue()).split('-')
+    order.push(after.findIndex((value, index) => value !== before[index]))
+    before = after
+    await scratch.keyboard.press('ArrowRight')
+  }
+  await scratch.close()
+  expect([...order].sort()).toEqual([0, 1, 2])
+  return order
+}
+
+/** Types a `YYYY-MM-DD` day into a date field, its parts in the field's own order. */
+async function typeDay(page: Page, field: Locator, day: string, order: number[]): Promise<void> {
+  const parts = day.split('-')
+  await enter(page, field)
+  for (const [position, index] of order.entries()) {
+    await page.keyboard.type(parts[index]!)
+    // A full month or day moves on by itself; a year takes more digits, so it does not.
+    if (index === 0 && position < 2) await page.keyboard.press('ArrowRight')
+  }
+}
+
+/** Empties a date field, one part at a time. */
 async function clear(page: Page, field: Locator): Promise<void> {
   await enter(page, field)
   for (let part = 0; part < 3; part++) {
@@ -52,6 +87,7 @@ async function clear(page: Page, field: Locator): Promise<void> {
 
 test('the report is reached and its range changed by keyboard alone', async ({ page, request }) => {
   const key = await project(request)
+  const order = await partOrder(page)
   const seen = reportRequests(page, key)
   await page.clock.setFixedTime(NOON)
   await page.goto(appUrl(`/p/${key}`))
@@ -73,8 +109,7 @@ test('the report is reached and its range changed by keyboard alone', async ({ p
   await expectAccessible(page)
 
   // Typing asks for nothing; Enter applies, once.
-  await enter(page, from)
-  await page.keyboard.type('05102026')
+  await typeDay(page, from, '2026-05-10', order)
   await expect(from).toHaveValue('2026-05-10')
   expect(seen).toHaveLength(1)
   await page.keyboard.press('Enter')
@@ -90,8 +125,7 @@ test('the report is reached and its range changed by keyboard alone', async ({ p
   await expectAccessible(page)
 
   // From after To: the field says so, takes focus, and nothing is asked.
-  await enter(page, to)
-  await page.keyboard.type('05012026')
+  await typeDay(page, to, '2026-05-01', order)
   await page.keyboard.press('Enter')
   await expect(from).toBeFocused()
   await expect(from).toHaveAttribute('aria-invalid', 'true')
@@ -108,8 +142,7 @@ test('the report is reached and its range changed by keyboard alone', async ({ p
   await expect(from).not.toHaveAttribute('aria-invalid', 'true')
   expect(seen).toHaveLength(3)
 
-  await enter(page, to)
-  await page.keyboard.type('05202026')
+  await typeDay(page, to, '2026-05-20', order)
   await tabTo(page, page.getByRole('button', { name: 'Apply' }))
   await page.keyboard.press('Enter')
   await expect(status).toHaveText('Report shows 2026-05-10 to 2026-05-20.')
