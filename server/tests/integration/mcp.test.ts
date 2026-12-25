@@ -106,10 +106,11 @@ describe('the board MCP server', () => {
     expect(response.status).toBe(401)
   })
 
-  it('offers the sixteen tools', async () => {
+  it('offers the eighteen tools', async () => {
     const { client } = await session()
     const { tools } = await client.listTools()
     expect(tools.map((t) => t.name).sort()).toEqual([
+      'get_prototype',
       'get_spec',
       'get_task',
       'list_projects',
@@ -121,6 +122,7 @@ describe('the board MCP server', () => {
       'request_approval',
       'save_build_report',
       'save_plan',
+      'save_prototype',
       'save_report',
       'save_spec',
       'save_suggestion',
@@ -2035,5 +2037,58 @@ describe('save_report proofs', () => {
     expect(description).toContain('`none`')
     expect(description).toContain('build attempt')
     expect(description).toContain('refuses a pass over a `none`')
+  })
+})
+
+describe('get_decision on a spec review, with a prototype (AC16)', () => {
+  // Three versions, the latest under review; `held` lists the versions that hold a page.
+  it.each([
+    { name: 'a version with a prototype', held: [3], prototype: 3, previous: false },
+    { name: 'a version without, after one with', held: [2], prototype: null, previous: true },
+    { name: 'a version and none ever', held: [], prototype: null, previous: false },
+  ])('carries $prototype and $previous for $name', async (row) => {
+    const db = getTestDb()
+    const { id: projectId } = await seedProject(db)
+    const { id: taskId } = await seedTask(db, projectId, { state: 'spec_review' })
+    for (let version = 1; version <= 3; version++) {
+      const spec = await db
+        .insertInto('specs')
+        .values({
+          task_id: taskId,
+          version,
+          body_md: GOOD_SPEC,
+          status: version === 3 ? 'draft' : 'superseded',
+          criteria: null,
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow()
+      if (row.held.includes(version))
+        await db
+          .insertInto('spec_prototypes')
+          .values({ spec_id: spec.id, html: '<p>x</p>', states: '["default"]', kit_gaps: '[]' })
+          .execute()
+    }
+    const asked = await app.inject({
+      method: 'POST',
+      url: `/api/tasks/${taskId}/helps`,
+      payload: { decision: 'spec_review', mode: 'review' },
+    })
+    expect(asked.statusCode, asked.body).toBe(201)
+    const helpId = asked.json().id as string
+    const { run_id } = await db
+      .updateTable('helps')
+      .set({ status: 'running', runner_id: 'r1' })
+      .where('id', '=', helpId)
+      .returning('run_id')
+      .executeTakeFirstOrThrow()
+    const server = new McpServer({ name: 'board', version: '1.0.0' })
+    registerBoardTools(server, { db, runId: run_id, taskId, helpId, clock: () => new Date() })
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await server.connect(a)
+    const client = new Client({ name: 'test', version: '0.0.0' })
+    await client.connect(b)
+    const record = JSON.parse(text(await client.callTool({ name: 'get_decision', arguments: {} })))
+    expect(record.prototype?.version ?? null).toBe(row.prototype)
+    expect(record.previous_version_had_prototype).toBe(row.previous)
   })
 })

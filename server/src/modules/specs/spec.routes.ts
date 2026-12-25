@@ -27,6 +27,10 @@ export function registerSpecs(instance: FastifyInstance): void {
     },
   )
 
+  app.get('/api/specs/:id/prototype', { schema: { params: SpecParams } }, async (request) =>
+    service.prototype(request.params.id),
+  )
+
   // Approve takes an optional body: a missing one approves with no note.
   app.post('/api/specs/:id/approve', { schema: { params: SpecParams } }, async (request) => {
     // Checked here, not by Fastify: a missing body is valid.

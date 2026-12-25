@@ -1,4 +1,5 @@
 import { chosenCommand, startCommands } from './chosen-command.js'
+import { SpecRepository } from '../specs/spec.repository.js'
 import { parseProjectCommands } from '../specs/project-commands.js'
 import { sql, type Kysely, type Transaction } from 'kysely'
 import type { Database } from '../../db/schema.js'
@@ -58,6 +59,8 @@ export interface RunWork {
     criteria: SpecCriterion[]
     /** The owner's note for the planner, given at the spec gate; null when none. */
     approval_note: string | null
+    /** The version's prototype page; null when it has none. */
+    prototype: { html: string; states: string[]; kit_gaps: string[] } | null
   } | null
   project: {
     key: string
@@ -497,6 +500,7 @@ export class RunnerService {
         'projects.github_repo',
         'projects.base_branch',
         'projects.setup_command',
+        'specs.id as spec_id',
         'specs.body_md',
         'specs.criteria',
         'specs.approval_note',
@@ -570,6 +574,10 @@ export class RunnerService {
       row.start && row.kind === 'delivery' && row.body_md !== null
         ? parseProjectCommands(row.body_md).commands
         : null
+    const prototype =
+      row.kind === 'delivery' && row.spec_id !== null
+        ? ((await new SpecRepository(trx).getPrototype(trx, row.spec_id)) ?? null)
+        : null
     return {
       id: row.id,
       number: row.run_number,
@@ -595,6 +603,7 @@ export class RunnerService {
               body_md: row.body_md,
               criteria: row.criteria ?? [],
               approval_note: row.approval_note,
+              prototype,
             },
       project: {
         key: row.key,

@@ -34,6 +34,7 @@ import { lineDiff } from '../specs/line-diff.js'
 import { citationFindings, findCitations, lineCountOf } from '../specs/spec-citations.js'
 import { parseSpec } from '../specs/spec-parser.js'
 import { SpecRepository } from '../specs/spec.repository.js'
+import { checkPrototype, PROTOTYPE_MAX_CHARACTERS } from '../specs/prototype-check.js'
 import { isStartTask } from '../specs/spec.service.js'
 import { acceptedPlanOf, answersOn, planAnswers, planNote } from '../tasks/plan-history.js'
 import { loadPlanHistory, planToKeepFor } from '../tasks/plan-history.queries.js'
@@ -768,11 +769,34 @@ async function decisionRecord(ctx: TaskContext, helpId: string, head: HelpHead) 
       head.mode === 'review' && spec !== undefined
         ? await previousFor(ctx, spec.version, spec.body_md, spec.run_id)
         : undefined
+    const specs = new SpecRepository(ctx.db)
+    const shown =
+      spec === undefined
+        ? null
+        : await ctx.db
+            .selectFrom('specs')
+            .select('id')
+            .where('task_id', '=', ctx.taskId)
+            .where('version', '=', spec.version)
+            .executeTakeFirstOrThrow()
+    const page = shown === null ? null : ((await specs.getPrototype(ctx.db, shown.id)) ?? null)
+    const earlier =
+      spec === undefined
+        ? null
+        : await ctx.db
+            .selectFrom('specs')
+            .innerJoin('spec_prototypes', 'spec_prototypes.spec_id', 'specs.id')
+            .select('specs.id')
+            .where('specs.task_id', '=', ctx.taskId)
+            .where('specs.version', '=', spec.version - 1)
+            .executeTakeFirst()
     return {
       ...common,
       // The review checks a Start task's suggestions; restate is unchanged.
       ...(start && head.mode === 'review' ? { start_project: true } : {}),
       spec: spec === undefined ? null : { version: spec.version, body_md: spec.body_md },
+      prototype: spec === undefined || page === null ? null : { version: spec.version, ...page },
+      previous_version_had_prototype: earlier !== undefined && earlier !== null,
       ...(previous === undefined ? {} : { previous }),
       lint:
         parsed === null
@@ -1384,6 +1408,65 @@ function registerRunTools(server: McpServer, ctx: TaskContext): void {
           parseSpec(input.body_md, { start: await isStartTask(ctx.db, ctx.taskId) }),
         ) + (await citationBlock(ctx, input.body_md)),
       )
+    },
+  )
+
+  server.registerTool(
+    'save_prototype',
+    {
+      description:
+        'Save the prototype of the version you saved with save_spec: one self-contained static HTML page with inline CSS, no script and no network (images only as data:image/ URLs), at most 60,000 characters. `states` labels each state the page shows; `kit_gaps` names each part the component kit lacks. Every save rewrites the version’s one prototype. Refused with the offence it names when the page is not static.',
+      inputSchema: {
+        html: z.string().min(1).max(PROTOTYPE_MAX_CHARACTERS),
+        states: z.array(z.string().min(1).max(80)).min(1).max(20),
+        kit_gaps: z.array(z.string().min(1).max(200)).max(20),
+      },
+    },
+    async (input) => {
+      if ((await runKind(ctx)) !== 'spec')
+        return reply(
+          'save_prototype belongs to a spec run; this run delivers an approved spec.',
+          true,
+        )
+      const phase = await runningPhase(ctx)
+      if (phase === undefined)
+        return reply('No phase of this run is running; nothing was saved.', true)
+      const checked = checkPrototype(input.html)
+      if (!checked.ok) return reply(`The prototype is refused: ${checked.reason}.`, true)
+      const specs = new SpecRepository(ctx.db)
+      const saved = await ctx.db.transaction().execute(async (trx) => {
+        const own = await specs.ownDraft(trx, ctx.runId)
+        if (own === undefined) return undefined
+        await specs.savePrototype(trx, own.id, {
+          html: input.html,
+          states: input.states,
+          kit_gaps: input.kit_gaps,
+        })
+        return own
+      })
+      if (saved === undefined)
+        return reply('Save the spec first with save_spec; this run has no draft version yet.', true)
+      await publish(ctx.db, { topic: 'run.event', runId: ctx.runId, taskId: ctx.taskId })
+      return reply(`Saved prototype for v${saved.version}.`)
+    },
+  )
+
+  server.registerTool(
+    'get_prototype',
+    {
+      description:
+        'Read the prototype of the task’s latest spec version, as { version, html, states, kit_gaps }. On a redraft call it before save_spec to read the earlier page: the run’s own version starts with none.',
+    },
+    async () => {
+      if ((await runKind(ctx)) !== 'spec')
+        return reply(
+          'get_prototype belongs to a spec run; this run delivers an approved spec.',
+          true,
+        )
+      const latest = await new SpecRepository(ctx.db).latestPrototype(ctx.db, ctx.taskId)
+      if (latest === null || latest.prototype === null)
+        return reply('The latest version has no prototype.')
+      return json({ version: latest.version, ...latest.prototype })
     },
   )
 
