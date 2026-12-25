@@ -64,6 +64,7 @@ export function PrototypeSection({
           sandbox=""
           referrerPolicy="no-referrer"
           srcDoc={prototypeDocument(prototype.html)}
+          // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a frame is always a Tab stop, so the keyboard can scroll a long page
           tabIndex={0}
           style={{
             width: `${width}px`,
