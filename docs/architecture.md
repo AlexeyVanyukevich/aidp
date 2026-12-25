@@ -685,8 +685,7 @@ project's row lock serializes requests and a partial unique index backs it. The 
 help or an idea exists.
 
 **The lane.** The runner carries ideas runs in its help lane: they share its three slots with
-helps, so they never take a main lane from a spec or delivery run, and the main claim never takes
-one. Their routes are under `/api/runner/ideas/`: `claim` (the oldest queued ideas run, woken by
+helps, so they never hold up a spec or delivery run, and the main claim never takes one. Their routes are under `/api/runner/ideas/`: `claim` (the oldest queued ideas run, woken by
 `run.queued`), `heartbeat`, `ended`, and `:id/tokens`, `:id/fail` and `:id/release`. The claimed
 work names the project, its linked projects, the note and the run. A run whose process stops
 heartbeating is failed by the sweeper with `the runner was lost`, and a restart or stop of the
@@ -830,7 +829,8 @@ tree has no code yet, so:
   the first word of the Setup command (of the test command when Setup is none) resolves in the
   project's shell; a word holding `/`, or one not readable as a program name, passes. Otherwise it
   blocks as `step_failed` with ``No command `<word>` resolves on the runner's machine: install it,
-then Resume.``
+then Resume.`` An isolated run looks in its container, and the block says instead that the
+  container's image lacks the program and to set a project image built FROM `aidp-run-default`.
 - Setup runs only immediately before a run of the test command: in the tests stage, after any
   rebase, and when a resumed Verify runs the tests again, never in prepare, plan, build, a refresh
   or a remade worktree. The build's uncommitted paths are undone first, and what setup leaves is
@@ -960,10 +960,10 @@ daemon's main loop claims `spec` and `delivery`, and a second loop claims `title
 `rephrase` only, so a title or rephrase run starts while another task's run is in progress. A queued title run whose card has left
 Backlog and Spec review is cancelled at claim. Cleanup rows go to the lane of their run's kind.
 Once either loop sees the runner's code move, neither sends a new claim request; the daemon waits
-for each open claim request (at most the claim wait), hands on a main-lane start or resume,
+for each open claim request (at most the claim wait), hands on a main-loop start or resume,
 carries out a cleanup, and ends a title claim failed with "the runner stopped" (a title claim is
 never handed on), stops a title run in flight the same way, and exits 75. While the main loop
-carries a run, a title lane that saw moved code claims nothing until the restart. The two lanes
+carries a run, a title lane that saw moved code claims nothing until the restart. The two loops
 share one `Git`, which runs the steps that change a repository's remote refs or worktree list
 (fetch, worktree add, prune and remove, branch delete) one at a time per repository, since two
 fetches of one base collide on its ref lock; steps in different repositories still run at once.
@@ -1006,36 +1006,64 @@ documentation is still kept current. To say so:
 Out of scope: text already in other repositories, a scan of the diff or report by the runner,
 a key in the task's own title, and the generated-by line of a pull request.
 
-### Run slots and one run per project
+### Run limits and claims
 
-`RUN_SLOTS` (default 1, read once at daemon start; a zero, negative or non-integer value is a
-configuration error) is the number of main lanes. Each lane claims `spec` and `delivery` work,
-carries it out and claims again, so up to `RUN_SLOTS` runs are carried at once; with 1 the daemon
-carries one run at a time. The help lane (three at once, helps and ideas runs together, shared by every run) and the title
-lane (one) are not multiplied. A stop signal reaches every lane; each run in hand is blocked as
-`runner_stopped` and the daemon ends once all lanes have ended.
+Each project has three settings, changed with `PATCH /api/projects/:key`, carried by every
+project view and edited in the Runs section of its Settings page:
 
-The server's claim holds the per-project rule, so it holds for any runner: a start or resume
-claim takes the oldest queued run (`queued_at`, then `created_at`) whose project has no spec or
-delivery run `running`. The exclusion is part of the select, so a held-back run never uses up one
+- `run_limit`, a whole number from 1 to 10, default 1: how many of the project's spec and delivery
+  runs go at once;
+- `run_image`: the image of an isolated run's container, or null for the board's default;
+- `container_env`: at most 50 names (`^[A-Za-z_][A-Za-z0-9_]*$`) of runner variables that the
+  project's containers are given. Only names are stored. Refused, ignoring case: `RUNNER_KEY`,
+  `SECRETS_KEY`, `DATABASE_URL`, `PORT`, `CLAUDE_CODE_OAUTH_TOKEN`, `BOARD_*`, `ANTHROPIC_*`,
+  `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, `PATH`, `HOME`,
+  `CLAUDE_CONFIG_DIR`, `NODE_OPTIONS`, `GIT_CONFIG_*` and `DOCKER_*`.
+
+A spec or delivery run is **isolated** (carried in a clone and a container of its own, see
+"Isolated runs") when `run_limit` is above 1 at its first claim. The mode is stored in
+`runs.isolated` and kept through every resume; a run claimed before the column existed is not
+isolated.
+
+The daemon has one main loop for `spec` and `delivery` work and no limit of its own: it carries
+every claim it is given at once, so no run waits in the runner for another run to end. A claim for
+a run it still has in hand is carried out after the earlier carry has ended. The help lane (three
+at once, helps and ideas runs together, shared by every run) and the title lane (one) are not
+multiplied. A stop signal reaches every run; each run in hand is blocked as `runner_stopped` and
+the daemon ends once all of them have ended. No limit applies across projects.
+
+The server's claim holds the project's rules, so they hold for any runner: a start or resume claim
+takes the oldest queued run (`queued_at`, then `created_at`) whose project has fewer than
+`run_limit` spec and delivery runs `running` and, for a run that is not isolated, no other run that
+is not isolated `running`. Both rules are part of the select, so a held-back run never uses up one
 of the claim's attempts. After the pick the claim takes `pg_advisory_xact_lock` on a hash of the
 project id (`hashtextextended(project_id::text, 0)`), held to the end of its transaction, and
-checks the rule again at READ COMMITTED, so it sees a run another claim committed while it
+checks the rules again at READ COMMITTED, so it sees a run another claim committed while it
 waited; a failed check moves to the next candidate. A hash collision only makes two projects'
 claims wait on each other. No `projects` row is locked. Cleanup, `title` and `rephrase` claims
-skip both the exclusion and the lock. A claim subscribes to the bus before its first attempt and
-keeps the subscription through its wait.
+skip both the rules and the lock. A claim subscribes to the bus before its first attempt and keeps
+the subscription through its wait. A start or resume claim carries `isolation`
+(`{ run_image, container_env }`, the project's current ones, or null); a cleanup claim says
+whether the run was `isolated`.
+
+A change of `run_limit` takes effect at the next claim: in its own transaction it publishes
+`run.queued` and `task.updated` for each task of the project with a queued spec or delivery run.
+Lowering it stops no run.
 
 Every path that stops a spec or delivery run being `running` (the `block` and `run_end` effects,
 a cancelled run included, opening an approval or a question, the sweeper's loss of a run)
 publishes `run.queued`, which wakes a waiting claim, and `task.updated` for each task of the
 project with a queued spec or delivery run; a claim of such a run publishes `task.updated` for
-the others too. The task view carries `waiting_for`: `{ key }` of the task whose run in the
-project has run longest while it holds back this task's queued run, else `null`. The open card
-shows "Waiting for KEY's run to finish." below its state line while it is set, announced once
-through the status region when it appears or its key changes while the card is open.
+the others too. The task view carries `waiting_for`: `{ keys, one_frees }` while the claim's rules
+hold back the task's queued run, else `null`. `keys` names the tasks of the runs that hold it,
+longest-running first: at or over the limit all of them (except that at exactly the limit a run
+that is not isolated, held also by another such run, names only that one), below it only the other
+run that is not isolated. `one_frees` says that the end of any one named run lets it be claimed.
+The open card shows one line below its state line: "Waiting for KEY's run to finish.", "Waiting
+for one of these runs to finish: KEY, KEY." or "Waiting for runs to finish: KEY, KEY.", announced
+through the status region when it appears or changes while the card is open.
 
-A help lane carries helps beside both. Once the code has moved, the guard refuses every tool call,
+A help lane carries helps beside these. Once the code has moved, the guard refuses every tool call,
 the result-saving one included, so a running help could not finish: the daemon stops each running
 help's process at once and reports it failed, "runner restarted", which closes its Help phase
 failed and interrupted. A help claimed after the move is given back with
@@ -1075,6 +1103,92 @@ announces "Suggesting a title.", "A title is suggested: …", "Title saved.", "S
 "Suggestion discarded." and a failure; Rephrase title moves focus to Stop, Stop and a finished run
 return it to Rephrase title, and Accept title and Discard move it to the Title field. An empty
 title shows "Enter a title.", is marked invalid and takes focus.
+
+## Isolated runs
+
+An isolated run works in a clone on the runner's machine, and its processes run in a Linux
+container of its own. Helps, title, rephrase and ideas runs are never isolated, and a run that is
+not isolated is carried out as the rest of this document says, with the owner's Claude login.
+
+**Mirrors and clones.** The runner keeps a mirror of each project an isolated run touches at
+`<BOARD_HOME>/repos/<KEY>`, a project with its own path included, made from
+`<GIT_CLONE_BASE>/<github_repo>.git` with the runner's git credential; a folder already there is
+reused when it holds the same repository. Where another run adds a worktree, an isolated run
+makes a self-contained clone (no alternates) at the same path: `origin` is GitHub,
+`origin/<branch>` is as the mirror last fetched it from GitHub, and `core.autocrlf` is false. A
+send-back's clone is on the continued branch, and linked checkouts are clones at their usual
+paths. Nothing is written to a project's own repository path. The runner's git steps run on its
+own machine with `core.hooksPath` and `core.fsmonitor` turned off, so nothing a clone's
+configuration names runs there. The clone's branch is copied into the mirror at every pause, block
+and end, and before the clone is removed, so unpushed commits are kept. A lost clone is made again
+from the mirror, as a lost worktree is (see "A lost worktree").
+
+**The image.** `runner/container/Dockerfile` defines the default image, `aidp-run-default`: git,
+Node 24, Claude Code of the tested series, a Docker daemon, Chromium's system libraries and what
+the hooks' imports resolve to, run as a user that is not root. The runner builds it when first
+needed and again when its inputs change (the Dockerfile, the Claude series, the `tsx` version),
+one build at a time, and labels it `board.image` with their hash. A project's `run_image` is taken
+from the local store, or pulled when absent. It must be built `FROM` the current default, which
+the inherited label says; one that is not is pulled once more, then blocks the run.
+
+**The container.** Each isolated run has one privileged container, `board-run-<run id>`, with a
+Docker daemon of its own, so ports published inside it never bind on the runner's machine, and the
+machine's Docker socket is not mounted. It mounts the run's clone (`/board/worktree`), its linked
+checkouts read-only (`/board/linked/<KEY>`), its run directory (`/board/run`), its Claude session
+files (`/board/claude`), the board checkout's `runner` and `platform` code read-only and a volume
+of its own for the private daemon's storage; never the checkout's root, a `.env`, a home directory
+or a project's repository path. On Linux the container's user takes the runner's user and group
+ids, so what it writes is the runner's to read, change and remove.
+
+**What runs in it.** Every Claude Code process of the run's spec or delivery phases, with its
+hooks and Bash calls, the setup and test commands, the command check and a Start task's program
+check. The runner, its git steps and the board stay on the runner's machine. The runner's paths in
+a prompt are replaced by the container's; the board keeps the runner's paths. The run directory's
+`settings.json` names the container's Node and `board-cli.mjs`, and `linked.json` keeps the
+runner's paths, which the hooks read as `/board/linked/<KEY>` (`BOARD_LINKED_DIR`). The hooks run
+the mounted code, whose fingerprint equals the runner's.
+
+**Environment.** A process gets the image's own environment plus a listed set, and nothing else of
+the runner's. Claude Code gets the phase's board variables, its two Claude settings,
+`CLAUDE_CODE_OAUTH_TOKEN` (the value of the runner's `BOARD_CLAUDE_TOKEN`) and the names in
+`container_env` with the runner's values. A setup or test command gets those names, a temporary
+`BOARD_HOME` and, for a test command, `BOARD_TESTS_PASSED_AT`, and never the token. The values go
+to the launcher in the container (`runner/src/container/launch.ts`) on stdin, so none is in a
+`docker` command line. `BOARD_CLAUDE_TOKEN` reaches no process the runner starts on its own
+machine. An agent's own Bash calls are part of its Claude Code process and see the token.
+
+Commits made in the container carry the author name and email git resolves for the project's
+repository on the runner's machine. The container's git configuration alone rewrites
+`ssh://git@github.com/` to `https://github.com/`. The container gets no GitHub token, SSH key or
+credential helper, so a private repository cannot be fetched there.
+
+**Reaching the board.** For a board on the runner's loopback, a forwarder on the container's own
+loopback takes the board's port, so the request's `Host` is unchanged. It leads to
+`host.docker.internal` on Docker Desktop, and on Docker Engine to a unix socket in the run
+directory that the runner serves. Neither the board nor the runner listens on any address another
+machine can reach.
+
+**Life of a container.** It is made when the run first needs it. A pause, cancel, daemon stop,
+timeout or context ceiling stops it, which ends every process in it; a paused or blocked run keeps
+it, stopped, with its clone, and a resume starts it again. One left running by an earlier daemon
+is stopped before the run goes on. One that is gone, was made from an image other than the
+run's current one, or mounts other linked projects than the run now has, is made again (keeping
+the clone, the sessions and the storage volume), setup runs again and the same session continues.
+What setup adds to the clone then is the runner's own; the build's uncommitted paths stay the
+build's. When a run ends or is cancelled, once the board has
+accepted it, the runner removes the container, its volume and the clones; the default and project
+images stay. A removal that fails is logged and changes no outcome. A starting daemon stops the
+running containers of this `BOARD_HOME`'s runs that it does not take over.
+
+**When a run cannot be isolated** it blocks, naming the cause, and Resume tries again; it never
+runs on the runner's machine instead. The causes: no Linux container engine, `BOARD_CLAUDE_TOKEN`
+unset, a listed name with no value, an image that cannot be built, pulled or used, a socket path
+that is too long, and a mirror or clone that cannot be made.
+
+**The container suite.** `runner/tests/integration/containers/` runs real containers with a
+stand-in for Claude, as the `containers` project of the runner's tests, so `./run check` includes
+it wherever a Linux container engine answers. Elsewhere it is skipped and says why, except on
+Ubuntu CI, where a skip fails. It labels what it makes `board.suite` and removes all of it.
 
 ## A rephrase run
 
@@ -1906,8 +2020,8 @@ questions, for all five kinds, offers **Suggest an answer** and **Explain simply
 records a row in `helps` (mode, status `queued`) and moves nothing else: the run, the asking
 phase and the card stay as they were, and `resume_message` is untouched. A press while a help of
 that mode is queued or running starts nothing more. The runner carries up to three helps beside
-the run it is carrying: `POST /api/runner/helps/claim` takes the oldest queued one, whether or not
-the run slot is busy, and each help process sends its own heartbeat. A help is its own Claude Code
+the runs it is carrying: `POST /api/runner/helps/claim` takes the oldest queued one, whether or
+not a run is in hand, and each help process sends its own heartbeat. A help is its own Claude Code
 session, in the asking run's worktree, with its own run directory and a
 token limited to the run (`run_tokens.help_id`) that reaches only the helper's tools: Read, Grep,
 Glob, `get_task`, `get_spec`, `list_projects`, `list_tasks`, `read_task`, `get_question`,
@@ -3559,7 +3673,8 @@ that follows the first of them (see "GitHub").
   process (AIDP-186's rule), as `ANTHROPIC_API_KEY` or the like. AIDP-303's local-install keys and
   AIDP-283's continuation at a usage limit need this.
 - On either edition a key never reaches a project's test command, a project process or any other
-  process.
+  process. In an isolated run the Claude token reaches the Claude Code process alone (see
+  "Isolated runs").
 - Not decided here: the choice of account per project, task or run (AIDP-303) and the billing kind
   (AIDP-186). Today's runner environment passes any `ANTHROPIC_*` variable to every process; that
   is what AIDP-186 changes.
@@ -3693,7 +3808,7 @@ keeps the code it started with, so a pull that changes the hooks' contract would
 until a restart. The fingerprint is a SHA-256 digest over the `.ts` files under `runner/src`
 (recursively), `runner/bin/board-cli.mjs`, and the `.ts` files under `platform/src` (the shared
 `@board/platform` helpers the runner imports), in sorted order of their paths from the checkout,
-each as its path and its content. A missing `platform/src` makes it fail, which the guard refuses
+spelled with `/` on every OS, each as its path and its content. A missing `platform/src` makes it fail, which the guard refuses
 as it refuses any fingerprint failure. It reads the files as they are on disk, so uncommitted edits
 in the main checkout count, and it makes no `git` call. Nothing else counts: a non-`.ts` file under
 `runner/src`, `runner/tests`, `platform/tests`, `./run`'s logic in `scripts/`, `node_modules`,
@@ -3729,22 +3844,21 @@ other checkout or task worktree. The daemon computes it once at start and gives 
   this reason.
 - **The handoff.** Right after a claim returns a start or a resume, a lane makes the same
   check. When the code has moved the lane carries nothing out: it adds the claim to a list. The
-  daemon waits for the other lanes and the title lane, heartbeating every listed claim meanwhile
+  daemon waits for every run in hand and the title lane, heartbeating every listed claim meanwhile
   and once more at the end, so the sweeper does not lose them. It then writes
   `<BOARD_HOME>/handoff.json` (one write to a temporary name, then a rename), a list holding each
   claimed work and the time the board last heard of its run: its last heartbeat that got through,
   or the claim if none did, which is what the sweeper counts from. It logs a
-  `board-cli: ` line, and exits 75 once, after every lane has finished what it holds. A claimed
+  `board-cli: ` line, and exits 75 once, after every run in hand has ended. A claimed
   cleanup is never handed on: the old daemon carries it out itself, and the check before its next
   claim makes it exit. A starting daemon that finds the file deletes it first, and reads either
   the list or the older single `{ work, claimed_at }` object. For each start or resume claimed
   less than 60 s ago it sends one heartbeat for the run. A heartbeat that does not list the run
-  in `cancel` is followed by carrying the work out as if just claimed, in a lane of its own; one
-  that does discards it with a log line. A claim beyond `RUN_SLOTS`, a file that cannot be read
+  in `cancel` is followed by carrying the work out as if just claimed, all of them at once; one
+  that does discards it with a log line. A file that cannot be read
   or parsed, one holding other work, or a claim 60 s old or older is discarded with a log line
   naming the reason; the sweeper then blocks the run as `runner_lost` and Resume continues it.
-  The title lane and the help lane start beside the taken-over lanes, and each such lane goes on
-  claiming once its claim is done.
+  The main loop, the title lane and the help lane claim beside the taken-over runs.
 - **The wrapper's loop.** `node bin/board-cli.mjs daemon` runs the daemon in a loop, as a child
   it waits on: `node --import <tsx's loader> runner/src/cli.ts daemon`, tsx's loader resolved
   from the script's own place, never through `node_modules/.bin`, and with no window of its own.

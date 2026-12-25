@@ -107,6 +107,16 @@ by hand; the refusal names it, with the command that ends it. On Windows, a `.ru
 written by the bash `./run` of earlier versions is removed without ending anything, and `stop`
 notes what holds the board's ports.
 
+A project runs one task at a time unless its Settings page sets "Runs at once" above 1. Each new
+run of such a project is then isolated: a clone of its own and a Linux container of its own, where
+the agent and the project's setup and test commands run. That needs, on the runner's machine,
+Docker with Linux containers that may run privileged (Docker Desktop, or Docker Engine on Ubuntu)
+and `BOARD_CLAUDE_TOKEN` in `.env`, a token made with `claude setup-token`; restart the runner
+after setting it. The first such run builds the board's default image, which takes several
+minutes. A project's own image must be built `FROM aidp-run-default`, and rebuilt when the board
+rebuilds that one. The variables a project lists for its containers take their values from the
+runner's environment. See "Isolated runs" in `docs/architecture.md`.
+
 Register a repository on the Projects page by the absolute path of its clone on this machine (a
 `C:\…` path on Windows), and give it a setup command, such as `npm ci`, if the repository needs its
 dependencies installed in each run's fresh checkout.
