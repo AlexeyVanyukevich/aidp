@@ -95,14 +95,19 @@ describe.skipIf(suite === null)('what keeps two runs apart', () => {
     }
   })
 
-  it('takes the runner’s user and group, and its home with them (AC29)', async () => {
-    const run = suiteRun({ user: { uid: 4242, gid: 4343 } })
-    const said = await inBox(run.box, 'id -u; id -g; stat -c %u:%g /home/node')
-    expect(said).toEqual({ code: 0, output: '4242\n4343\n4242:4343\n' })
-  })
-
   it('leaves what the container writes to this machine’s user (AC29)', async () => {
-    const run = suiteRun()
+    // Linux keeps ownership on a mount, so only this user's will do there; elsewhere any id shows
+    // that the container's user takes the one it is given.
+    const { getuid, getgid } = process
+    const user =
+      process.platform === 'linux' && getuid !== undefined && getgid !== undefined
+        ? { uid: getuid(), gid: getgid() }
+        : { uid: 4242, gid: 4343 }
+    const run = suiteRun({ user })
+    expect(await inBox(run.box, 'id -u; id -g; stat -c %u:%g /home/node')).toEqual({
+      code: 0,
+      output: `${user.uid}\n${user.gid}\n${user.uid}:${user.gid}\n`,
+    })
     const said = await inBox(
       run.box,
       'mkdir made && echo one > made/file && echo two > /board/run/file && git add made && git commit -qm made',
