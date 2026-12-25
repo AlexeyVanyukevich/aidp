@@ -672,7 +672,6 @@ export function harness(script: Script) {
       stopGraceMs: 1000,
       markerPollMs: 50,
       contextCeilingTokens: 150_000,
-      runSlots: 1,
       boardProjectKey: script.boardProjectKey ?? 'PAY',
       allowUntested: false,
     },

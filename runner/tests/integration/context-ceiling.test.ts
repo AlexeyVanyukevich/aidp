@@ -193,7 +193,6 @@ function setUp(options: Options = {}) {
     stopGraceMs: 3000,
     markerPollMs: 20,
     contextCeilingTokens: 150_000,
-    runSlots: 1,
     boardProjectKey: 'PAY',
     allowUntested: false,
   }
