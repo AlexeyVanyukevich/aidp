@@ -57,6 +57,13 @@ export interface PrototypeView {
   kit_gaps: string[]
 }
 
+/** A project's three run settings, as the page sends and reads them. */
+export interface RunSettings {
+  run_limit: number
+  run_image: string | null
+  container_env: string[]
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -159,6 +166,8 @@ export const api = {
     request<ProjectView>('PATCH', `/api/projects/${key}`, { repo_path }),
   setBatchSuggest: (key: string, batch_suggest: BatchSuggest) =>
     request<ProjectView>('PATCH', `/api/projects/${key}`, { batch_suggest }),
+  setRunSettings: (key: string, settings: RunSettings) =>
+    request<ProjectView & RunSettings>('PATCH', `/api/projects/${key}`, settings),
   saveGithubToken: (key: string, token: string) =>
     request<void>('PUT', `/api/projects/${key}/github-token`, { token }),
   removeGithubToken: (key: string) => request<void>('DELETE', `/api/projects/${key}/github-token`),
