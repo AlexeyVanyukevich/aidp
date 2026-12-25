@@ -3,17 +3,30 @@ import { waitingLine } from '../../src/card/waiting'
 
 interface Row {
   name: string
-  waiting: { key: string } | null
+  waiting: { keys: string[]; one_frees: boolean } | null
   line: string | null
 }
 const rows: Row[] = [
   { name: 'null', waiting: null, line: null },
-  { name: 'AIDP key', waiting: { key: 'AIDP-12' }, line: "Waiting for AIDP-12's run to finish." },
-  { name: 'ZLR key', waiting: { key: 'ZLR-3' }, line: "Waiting for ZLR-3's run to finish." },
+  {
+    name: 'one key',
+    waiting: { keys: ['AIDP-12'], one_frees: true },
+    line: "Waiting for AIDP-12's run to finish.",
+  },
+  {
+    name: 'two keys, either frees',
+    waiting: { keys: ['AIDP-12', 'AIDP-14'], one_frees: true },
+    line: 'Waiting for one of these runs to finish: AIDP-12, AIDP-14.',
+  },
+  {
+    name: 'two keys, neither frees alone',
+    waiting: { keys: ['AIDP-12', 'AIDP-14'], one_frees: false },
+    line: 'Waiting for runs to finish: AIDP-12, AIDP-14.',
+  },
 ]
 
 describe('waitingLine', () => {
-  it.each(rows)('$name', ({ waiting, line }) => {
+  it.each(rows)('$name (AC14)', ({ waiting, line }) => {
     expect(waitingLine(waiting)).toBe(line)
   })
 })

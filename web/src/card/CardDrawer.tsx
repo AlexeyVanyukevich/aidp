@@ -106,7 +106,7 @@ export function CardDrawer() {
     seenProposals.current = new Set(proposals.data.map((p) => p.id))
     if (fresh.length > 0) setMessage(fresh.map((p) => `New proposal: ${p.title}.`).join(' '))
   }, [proposals.data, setMessage])
-  // The waiting line is announced when it appears or its key changes while the card is open.
+  // The waiting line is announced when it appears or changes while the card is open.
   const waitingText = waitingLine(task.data?.waiting_for ?? null)
   const seenWaiting = useRef<{ text: string | null } | undefined>(undefined)
   useEffect(() => {
