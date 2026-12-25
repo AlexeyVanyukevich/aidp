@@ -965,7 +965,13 @@ describe('claiming resumes and cleanups', () => {
     const { runId } = await queuedCleanup()
     expect((await claim()).json().work).toEqual({
       kind: 'cleanup',
-      run: { id: runId, repo_path: '/repos/PAY', worktree_path: '/wt/x' },
+      run: {
+        id: runId,
+        repo_path: '/repos/PAY',
+        worktree_path: '/wt/x',
+        isolated: false,
+        project_key: 'PAY',
+      },
     })
     expect(await runRow(runId)).toMatchObject({
       status: 'cancelled',
@@ -2201,7 +2207,7 @@ describe('one run at a time in a project', () => {
         .where('id', '=', queued[0]!.runId)
         .execute()
     expect((await waitingFor(queued[0]!.taskId))?.waiting_for).toEqual(
-      expectKey ? { key: 'AAA-1' } : null,
+      expectKey ? { keys: ['AAA-1'], one_frees: true } : null,
     )
   })
 
@@ -2218,7 +2224,10 @@ describe('one run at a time in a project', () => {
       .set({ started_at: at(-10) })
       .where('id', '=', running.runId)
       .execute()
-    expect((await waitingFor(queued[0]!.taskId))?.waiting_for).toEqual({ key: 'AAA-9' })
+    expect((await waitingFor(queued[0]!.taskId))?.waiting_for).toEqual({
+      keys: ['AAA-9', 'AAA-1'],
+      one_frees: false,
+    })
   })
 
   interface TellRow {
@@ -2249,9 +2258,383 @@ describe('one run at a time in a project', () => {
       expect(work.run.id).toBe(queued[0]!.runId)
       await sleep(300)
       expect(seen).toContain(queued[1]!.taskId)
-      expect((await waitingFor(queued[1]!.taskId))?.waiting_for).toEqual({ key: 'AAA-2' })
+      expect((await waitingFor(queued[1]!.taskId))?.waiting_for).toEqual({
+        keys: ['AAA-2'],
+        one_frees: true,
+      })
     } finally {
       off()
     }
+  })
+})
+
+/** A running run's mode, or a queued one's: `new` is a run never claimed. */
+type Mode = 'iso' | 'plain' | 'new'
+const stored = (mode: Mode) => (mode === 'new' ? null : mode === 'iso')
+
+/** Project AAA at `limit`, with runs running and queued in the modes given, oldest first. */
+async function limited(limit: number, running: Mode[], queued: Mode[]) {
+  const first = await seedQueuedRun(db(), { projectKey: 'AAA', number: 100 })
+  await db().deleteFrom('runs').where('id', '=', first.runId).execute()
+  await db()
+    .updateTable('projects')
+    .set({ run_limit: limit })
+    .where('id', '=', first.projectId)
+    .execute()
+  const runningRuns = []
+  for (const [index, mode] of running.entries()) {
+    const run = await seedRunningRun(db(), { projectId: first.projectId, number: index + 1 })
+    await db()
+      .updateTable('runs')
+      .set({ isolated: stored(mode), started_at: at(-1_000 + index) })
+      .where('id', '=', run.runId)
+      .execute()
+    runningRuns.push(run)
+  }
+  const queuedRuns = []
+  for (const [index, mode] of queued.entries()) {
+    const run = await seedQueuedRun(db(), { projectId: first.projectId, number: index + 20 })
+    await db()
+      .updateTable('runs')
+      .set({ isolated: stored(mode), queued_at: at(-500 + index) })
+      .where('id', '=', run.runId)
+      .execute()
+    queuedRuns.push(run)
+  }
+  return { projectId: first.projectId, running: runningRuns, queued: queuedRuns }
+}
+
+describe('a project’s run limit', () => {
+  const service = () => new RunnerService(db(), app.bus, () => now)
+  const MAIN = ['spec', 'delivery'] as const
+  const many = <T>(count: number, value: T): T[] => Array.from({ length: count }, () => value)
+
+  interface LimitRow {
+    name: string
+    limit: number
+    running: Mode[]
+    queued: Mode[]
+    /** The place among AAA's queued runs of the one claimed; null for the other project's. */
+    claimed: number | null
+  }
+  const LIMITS: LimitRow[] = [
+    { name: 'limit 1, one running', limit: 1, running: ['plain'], queued: ['new'], claimed: null },
+    { name: 'limit 1, none running', limit: 1, running: [], queued: ['new'], claimed: 0 },
+    {
+      name: 'limit 1 after a lowering',
+      limit: 1,
+      running: ['iso'],
+      queued: ['new'],
+      claimed: null,
+    },
+    { name: 'limit 2, none running', limit: 2, running: [], queued: ['new'], claimed: 0 },
+    {
+      name: 'limit 2, beside an isolated run',
+      limit: 2,
+      running: ['iso'],
+      queued: ['new'],
+      claimed: 0,
+    },
+    {
+      name: 'limit 2, isolated beside a plain',
+      limit: 2,
+      running: ['plain'],
+      queued: ['new'],
+      claimed: 0,
+    },
+    {
+      name: 'limit 2, plain beside isolated',
+      limit: 2,
+      running: ['iso'],
+      queued: ['plain'],
+      claimed: 0,
+    },
+    {
+      name: 'limit 2, never a second plain',
+      limit: 2,
+      running: ['plain'],
+      queued: ['plain'],
+      claimed: null,
+    },
+    {
+      name: 'limit 2, a held plain is passed',
+      limit: 2,
+      running: ['plain'],
+      queued: ['plain', 'new'],
+      claimed: 1,
+    },
+    { name: 'limit 2, full', limit: 2, running: ['iso', 'iso'], queued: ['new'], claimed: null },
+    {
+      name: 'limit 3, two running',
+      limit: 3,
+      running: ['iso', 'plain'],
+      queued: ['plain', 'iso'],
+      claimed: 1,
+    },
+    {
+      name: 'limit 3, full',
+      limit: 3,
+      running: ['iso', 'iso', 'iso'],
+      queued: ['new'],
+      claimed: null,
+    },
+    {
+      name: '25 held back and older',
+      limit: 2,
+      running: ['iso', 'iso'],
+      queued: many(25, 'new'),
+      claimed: null,
+    },
+  ]
+  it.each(LIMITS)(
+    'claims under the limit: $name (AC5)',
+    async ({ limit, running, queued, claimed }) => {
+      const a = await limited(limit, running, queued)
+      const b = await seedQueuedRun(db(), { projectKey: 'BBB' })
+      const work = (await service().claim('r1', 0, MAIN)) as { run: { id: string } }
+      const expected = claimed === null ? b.runId : a.queued[claimed]!.runId
+      expect(work.run.id).toBe(expected)
+      if (claimed !== null && queued[claimed] === 'new')
+        expect((await runRow(expected)).isolated).toBe(limit > 1)
+      const rows = await db()
+        .selectFrom('runs')
+        .innerJoin('tasks', 'tasks.id', 'runs.task_id')
+        .select('runs.isolated')
+        .where('tasks.project_id', '=', a.projectId)
+        .where('runs.status', '=', 'running')
+        .execute()
+      expect(rows.length).toBeLessThanOrEqual(Math.max(limit, running.length))
+      expect(rows.filter((row) => row.isolated !== true).length).toBeLessThanOrEqual(1)
+    },
+  )
+
+  it.each([
+    { first: 1, then: 3, isolated: false },
+    { first: 3, then: 1, isolated: true },
+  ])(
+    'keeps the mode of a first claim at limit $first through a resume at $then (AC6)',
+    async ({ first, then, isolated }) => {
+      const a = await limited(first, [], ['new'])
+      const claimedAt = (await service().claim('r1', 0, MAIN)) as { run: { isolation: unknown } }
+      expect(claimedAt.run.isolation !== null).toBe(isolated)
+      await db()
+        .updateTable('projects')
+        .set({ run_limit: then })
+        .where('id', '=', a.projectId)
+        .execute()
+      await db()
+        .updateTable('runs')
+        .set({ status: 'queued', pending: 'resume', queued_at: at(0) })
+        .where('id', '=', a.queued[0]!.runId)
+        .execute()
+      const resumed = (await service().claim('r1', 0, MAIN)) as {
+        kind: string
+        run: { isolation: unknown }
+      }
+      expect(resumed.kind).toBe('resume')
+      expect(resumed.run.isolation !== null).toBe(isolated)
+      expect((await runRow(a.queued[0]!.runId)).isolated).toBe(isolated)
+    },
+  )
+
+  it.each(Array.from({ length: 10 }, (_, round) => ({ round })))(
+    'takes exactly two of four claims made together at limit 2 (round $round) (AC7)',
+    async () => {
+      await limited(2, [], many(4, 'new'))
+      const results = await Promise.all(
+        ['r1', 'r2', 'r3', 'r4'].map((runner) => service().claim(runner, 0, MAIN)),
+      )
+      expect(results.filter((work) => work !== null)).toHaveLength(2)
+      const running = await db()
+        .selectFrom('runs')
+        .select('id')
+        .where('status', '=', 'running')
+        .execute()
+      expect(running).toHaveLength(2)
+    },
+  )
+
+  it('wakes a waiting claim and the waiting card on a raised limit (AC8)', async () => {
+    const a = await limited(1, ['plain'], ['new'])
+    const patch = (run_limit: number) =>
+      app.inject({ method: 'PATCH', url: '/api/projects/AAA', payload: { run_limit } })
+    const seen: string[] = []
+    const off = app.bus.subscribe((m: BoardMessage) => {
+      if (m.topic === 'task.updated') seen.push(m.taskId)
+    })
+    try {
+      const started = Date.now()
+      const pending = service().claim('r1', 30_000, MAIN)
+      await new Promise((done) => setTimeout(done, 300))
+      seen.length = 0
+      expect((await patch(2)).statusCode).toBe(200)
+      expect(await pending).toMatchObject({ run: { id: a.queued[0]!.runId } })
+      expect(Date.now() - started).toBeLessThan(10_000)
+      await new Promise((done) => setTimeout(done, 300))
+      expect(seen).toContain(a.queued[0]!.taskId)
+      expect((await patch(1)).statusCode).toBe(200)
+      for (const id of [a.running[0]!.runId, a.queued[0]!.runId])
+        expect(await runRow(id)).toMatchObject({ status: 'running', cancel_requested: false })
+    } finally {
+      off()
+    }
+  })
+
+  it.each([
+    { limit: 3, isolated: true },
+    { limit: 1, isolated: false },
+  ])(
+    'carries the mode on a claim, a resume and a cleanup at limit $limit (AC9)',
+    async ({ limit, isolated }) => {
+      const a = await limited(limit, [], ['new'])
+      const project = (values: { run_image: string; container_env: string[] }) =>
+        db().updateTable('projects').set(values).where('id', '=', a.projectId).execute()
+      const before = { run_image: 'acme/one', container_env: ['NPM_TOKEN'] }
+      const after = { run_image: 'acme/two', container_env: ['OTHER'] }
+      await project(before)
+      const runId = a.queued[0]!.runId
+      const first = (await service().claim('r1', 0, MAIN)) as { run: { isolation: unknown } }
+      expect(first.run.isolation).toEqual(isolated ? before : null)
+      await project(after)
+      await db()
+        .updateTable('runs')
+        .set({ status: 'queued', pending: 'resume', queued_at: at(0) })
+        .where('id', '=', runId)
+        .execute()
+      const resumed = (await service().claim('r1', 0, MAIN)) as { run: { isolation: unknown } }
+      expect(resumed.run.isolation).toEqual(isolated ? after : null)
+      await db()
+        .updateTable('runs')
+        .set({ status: 'cancelled', pending: 'cleanup', queued_at: at(0), worktree_path: '/wt/x' })
+        .where('id', '=', runId)
+        .execute()
+      expect(await service().claim('r1', 0, MAIN)).toEqual({
+        kind: 'cleanup',
+        run: {
+          id: runId,
+          repo_path: '/repos/AAA',
+          worktree_path: '/wt/x',
+          isolated,
+          project_key: 'AAA',
+        },
+      })
+    },
+  )
+
+  interface WaitingRow {
+    name: string
+    limit: number
+    running: Mode[]
+    queued: Mode
+    queuedStatus?: 'paused'
+    /** The places among the running runs of those named, and whether one ending frees it. */
+    expected: { named: number[]; one_frees: boolean } | null
+  }
+  const named = (places: number[], one_frees: boolean) => ({ named: places, one_frees })
+  const WAITING: WaitingRow[] = [
+    { name: 'below the limit', limit: 2, running: ['iso'], queued: 'new', expected: null },
+    {
+      name: 'below, isolated beside a plain',
+      limit: 2,
+      running: ['plain'],
+      queued: 'new',
+      expected: null,
+    },
+    {
+      name: 'below, plain beside isolated',
+      limit: 2,
+      running: ['iso'],
+      queued: 'plain',
+      expected: null,
+    },
+    {
+      name: 'below, plain beside a plain',
+      limit: 3,
+      running: ['iso', 'plain'],
+      queued: 'plain',
+      expected: named([1], true),
+    },
+    {
+      name: 'never claimed at limit 1',
+      limit: 1,
+      running: ['plain'],
+      queued: 'new',
+      expected: named([0], true),
+    },
+    {
+      name: 'isolated at limit 1',
+      limit: 1,
+      running: ['plain'],
+      queued: 'iso',
+      expected: named([0], true),
+    },
+    {
+      name: 'at the limit',
+      limit: 2,
+      running: ['iso', 'iso'],
+      queued: 'new',
+      expected: named([0, 1], true),
+    },
+    {
+      name: 'at it, with a plain running',
+      limit: 2,
+      running: ['iso', 'plain'],
+      queued: 'new',
+      expected: named([0, 1], true),
+    },
+    {
+      name: 'at it, plain beside a plain',
+      limit: 2,
+      running: ['iso', 'plain'],
+      queued: 'plain',
+      expected: named([1], true),
+    },
+    {
+      name: 'at it, plain beside isolated',
+      limit: 2,
+      running: ['iso', 'iso'],
+      queued: 'plain',
+      expected: named([0, 1], true),
+    },
+    {
+      name: 'over the limit',
+      limit: 2,
+      running: ['iso', 'iso', 'iso'],
+      queued: 'new',
+      expected: named([0, 1, 2], false),
+    },
+    {
+      name: 'over it, plain beside a plain',
+      limit: 1,
+      running: ['iso', 'plain'],
+      queued: 'plain',
+      expected: named([0, 1], false),
+    },
+    {
+      name: 'a run not queued',
+      limit: 1,
+      running: ['plain'],
+      queued: 'new',
+      queuedStatus: 'paused',
+      expected: null,
+    },
+  ]
+  it.each(WAITING)('reads waiting_for $name (AC13)', async (row) => {
+    const a = await limited(row.limit, row.running, [row.queued])
+    if (row.queuedStatus !== undefined)
+      await db()
+        .updateTable('runs')
+        .set({ status: row.queuedStatus, queued_at: null })
+        .where('id', '=', a.queued[0]!.runId)
+        .execute()
+    const view = await new TaskRepository(db()).get(a.queued[0]!.taskId)
+    expect(view?.waiting_for).toEqual(
+      row.expected === null
+        ? null
+        : {
+            keys: row.expected.named.map((place) => `AAA-${place + 1}`),
+            one_frees: row.expected.one_frees,
+          },
+    )
   })
 })

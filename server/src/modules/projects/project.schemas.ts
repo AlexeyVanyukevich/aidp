@@ -22,6 +22,14 @@ export const UpdateProjectBody = Type.Object(
   {
     setup_command: Type.Optional(SetupCommand),
     batch_suggest: Type.Optional(Type.Union(BATCH_SUGGESTS.map((value) => Type.Literal(value)))),
+    run_limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 10 })),
+    // Null: the board's default image. No space, and no leading dash a docker command would take
+    // as a flag.
+    run_image: Type.Optional(
+      Type.Union([Type.String({ maxLength: 300, pattern: '^[^\\s-][^\\s]*$' }), Type.Null()]),
+    ),
+    // Each name, and how many, are checked in the service so a refusal names the name.
+    container_env: Type.Optional(Type.Array(Type.String({ maxLength: 200 }), { maxItems: 200 })),
     // Null: switch to the clone the board keeps.
     repo_path: Type.Optional(
       Type.Union([Type.String({ minLength: 1, maxLength: 1000 }), Type.Null()]),

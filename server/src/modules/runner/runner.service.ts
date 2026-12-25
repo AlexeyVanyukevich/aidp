@@ -92,6 +92,11 @@ export interface RunWork {
    */
   previous_plans: { run: number; spec_version: number; accepted: boolean; body_md: string }[]
   plan_answers: { run: number; spec_version: number; approved: boolean; text: string }[]
+  /**
+   * A spec or delivery run carried in a clone and a container of its own, with the project's
+   * current image and variable names; null for every other run.
+   */
+  isolation: { run_image: string | null; container_env: string[] } | null
   /** The owner’s note on the plan this run builds from, given with Approve plan; else null. */
   plan_note: string | null
   /** The plan a Re-run copied into this run; the run starts no planner. */
@@ -124,7 +129,16 @@ export type Work =
       allowed_files: string[]
       approved_migrations: { path: string; content: string }[]
     }
-  | { kind: 'cleanup'; run: { id: string; repo_path: string; worktree_path: string | null } }
+  | {
+      kind: 'cleanup'
+      run: {
+        id: string
+        repo_path: string
+        worktree_path: string | null
+        isolated: boolean
+        project_key: string
+      }
+    }
 
 /** The card states a run may start from: a title or rephrase run starts beside any of its two. */
 const START_STATES: Record<RunKind, readonly TaskState[]> = {
@@ -205,18 +219,21 @@ export class RunnerService {
    * of Ready for a delivery run, out of Spec draft for a spec run, out of Backlog and Spec review
    * for a title run — is skipped, and cancelled, rather than handed over.
    *
-   * A spec or delivery start or resume is taken only when no spec or delivery run of its project
-   * is `running`: the select leaves such a run out, so a held-back run is never picked. Once
-   * picked, the claim takes the project's advisory lock and checks again: a claim that held it
-   * before may have taken a run since. The key is a hash of the project id, so a collision only
-   * makes two projects' claims wait on each other. No `projects` row is locked.
+   * A spec or delivery start or resume is taken only when fewer than the project's `run_limit`
+   * of its spec and delivery runs are `running` and, for a run that is not isolated, no other
+   * run that is not isolated is: the select leaves such a run out, so a held-back run is never
+   * picked. A run never claimed counts as isolated when the limit is above 1, which the claim
+   * then stores. Once picked, the claim takes the project's advisory lock and checks again: a
+   * claim that held it before may have taken a run since. The key is a hash of the project id,
+   * so a collision only makes two projects' claims wait on each other. No `projects` row is
+   * locked.
    */
   private async tryClaim(runnerId: string, kinds: readonly RunKind[]): Promise<Work | null> {
     for (let attempt = 0; attempt < 20; attempt++) {
       const outcome = await this.db.transaction().execute(async (trx) => {
         const run = await trx
           .selectFrom('runs')
-          .select(['id', 'task_id', 'kind', 'pending', 'resume_message'])
+          .select(['id', 'task_id', 'kind', 'pending', 'resume_message', 'isolated'])
           .where('queued_at', 'is not', null)
           // A run with no task (an ideas run) is claimed on its own routes, never here.
           .where('task_id', 'is not', null)
@@ -227,12 +244,23 @@ export class RunnerService {
           )
           .where(
             sql<boolean>`(
-            runs.pending = 'cleanup' or runs.kind not in ('spec', 'delivery') or not exists (
-              select 1 from runs as active
-              join tasks as active_task on active_task.id = active.task_id
-              join tasks as own_task on own_task.id = runs.task_id
-              where active_task.project_id = own_task.project_id
-                and active.status = 'running' and active.kind in ('spec', 'delivery')
+            runs.pending = 'cleanup' or runs.kind not in ('spec', 'delivery') or exists (
+              select 1 from tasks as own_task
+              join projects as own_project on own_project.id = own_task.project_id
+              where own_task.id = runs.task_id
+                and (
+                  select count(*) from runs as active
+                  join tasks as active_task on active_task.id = active.task_id
+                  where active_task.project_id = own_project.id
+                    and active.status = 'running' and active.kind in ('spec', 'delivery')
+                ) < own_project.run_limit
+                and (coalesce(runs.isolated, own_project.run_limit > 1) or not exists (
+                  select 1 from runs as active
+                  join tasks as active_task on active_task.id = active.task_id
+                  where active_task.project_id = own_project.id
+                    and active.status = 'running' and active.kind in ('spec', 'delivery')
+                    and active.isolated is not true
+                ))
             ))`,
           )
           .orderBy('queued_at')
@@ -255,13 +283,22 @@ export class RunnerService {
             .selectFrom('runs')
             .innerJoin('tasks', 'tasks.id', 'runs.task_id')
             .innerJoin('projects', 'projects.id', 'tasks.project_id')
-            .select(['projects.repo_path', 'runs.worktree_path'])
+            .select([
+              'projects.repo_path',
+              'runs.worktree_path',
+              'runs.isolated',
+              'projects.key as project_key',
+            ])
             .where('runs.id', '=', run.id)
             .executeTakeFirstOrThrow()
-          return { kind: 'cleanup' as const, run: { id: run.id, ...row } }
+          return {
+            kind: 'cleanup' as const,
+            run: { id: run.id, ...row, isolated: row.isolated === true },
+          }
         }
 
         const holdsProject = run.kind === 'spec' || run.kind === 'delivery'
+        let isolated: boolean | null = null
         if (holdsProject) {
           const owner = await trx
             .selectFrom('tasks')
@@ -271,15 +308,23 @@ export class RunnerService {
           await sql`select pg_advisory_xact_lock(hashtextextended(${owner.project_id}::text, 0))`.execute(
             trx,
           )
+          const { run_limit: limit } = await trx
+            .selectFrom('projects')
+            .select('run_limit')
+            .where('id', '=', owner.project_id)
+            .executeTakeFirstOrThrow()
           const active = await trx
             .selectFrom('runs')
             .innerJoin('tasks', 'tasks.id', 'runs.task_id')
-            .select('runs.id')
+            .select('runs.isolated')
             .where('tasks.project_id', '=', owner.project_id)
             .where('runs.status', '=', 'running')
             .where('runs.kind', 'in', ['spec', 'delivery'])
-            .executeTakeFirst()
-          if (active !== undefined) return 'skipped' as const
+            .execute()
+          isolated = run.isolated ?? limit > 1
+          if (active.length >= limit) return 'skipped' as const
+          if (!isolated && active.some((other) => other.isolated !== true))
+            return 'skipped' as const
         }
 
         const claimedRun = {
@@ -288,6 +333,7 @@ export class RunnerService {
           last_heartbeat_at: now,
           pending: null,
           queued_at: null,
+          ...(isolated === null ? {} : { isolated }),
         }
         if (run.pending === 'resume') {
           // The answer or the Resume already moved the card to Running.
@@ -486,7 +532,10 @@ export class RunnerService {
         'runs.pr_url',
         'runs.base_md',
         'runs.test_command as run_test_command',
+        'runs.isolated',
         'projects.id as project_id',
+        'projects.run_image',
+        'projects.container_env',
         'specs.version',
         'tasks.id as task_id',
         'tasks.number',
@@ -619,6 +668,10 @@ export class RunnerService {
           : startCommands(stated)),
       },
       links,
+      isolation:
+        row.isolated === true
+          ? { run_image: row.run_image, container_env: row.container_env }
+          : null,
       previous_plans: previous,
       plan_answers: answers,
       plan_note: note,

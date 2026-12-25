@@ -1,6 +1,6 @@
 import { sql, type Kysely, type Transaction } from 'kysely'
 import type { Database, MemberRole } from '../../db/schema.js'
-import { publish } from '../../shared/bus.js'
+import { publish, publishRunLimitChange } from '../../shared/bus.js'
 import type { BatchSuggest } from '../../shared/vocabulary.js'
 
 export interface ProjectView {
@@ -13,7 +13,16 @@ export interface ProjectView {
   base_branch: string
   setup_command: string | null
   batch_suggest: BatchSuggest
+  /** How many of its spec and delivery runs go at once. */
+  run_limit: number
+  /** The image isolated runs use; null for the board's default. */
+  run_image: string | null
+  /** The names of the variables an isolated run's containers get. */
+  container_env: string[]
 }
+
+/** What a project's run settings can be changed to. */
+export type RunSettings = Partial<Pick<ProjectView, 'run_limit' | 'run_image' | 'container_env'>>
 
 export interface TestCommandView {
   id: string
@@ -51,6 +60,9 @@ const COLUMNS = [
   'base_branch',
   'setup_command',
   'batch_suggest',
+  'run_limit',
+  'run_image',
+  'container_env',
 ] as const
 
 const TEST_COMMAND_COLUMNS = ['id', 'name', 'command', 'is_default'] as const
@@ -252,10 +264,13 @@ export class ProjectRepository {
     return this.db.selectFrom('projects').select(['key', 'repo_path']).orderBy('key').execute()
   }
 
-  /** Sets only the fields given, in one statement, in `trx` when one is given. */
+  /**
+   * Sets only the fields given, in one statement, in `trx` when one is given. A change of
+   * `run_limit` is announced in the same transaction, one of its own when none is given.
+   */
   update(
     key: string,
-    changes: {
+    changes: RunSettings & {
       setup_command?: string | null
       batch_suggest?: BatchSuggest
       repo_path?: string
@@ -263,12 +278,29 @@ export class ProjectRepository {
     },
     trx: Kysely<Database> = this.db,
   ): Promise<ProjectView | undefined> {
-    return trx
-      .updateTable('projects')
-      .set(changes)
-      .where('key', '=', key)
-      .returning(COLUMNS)
-      .executeTakeFirst()
+    const write = async (on: Kysely<Database>) =>
+      on
+        .updateTable('projects')
+        .set(changes)
+        .where('key', '=', key)
+        .returning(COLUMNS)
+        .executeTakeFirst()
+    if (changes.run_limit === undefined) return write(trx)
+    const announced = async (on: Transaction<Database>) => {
+      const before = await on
+        .selectFrom('projects')
+        .select(['id', 'run_limit'])
+        .where('key', '=', key)
+        .forNoKeyUpdate()
+        .executeTakeFirst()
+      const updated = await write(on)
+      if (before !== undefined && before.run_limit !== changes.run_limit)
+        await publishRunLimitChange(on, before.id)
+      return updated
+    }
+    return trx.isTransaction
+      ? announced(trx as Transaction<Database>)
+      : trx.transaction().execute(announced)
   }
 
   /**
@@ -361,7 +393,9 @@ export class ProjectRepository {
 
   /** The project and its first default command, in one transaction. */
   insert(
-    input: Omit<ProjectView, 'id' | 'batch_suggest' | 'repo_kept'> & { repo_kept?: boolean },
+    input: Omit<ProjectView, 'id' | 'batch_suggest' | 'repo_kept' | keyof RunSettings> & {
+      repo_kept?: boolean
+    },
     command: string,
     ownerId: string,
   ): Promise<ProjectView> {
