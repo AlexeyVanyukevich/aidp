@@ -181,6 +181,7 @@ describe('save_prototype (AC2, AC4)', () => {
     const client = await deliverySession()
     const result = await save(client, PAGE)
     expect(result.isError).toBe(true)
+    expect(text(result)).toContain('belongs to a spec run')
     expect(await rows()).toHaveLength(0)
   })
 
