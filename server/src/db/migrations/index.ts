@@ -29,6 +29,7 @@ import * as cacheWrite5m from './027_cache_write_5m.js'
 import * as invitations from './028_invitations.js'
 import * as pullResults from './029_pull_results.js'
 import * as userIdentities from './030_user_identities.js'
+import * as specPrototypes from './031_spec_prototypes.js'
 
 /**
  * Listed rather than discovered from disk: a file provider imports at runtime, which fails
@@ -66,4 +67,5 @@ export const migrations: Record<string, Migration> = {
   '028_invitations': invitations,
   '029_pull_results': pullResults,
   '030_user_identities': userIdentities,
+  '031_spec_prototypes': specPrototypes,
 }
