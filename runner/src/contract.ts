@@ -159,6 +159,12 @@ export interface LinkedProject {
   base_branch: string
 }
 
+/** What an isolated run's container is made from and given: the project's settings now. */
+export interface Isolation {
+  run_image: string | null
+  container_env: string[]
+}
+
 export interface RunWork {
   id: string
   number: number
@@ -206,6 +212,11 @@ export interface RunWork {
   }
   /** The projects this one links to, read-only, ordered by key; absent from an older board. */
   links?: LinkedProject[]
+  /**
+   * Set for a run carried in a clone and a container of its own; null, or absent from an older
+   * board, for one carried on this machine.
+   */
+  isolation?: Isolation | null
   /** Earlier plans for a planner starting again; absent from an older board. */
   previous_plans?: { run: number; spec_version?: number; accepted: boolean; body_md: string }[]
   /** The owner's words at earlier plan gates on this spec version; absent from an older board. */
@@ -248,7 +259,17 @@ export type Work =
        */
       approved_migrations?: unknown
     }
-  | { kind: 'cleanup'; run: { id: string; repo_path: string; worktree_path: string | null } }
+  | {
+      kind: 'cleanup'
+      run: {
+        id: string
+        repo_path: string
+        worktree_path: string | null
+        /** Whether the run had a clone and a container; absent from an older board. */
+        isolated?: boolean
+        project_key?: string
+      }
+    }
 
 export type StartWork = Extract<Work, { kind: 'start' }>
 

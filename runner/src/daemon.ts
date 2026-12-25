@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { BoardApi } from './api.js'
+import { IsolatedGit, type Mirrored } from './clone.js'
 import { ConfigurationError, loadRunnerConfig, type RunnerConfig } from './config.js'
 import type { RunKind, Work } from './contract.js'
 import { carryOut, cleanUp, type Outcome, type Phases } from './delivery.js'
@@ -21,6 +22,8 @@ import { suggestTitle } from './titling.js'
 import { Git } from './git.js'
 import type { CredentialLookup } from './git-token.js'
 import { realKeepAwake, type KeepAwake } from './keep-awake.js'
+import { readLinked } from './linked.js'
+import { runPaths } from './run-steps.js'
 import { continuePhase, endPhase, restartPhase, rolloverPhase, startPhase } from './phases/phase.js'
 import { EventSink, dropSpooledRunEnds } from './sink.js'
 import { checkTestCommand, type CheckTestCommand } from './command-check.js'
@@ -193,10 +196,28 @@ export class Daemon {
 
   /** Never handed on: a cleanup runs no hook, so the old code carries it out. */
   private async cleanUp(work: Extract<Work, { kind: 'cleanup' }>): Promise<void> {
+    const { id, repo_path, isolated, project_key } = work.run
     await cleanUp(work, {
-      git: this.git,
+      git:
+        isolated === true && project_key !== undefined
+          ? this.isolatedGit(id, { key: project_key, repo_path }, [])
+          : this.git,
       config: this.config,
       ...(this.overrides.clock === undefined ? {} : { clock: this.overrides.clock }),
+    })
+  }
+
+  /**
+   * An isolated run's git: a clone from the board's mirror where a plain run has a worktree. The
+   * linked projects are the claim's and those of the checkouts already made.
+   */
+  private isolatedGit(runId: string, project: Mirrored, links: readonly Mirrored[]): Git {
+    const paths = runPaths(this.config.home, runId)
+    return new IsolatedGit(this.git, {
+      home: this.config.home,
+      worktree: paths.worktree,
+      project,
+      links: [...links, ...readLinked(paths.runDir)],
     })
   }
 
@@ -378,6 +399,9 @@ export class Daemon {
         })
         .catch(() => undefined)
     }, this.config.heartbeatMs)
+    const git = work.run.isolation
+      ? this.isolatedGit(runId, work.run.project, work.run.links ?? [])
+      : this.git
     let token = ''
     // Only the main lane's runs hold the Mac awake; title and rephrase runs do not.
     const release =
@@ -387,7 +411,7 @@ export class Daemon {
     try {
       const deps = {
         api: this.api,
-        git: this.git,
+        git,
         sink: new EventSink(
           this.api,
           join(this.config.home, 'runs', runId, 'events.ndjson'),
@@ -432,6 +456,15 @@ export class Daemon {
             checkCommand: deps.checkCommand,
           })
     } finally {
+      // Whatever the carry came to, an isolated run's commits are in its mirror now.
+      if (work.run.isolation)
+        await git
+          .keepBranch()
+          .catch((error: unknown) =>
+            console.error(
+              `board-cli: run ${runId}: its branch was not kept: ${error instanceof Error ? error.message : String(error)}`,
+            ),
+          )
       clearInterval(heartbeat)
       release()
     }
