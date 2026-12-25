@@ -290,11 +290,15 @@ export class RunContainer {
     this.started = true
   }
 
-  /** Waits for the private Docker daemon to answer the container's user. */
+  /**
+   * Waits for the private Docker daemon to answer. It is asked as root: the container starts the
+   * daemon only once its user has taken the runner's id, and that fails, ending the container,
+   * while a process of the user's runs.
+   */
   private async ready(): Promise<void> {
     let last = ''
     for (let i = 0; i < READY_TRIES; i++) {
-      const answer = await this.o.engine.run(['exec', '-u', 'node', this.name, 'docker', 'version'])
+      const answer = await this.o.engine.run(['exec', '-u', 'root', this.name, 'docker', 'version'])
       if (answer.code === 0) return
       last = answer.stderr
       await new Promise((done) => setTimeout(done, 1_000))

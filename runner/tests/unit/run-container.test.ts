@@ -124,6 +124,14 @@ describe('a run’s container', () => {
     ).toEqual(row.after)
   })
 
+  it('runs nothing as the container’s user while it may be taking the runner’s', async () => {
+    const engine = new FakeEngine()
+    await box(engine, 'r10').ensure()
+    // Changing a user's id fails while a process of theirs runs, and the container would end.
+    const execs = engine.calls.filter((c) => c[0] === 'exec')
+    expect(execs.map((c) => c[2])).toEqual(['root'])
+  })
+
   it('stops a container an earlier daemon left running before using it (R23)', async () => {
     const engine = new FakeEngine()
     await box(engine, 'r3').ensure()
