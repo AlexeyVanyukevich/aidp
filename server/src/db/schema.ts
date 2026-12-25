@@ -47,6 +47,12 @@ export interface ProjectsTable {
   base_branch: string
   setup_command: string | null
   batch_suggest: Generated<BatchSuggest>
+  /** How many of its spec and delivery runs go at once; above 1 each new run is isolated. */
+  run_limit: Generated<number>
+  /** The image isolated runs use; null for the board's default. */
+  run_image: ColumnType<string | null, string | null | undefined, string | null>
+  /** The names of the variables an isolated run's containers get; never values. */
+  container_env: ColumnType<string[], string[] | undefined, string[]>
   next_task_number: Generated<number>
   created_at: Generated<Date>
 }
@@ -147,6 +153,8 @@ export interface RunsTable {
   /** A send-back's: the number of the delivery run it continues. */
   continues_run: ColumnType<number | null, number | null | undefined, number | null>
   fix_loops: Generated<number>
+  /** Fixed at the first claim of a spec or delivery run; null until then. */
+  isolated: ColumnType<boolean | null, boolean | null | undefined, boolean | null>
   failure_reason: string | null
   runner_id: string | null
   cancel_requested: Generated<boolean>
