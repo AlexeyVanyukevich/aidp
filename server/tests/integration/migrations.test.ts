@@ -704,7 +704,7 @@ describe('030 user_identities (AC11)', () => {
     const db = getTestDb()
     const migrator = new Migrator({ db, provider: { getMigrations: async () => migrations } })
     try {
-      expect((await migrator.migrateDown()).error).toBeUndefined()
+      expect((await migrator.migrateTo('029_pull_results')).error).toBeUndefined()
       await expect(sql`select 1 from user_identities`.execute(db)).rejects.toThrow()
     } finally {
       expect((await migrator.migrateToLatest()).error).toBeUndefined()
