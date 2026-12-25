@@ -5495,3 +5495,39 @@ describe('the record of each failure (AIDP-181)', () => {
     })
   })
 })
+
+describe('a run whose spec has a prototype', () => {
+  const PAGE = '<main><h1>SECRET-PAGE-TEXT</h1></main>'
+  const WITH: RunWork = {
+    ...RUN,
+    spec: {
+      ...RUN.spec!,
+      prototype: { html: PAGE, states: ['default', 'empty'], kit_gaps: ['Tabs'] },
+    },
+  }
+
+  it('writes the page to the run directory and names it in plan, build and verify', async () => {
+    const h = harness({})
+    await carryOut({ kind: 'start', run: WITH } as Extract<Work, { kind: 'start' }>, h.deps)
+    const path = join(h.home, 'runs', RUN.id, 'prototype.html')
+    expect(readFileSync(path, 'utf8')).toBe(PAGE)
+    for (const name of ['plan-1', 'build-1', 'verify-1']) {
+      const text = h.handoffs[name] ?? ''
+      expect(text).toContain(
+        `<prototype spec_version="${RUN.spec!.version}" characters="${PAGE.length}" path="${path}">`,
+      )
+      expect(text).toContain('<state>empty</state>')
+      expect(text).toContain('<kit_gap>Tabs</kit_gap>')
+      expect(text).not.toContain('SECRET-PAGE-TEXT')
+    }
+  })
+
+  it.each([
+    ['a null prototype', { ...RUN, spec: { ...RUN.spec!, prototype: null } }],
+    ['no prototype field', RUN],
+  ])('hands no element for %s', async (_name, run) => {
+    const h = harness({})
+    await carryOut({ kind: 'start', run } as Extract<Work, { kind: 'start' }>, h.deps)
+    for (const text of Object.values(h.handoffs)) expect(text).not.toContain('<prototype')
+  })
+})

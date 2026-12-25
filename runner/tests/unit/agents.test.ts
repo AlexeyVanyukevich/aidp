@@ -195,12 +195,14 @@ describe('the spec-writer', () => {
     'Glob',
     'mcp__board__get_task',
     'mcp__board__get_spec',
+    'mcp__board__get_prototype',
     'mcp__board__list_projects',
     'mcp__board__list_tasks',
     'mcp__board__read_task',
     'mcp__board__propose_task',
     'mcp__board__list_proposals',
     'mcp__board__save_spec',
+    'mcp__board__save_prototype',
     'mcp__board__log_step',
     'mcp__board__request_approval',
     'mcp__board__lookup_package',
@@ -1986,5 +1988,73 @@ describe('the managed project clauses', () => {
 
   it('gives the verifier list_projects', () => {
     expect(PHASES.verify.tools).toContain('mcp__board__list_projects')
+  })
+})
+
+describe('the prototype in the prompts (AC5, AC11)', () => {
+  it('joins the spec phase’s tools and no other phase’s', () => {
+    for (const [name, config] of Object.entries(PHASES)) {
+      const has = (tool: string) => config.tools.includes(`mcp__board__${tool}`)
+      expect([name, has('save_prototype'), has('get_prototype')]).toEqual(
+        name === 'spec' ? [name, true, true] : [name, false, false],
+      )
+    }
+  })
+
+  const PRECEDENCE = [
+    'the prototype settles layout, hierarchy, wording and visual states',
+    'the spec’s text settles focus order, accessible names, announcements and every criterion’s Then',
+  ]
+  const rows: { agent: string; phrases: string[] }[] = [
+    {
+      agent: 'spec-writer',
+      phrases: [
+        ...PRECEDENCE,
+        'save_prototype',
+        'whether the task changes what a user sees',
+        'get_prototype before save_spec',
+        'whether or not the text changed',
+        'no script',
+        'copies that kit’s markup and token values from the kit’s checkout',
+        'kit_gaps',
+        'its own labelled section',
+        'save_prototype’s `states` lists their labels',
+        '360 px and at 1280 px',
+        'This task changes no screen, so it has no prototype.',
+        'a gap the spec has to choose about',
+        'changed, re-saved unchanged, or dropped',
+        'Each state in `states` gets at least one criterion',
+        'asks the owner through request_approval',
+      ],
+    },
+    {
+      agent: 'planner',
+      phrases: [
+        ...PRECEDENCE,
+        '<prototype>',
+        'with Read',
+        'Name the states the plan builds in the plan’s steps',
+      ],
+    },
+    {
+      agent: 'builder',
+      phrases: [
+        ...PRECEDENCE,
+        '<prototype>',
+        'with Read',
+        'Write no widget the kit lacks into the project',
+        'a kit gap goes through request_approval',
+        'Say in your closing paragraph which states you built',
+      ],
+    },
+    {
+      agent: 'verifier',
+      phrases: [...PRECEDENCE, '<prototype>', 'with Read', 'in your summary', 'sets no verdict'],
+    },
+  ]
+  describe.each(rows)('the $agent’s prompt', ({ agent, phrases }) => {
+    it.each(phrases)('says %s', (phrase) => {
+      expect(AGENTS[agent]!.prompt).toContain(phrase)
+    })
   })
 })

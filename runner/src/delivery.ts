@@ -160,6 +160,7 @@ const namingSetup = (text: string, setup: boolean) =>
 
 const VERIFY_DIFF_FILE = 'verify.diff'
 const TEST_OUTPUT_FILE = 'test-output.txt'
+const PROTOTYPE_FILE = 'prototype.html'
 const VERIFY_CUTS_FILE = 'verify-cuts.md'
 /** A continuing run's start head: the remote branch's commit its worktree began on. */
 const START_HEAD_FILE = 'start-head'
@@ -436,6 +437,8 @@ export async function carryOut(
     const changesNote =
       continuing !== null && !ownNote && name !== 'plan' ? (run.note ?? undefined) : undefined
     const approvalNote = specOf().approval_note
+    const page = specOf().prototype ?? null
+    if (page !== null) writeFileSync(join(runDir, PROTOTYPE_FILE), page.html)
     const managed = isManagedProject(project.key, deps.config.boardProjectKey)
     const common = {
       ...(rerunNote === undefined ? {} : { rerunNote }),
@@ -446,6 +449,16 @@ export async function carryOut(
       specMd: specOf().body_md,
       budgetUsd: task.budget_usd,
       ...(approvalNote === null || approvalNote === undefined ? {} : { approvalNote }),
+      ...(page === null
+        ? {}
+        : {
+            prototype: {
+              characters: page.html.length,
+              path: resolve(runDir, PROTOTYPE_FILE),
+              states: page.states,
+              kitGaps: page.kit_gaps,
+            },
+          }),
       ...(name === 'plan' || run.plan_note === undefined || run.plan_note === null
         ? {}
         : { planNote: run.plan_note }),

@@ -892,3 +892,31 @@ describe('the handoff module', () => {
     expect(src).not.toMatch(/from 'node:fs'|from '\.\.\/git\.js'/)
   })
 })
+
+describe('the prototype element', () => {
+  const PROTOTYPE = {
+    characters: 1234,
+    path: '/runs/<1>/prototype.html',
+    states: ['default', 'empty & "long"'],
+    kitGaps: ['Tabs <widget>'],
+  }
+
+  it.each(['plan', 'build', 'verify'] as const)(
+    'is in the %s handoff, without the page',
+    (phase) => {
+      const text = buildHandoff({ ...BASE, phase, prototype: PROTOTYPE })
+      expect(text).toContain(
+        '<prototype spec_version="3" characters="1234" path="/runs/&lt;1&gt;/prototype.html">\n' +
+          '<state>default</state>\n<state>empty &amp; "long"</state>\n' +
+          '<kit_gap>Tabs &lt;widget&gt;</kit_gap>\n</prototype>',
+      )
+    },
+  )
+
+  it('is not in the spec handoff, nor when the run has none', () => {
+    expect(buildHandoff({ ...BASE, phase: 'spec', prototype: PROTOTYPE })).not.toContain(
+      '<prototype',
+    )
+    expect(buildHandoff({ ...BASE, phase: 'plan' })).not.toContain('<prototype')
+  })
+})

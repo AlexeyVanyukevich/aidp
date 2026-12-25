@@ -54,6 +54,8 @@ export interface HandoffInput {
   buildReports?: (BuildReportGroup & { run?: number })[] | undefined
   /** The read-only checkouts of the projects this one links to. */
   linked?: LinkedElement[]
+  /** Plan, Build and Verify: the spec's prototype, held in the file at `path`. */
+  prototype?: { characters: number; path: string; states: string[]; kitGaps: string[] }
 }
 
 /** A kept or stubbed file or name in a failing run's proof. */
@@ -277,6 +279,15 @@ export function buildHandoff(input: HandoffInput): string {
     input.approvalNote !== undefined
   )
     parts.push(`<approval_note>\n${escape(input.approvalNote)}\n</approval_note>`)
+  if (input.phase !== 'spec' && input.prototype !== undefined && input.specVersion !== undefined) {
+    const { characters, path, states, kitGaps } = input.prototype
+    parts.push(
+      `<prototype spec_version="${input.specVersion}" characters="${characters}" path="${attr(path)}">\n${[
+        ...states.map((s) => `<state>${escape(s)}</state>`),
+        ...kitGaps.map((g) => `<kit_gap>${escape(g)}</kit_gap>`),
+      ].join('\n')}\n</prototype>`,
+    )
+  }
   if (input.phase === 'spec' && input.failedRun !== undefined && input.failedRun !== null)
     parts.push(
       `<failed_run run="${input.failedRun.run}">\n${escape(input.failedRun.reason)}\n</failed_run>`,
