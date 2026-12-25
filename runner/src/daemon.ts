@@ -40,6 +40,9 @@ const TITLE_KINDS: readonly RunKind[] = ['title', 'rephrase']
 /** The work a handoff can carry: a start or a resume of a spec or delivery run. */
 type Handable = Extract<Work, { kind: 'start' | 'resume' }>
 
+/** What one claim of the main loop came to. */
+type Carried = Outcome | 'drafted' | 'suggested' | 'cleaned' | 'handed'
+
 const PHASES: Phases = {
   start: startPhase,
   resume: continuePhase,
@@ -67,6 +70,8 @@ export class Daemon {
    */
   private readonly handed: { work: Handable; claimedAt: Date; heard: Date }[] = []
   private handedTimer: NodeJS.Timeout | undefined
+  /** Each run in hand: the last carry queued for it. */
+  private readonly inHand = new Map<string, Promise<unknown>>()
   /** The title loop, running, so an exit can wait for it. */
   private titleLane: Promise<void> = Promise.resolve()
   /** Aborted when the daemon restarts on moved code: a help in flight ends failed at once. */
@@ -114,21 +119,54 @@ export class Daemon {
    * that pauses or blocks is released: the daemon goes back to claiming, and the run comes back
    * as a resume (slice 2 spec, §6).
    */
-  async runOnce(
-    shutdown?: AbortSignal,
-  ): Promise<Outcome | 'drafted' | 'suggested' | 'cleaned' | 'handed' | false> {
+  async runOnce(shutdown?: AbortSignal): Promise<Carried | false> {
+    const taken = await this.take(shutdown)
+    return taken === null ? false : taken.done
+  }
+
+  /** Claims one piece of work and starts it, without waiting for it: null when there was none. */
+  private async take(shutdown?: AbortSignal): Promise<{ done: Promise<Carried> } | null> {
     const work = await this.api.claim(this.config.runnerId, this.config.claimWaitMs, MAIN_KINDS)
-    if (work === null) return false
-    if (work.kind === 'cleanup') {
-      await this.cleanUp(work)
-      return 'cleaned'
-    }
+    if (work === null) return null
+    const runId = work.run.id
+    if (work.kind === 'cleanup')
+      return {
+        done: this.inTurn(runId, async () => {
+          await this.cleanUp(work)
+          return 'cleaned' as const
+        }),
+      }
     const claimedAt = this.now()
     if (this.moved || (await this.sawMovedCode())) {
       this.listHanded(work, claimedAt)
-      return 'handed'
+      return { done: Promise.resolve('handed') }
     }
-    return this.carryWork(work, shutdown)
+    const waits = this.inHand.has(runId)
+    return {
+      done: this.inTurn(runId, async () => {
+        // The code may have moved while this claim waited for the earlier carry.
+        if (waits && (await this.sawMovedCode())) {
+          this.listHanded(work, this.now())
+          return 'handed'
+        }
+        return this.carryWork(work, shutdown)
+      }),
+    }
+  }
+
+  /**
+   * Carries out `carry` once every earlier carry of the run has ended: a run is never carried
+   * twice at once. The earlier carry heartbeats the run while this one waits.
+   */
+  private inTurn<T>(runId: string, carry: () => Promise<T>): Promise<T> {
+    const earlier = this.inHand.get(runId)
+    const turn = earlier === undefined ? carry() : earlier.then(carry, carry)
+    this.inHand.set(runId, turn)
+    const forget = () => {
+      if (this.inHand.get(runId) === turn) this.inHand.delete(runId)
+    }
+    void turn.then(forget, forget)
+    return turn
   }
 
   /**
@@ -233,7 +271,7 @@ export class Daemon {
   }
 
   /**
-   * The code moved and every lane has ended: the title and help lanes are stopped, the listed
+   * The code moved and every run in hand has ended: the title and help lanes are stopped, the listed
    * claims are heartbeated once more and left in the handoff file, each with the time the board
    * last heard of its run, and the daemon exits once.
    */
@@ -262,8 +300,8 @@ export class Daemon {
   /**
    * At start: reads the claims the previous daemon handed on, a list or the older single object.
    * The file goes first, so a crash cannot carry the same work out twice. A claim that is not a
-   * start or resume, is 60 s old or older, or is beyond the lanes there are, is discarded with a
-   * log line; the sweeper blocks that run.
+   * start or resume, or is 60 s old or older, is discarded with a log line; the sweeper blocks
+   * that run.
    */
   private readHandoff(): Handable[] {
     if (!existsSync(this.handoffPath)) return []
@@ -298,10 +336,6 @@ export class Daemon {
       }
       if (this.now().getTime() - Date.parse(claimed_at) >= HANDOFF_FRESH_MS) {
         discard('the claim is 60 s old or older; the sweeper blocks the run')
-        continue
-      }
-      if (fresh.length >= this.config.runSlots) {
-        discard('there are not enough run lanes for it; the sweeper blocks the run')
         continue
       }
       fresh.push(work)
@@ -404,36 +438,46 @@ export class Daemon {
   }
 
   /**
-   * Until `stop`: `runSlots` main lanes, a title lane and a help lane. A main lane claims spec
-   * and delivery runs and carries one at a time; a stop mid-run blocks that run, which Resume
-   * continues (spec §8). The title lane claims title runs beside them; a stop mid-run fails a
-   * title run. The help lane carries helps, never more than `HELP_SLOTS` at once, shared by every
-   * run. A claim the previous daemon handed on is carried out by a lane of its own, which then
-   * claims as the others do.
+   * Until `stop`: the main loop, a title lane and a help lane. The main loop claims spec and
+   * delivery runs and carries every one it is given at once; a stop mid-run blocks that run,
+   * which Resume continues (spec §8). The title lane claims title runs beside it; a stop mid-run
+   * fails a title run. The help lane carries helps, never more than `HELP_SLOTS` at once, shared
+   * by every run. The claims the previous daemon handed on are carried out beside the loop's own.
    */
   async loop(stop: AbortSignal): Promise<void> {
     const taken = this.readHandoff()
     this.titleLane = this.titleLoop(stop)
     this.helpLane = this.helpLoop(stop)
-    await Promise.all(
-      Array.from({ length: this.config.runSlots }, (_, lane) => this.mainLane(stop, taken[lane])),
-    )
+    await this.mainLoop(stop, taken)
     if (this.moved && !this.exiting) await this.restartOnMovedCode()
     await Promise.all([this.titleLane, this.helpLane])
   }
 
-  /** One main lane. It ends on a stop or once the code moved; the daemon then exits once. */
-  private async mainLane(stop: AbortSignal, taken?: Handable): Promise<void> {
-    if (taken !== undefined) await this.carryTakenOver(taken, stop)
+  /**
+   * Claims until a stop or until the code moved, then waits for every run in hand; the daemon
+   * then exits once. No claim waits for another run's carry to end.
+   */
+  private async mainLoop(stop: AbortSignal, taken: Handable[]): Promise<void> {
+    const running = new Set<Promise<void>>()
+    const report = (error: unknown) =>
+      console.error(`board-cli: ${error instanceof Error ? error.message : String(error)}`)
+    const hold = (carry: Promise<unknown>) => {
+      const held: Promise<void> = carry
+        .then(() => undefined, report)
+        .finally(() => running.delete(held))
+      running.add(held)
+    }
+    for (const work of taken) hold(this.inTurn(work.run.id, () => this.carryTakenOver(work, stop)))
     while (!stop.aborted && !this.exiting) {
       if (await this.sawMovedCode()) {
-        // Title and help runs in hand end now; the daemon exits once the other lanes are done.
+        // Title and help runs in hand end now; the daemon exits once the runs in hand are done.
         this.titleStop.abort()
         this.helpStop.abort()
-        return
+        break
       }
       try {
-        await this.runOnce(stop)
+        const claimed = await this.take(stop)
+        if (claimed !== null) hold(claimed.done)
       } catch (error) {
         console.error(
           `board-cli: ${error instanceof Error ? error.message : String(error)}; retrying in ${BACKOFF_MS / 1000}s`,
@@ -441,6 +485,7 @@ export class Daemon {
         await new Promise((done) => setTimeout(done, BACKOFF_MS))
       }
     }
+    await Promise.all(running)
   }
 
   /**

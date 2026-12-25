@@ -31,8 +31,6 @@ export interface RunnerConfig {
   markerPollMs: number
   /** A Build session whose context reaches this ends at its next clean commit. */
   contextCeilingTokens: number
-  /** How many spec and delivery runs the daemon carries at once. Read once at start. */
-  runSlots: number
   /** The key of the board's own project; a run on any other project is a managed project's. */
   boardProjectKey: string
   /** `CLAUDE_ALLOW_UNTESTED=true`: the runner starts and runs with a Claude Code newer than the tested series. */
@@ -80,7 +78,6 @@ export function loadRunnerConfig(env: NodeJS.ProcessEnv): RunnerConfig {
     stopGraceMs: positiveInt(env, 'STOP_GRACE_MS', 10_000),
     markerPollMs: positiveInt(env, 'MARKER_POLL_MS', 500),
     contextCeilingTokens: positiveInt(env, 'CONTEXT_CEILING_TOKENS', 150_000),
-    runSlots: positiveInt(env, 'RUN_SLOTS', 1),
     boardProjectKey: env.BOARD_PROJECT_KEY?.trim() || 'AIDP',
     allowUntested: allowUntested(env),
   }

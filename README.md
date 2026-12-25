@@ -157,7 +157,6 @@ pauses and blocks have defaults, and can be set in `.env`:
 | `PAUSE_GRACE_MS`    | 60 000             | How long a paused `claude` has to end its turn                                                                     |
 | `STOP_GRACE_MS`     | 10 000             | How long an interrupted `claude` has before its tree is ended                                                      |
 | `MARKER_POLL_MS`    | 500                | How often the runner looks for the paused marker                                                                   |
-| `RUN_SLOTS`         | 1                  | How many runs the runner carries at once, one per project                                                          |
 | `BOARD_PROJECT_KEY` | AIDP               | The board's own project; a run on any other keeps the board out of its repository                                  |
 | `GIT_CLONE_BASE`    | https://github.com | Where a clone the board keeps is made from, as `<base>/<owner>/<name>.git`; the server and the runner both read it |
 

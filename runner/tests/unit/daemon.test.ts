@@ -660,60 +660,64 @@ describe('the idle-sleep hold', () => {
   })
 })
 
-describe('several run lanes', () => {
-  const A = startOf('00000000-0000-4000-8000-0000000000e1')
-  const B = startOf('00000000-0000-4000-8000-0000000000e2')
+describe('the one claim loop', () => {
+  const ID = (n: number) => `00000000-0000-4000-8000-0000000000e${n}`
+  const [A, B, C] = [startOf(ID(1)), startOf(ID(2)), startOf(ID(3))]
 
-  it('carries two runs at once with two slots (AC2)', async () => {
+  it('carries every claim at once, five of one project and two of another (AC10)', async () => {
     const g = gate()
+    const of = (key: string, n: number): Work => ({
+      kind: 'start',
+      run: { ...RUN, id: ID(n), project: { ...RUN.project, key } },
+    })
     const t = setUp({
       fingerprints: [START_CODE],
-      claims: [A, B],
-      config: { runSlots: 2 },
+      claims: [1, 2, 3, 4, 5].map((n) => of('AAA', n)).concat([of('BBB', 6), of('BBB', 7)]),
       gate: g.promise,
     })
     const stop = new AbortController()
     const loop = t.daemon.loop(stop.signal)
-    await until(() => t.phaseSeen.now === 2, 'both runs to be in their phases')
-    g.open()
+    await until(() => t.phaseSeen.now === 7, 'all seven runs to be in their phases')
     stop.abort()
+    g.open()
     await loop
-    expect(t.phaseSeen.peak).toBe(2)
+    expect(t.phaseSeen.peak).toBe(7)
   })
 
-  it('claims the second run only after the first ended with one slot (AC3)', async () => {
+  it('starts a claim for a run in hand only after the earlier carry ended (AC11)', async () => {
     const g = gate()
+    const again = { ...RESUME, run: { ...RESUME.run, id: ID(1) } } as Work
     const t = setUp({
       fingerprints: [START_CODE],
-      claims: [A, B],
-      config: { runSlots: 1 },
+      claims: [A, again],
+      config: { heartbeatMs: 20 },
       gate: g.promise,
     })
     const stop = new AbortController()
     const loop = t.daemon.loop(stop.signal)
-    await until(() => t.phaseSeen.now === 1, 'the first run to be in its phase')
-    await sleep(60)
-    expect(MAIN_ASKS(t)).toBe(1)
-    expect(t.phaseSeen.starts).toBe(1)
+    await until(() => MAIN_ASKS(t) >= 4, 'the resume to be claimed and more asked for')
+    const beats = t.beats.length
+    await sleep(80)
+    expect(t.hold.map((h) => h.event)).toEqual(['take'])
+    expect(t.beats.slice(beats).some((b) => b.runIds.includes(ID(1)))).toBe(true)
     g.open()
-    await until(() => t.phaseSeen.starts === 2, 'the second run to start')
+    await until(() => t.hold.length === 4, 'both carries to end')
+    expect(t.hold.map((h) => h.event)).toEqual(['take', 'release', 'take', 'release'])
     stop.abort()
     await loop
-    expect(t.phaseSeen.peak).toBe(1)
   })
 
-  it('claims no more once the code moved, and exits 75 once after the run in hand (AC12)', async () => {
+  it('claims no more once the code moved, and exits 75 once after three runs (AC12)', async () => {
     const g = gate()
     let code = START_CODE
     const t = setUp({
       fingerprints: [START_CODE],
       code: () => code,
-      claims: [A],
-      config: { runSlots: 2 },
+      claims: [A, B, C],
       gate: g.promise,
     })
     const loop = t.daemon.loop(never)
-    await until(() => t.phaseSeen.now === 1, 'the run to be in its phase')
+    await until(() => t.phaseSeen.now === 3, 'the runs to be in their phases')
     code = MOVED
     await sleep(60)
     const asks = t.asked.length
@@ -729,36 +733,30 @@ describe('several run lanes', () => {
     let t!: ReturnType<typeof setUp>
     t = setUp({
       fingerprints: [START_CODE],
-      code: () => (t !== undefined && MAIN_ASKS(t) >= 2 ? MOVED : START_CODE),
-      claims: [A, B],
-      config: { runSlots: 2, heartbeatMs: 20 },
+      code: () => (t !== undefined && MAIN_ASKS(t) >= 1 ? MOVED : START_CODE),
+      claims: [A],
+      config: { heartbeatMs: 20 },
     })
     await t.daemon.loop(never)
     expect(t.phaseSeen.starts).toBe(0)
-    const ids = [A, B].map((w) => w.run.id)
-    expect(t.beats.some((b) => ids.every((id) => b.runIds.includes(id)))).toBe(true)
+    expect(t.beats.some((b) => b.runIds.includes(A.kind === 'start' ? A.run.id : ''))).toBe(true)
     const file = JSON.parse(readFileSync(t.handoffPath, 'utf8')) as {
       work: Work
       claimed_at: string
     }[]
-    expect(file.map((c) => c.work.run.id).sort()).toEqual([...ids].sort())
+    expect(file.map((c) => c.work.run.id)).toEqual([ID(1)])
     for (const claim of file)
       expect(Date.parse(claim.claimed_at)).toBeGreaterThanOrEqual(NOW.getTime())
     expect(t.exits).toEqual([75])
   })
 
-  it('reaches every lane with the stop, and ends only after both runs did (AC16)', async () => {
+  it('reaches every run with the stop, and ends only after they all did (AC12)', async () => {
     const g = gate()
-    const t = setUp({
-      fingerprints: [START_CODE],
-      claims: [A, B],
-      config: { runSlots: 2 },
-      gate: g.promise,
-    })
+    const t = setUp({ fingerprints: [START_CODE], claims: [A, B, C], gate: g.promise })
     const stop = new AbortController()
     let ended = false
     const loop = t.daemon.loop(stop.signal).then(() => void (ended = true))
-    await until(() => t.phaseSeen.now === 2, 'both runs to be in their phases')
+    await until(() => t.phaseSeen.now === 3, 'the runs to be in their phases')
     stop.abort()
     await sleep(60)
     expect(t.phaseSeen.shutdowns.every((signal) => signal?.aborted === true)).toBe(true)
@@ -806,20 +804,24 @@ describe('handoff files with several claims', () => {
       logged: '60 s',
     },
     {
-      name: 'a list longer than the lanes',
-      content: JSON.stringify([claim(1, FRESH), claim(2, FRESH), claim(3, FRESH)]),
-      carried: 2,
-      logged: 'lanes',
+      name: 'a list of four fresh claims',
+      content: JSON.stringify([1, 2, 3, 4].map((n) => claim(n, FRESH))),
+      carried: 4,
+      logged: '',
     },
     { name: 'an unparseable file', content: '{nope', carried: 0, logged: 'parsed' },
   ]
   it.each(rows)('carries $carried for $name', async (row) => {
-    const t = setUp({ fingerprints: [START_CODE], config: { runSlots: 2 } })
+    const g = gate()
+    const t = setUp({ fingerprints: [START_CODE], gate: g.promise })
     writeFileSync(t.handoffPath, row.content)
     const stop = new AbortController()
     const loop = t.daemon.loop(stop.signal)
     await sleep(80)
+    // Every carried claim is in its phase at once: none waits for another to end.
+    expect(t.phaseSeen.now).toBe(row.carried)
     stop.abort()
+    g.open()
     await loop
     expect(t.phaseSeen.starts).toBe(row.carried)
     expect(t.phaseSeen.handoffFileThere.every((there) => !there)).toBe(true)
@@ -830,9 +832,9 @@ describe('handoff files with several claims', () => {
       )
   })
 
-  it('starts the title and help lanes beside a taken-over run, and claims again after it (AC15)', async () => {
+  it('claims and starts the other lanes beside a taken-over run', async () => {
     const g = gate()
-    const t = setUp({ fingerprints: [START_CODE], config: { runSlots: 1 }, gate: g.promise })
+    const t = setUp({ fingerprints: [START_CODE], gate: g.promise })
     writeFileSync(t.handoffPath, JSON.stringify(claim(1, FRESH)))
     const stop = new AbortController()
     const loop = t.daemon.loop(stop.signal)
@@ -841,15 +843,14 @@ describe('handoff files with several claims', () => {
       () => t.events.includes('claim:title') && t.helpAsked() > 0,
       'the title and help lanes to claim',
     )
-    expect(MAIN_ASKS(t)).toBe(0)
-    g.open()
-    await until(() => MAIN_ASKS(t) > 0, 'the lane to claim again')
+    await until(() => MAIN_ASKS(t) > 0, 'the loop to claim beside it')
     stop.abort()
+    g.open()
     await loop
   })
 })
 
-describe('the help and title lanes beside several run lanes', () => {
+describe('the help and title lanes beside the claim loop', () => {
   it('carries at most three helps at once and claims titles one at a time (AC17)', async () => {
     const g = gate()
     let open = 0
@@ -863,7 +864,6 @@ describe('the help and title lanes beside several run lanes', () => {
     try {
       const t = setUp({
         fingerprints: [START_CODE],
-        config: { runSlots: 3 },
         helpClaims: ['a', 'b', 'c', 'd', 'e'].map((helpId) => ({ id: helpId })),
       })
       const stop = new AbortController()
