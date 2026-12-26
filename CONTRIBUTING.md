@@ -20,6 +20,14 @@ tests sit in each workspace's `tests/{unit,integration}/`, `./run`'s in the root
 `tests/{unit,integration}/`, and the browser journeys, which drive the whole product, in the
 root's `tests/ui/`.
 
+## Where web behaviour is proved
+
+A press, a focus move, an ARIA state, a handler call with its arguments and an announcement call
+are proved by a `*.dom.test.tsx` file in `web/tests/unit/`, which a builder runs by file with
+`npx vitest run tests/unit/<file>.dom.test.tsx` in `web`. It renders the real component kit in
+jsdom and presses with Testing Library's `fireEvent`. The journeys in `tests/ui/` keep what needs
+the whole product, a real layout (contrast, position, scrolling) or the server.
+
 ## The runner's copy of the wire types
 
 `runner/src/contract.ts` repeats the shapes the server's runner and MCP endpoints accept. The
