@@ -1595,6 +1595,14 @@ exits 1. Windows records `slice1` and `limit` only: `term-1` and `term-2` need a
 which Windows cannot send, and the `specs` recordings stream paths under the home directory in
 pieces too small to scrub. `interrupted.ndjson` is recorded by nothing (AIDP-289).
 
+**The web suite's two projects.** `web/vitest.config.ts` has a `unit` project, which runs every
+`web/tests/unit/**/*.test.{ts,tsx}` file except `*.dom.test.tsx` in Node, and a `dom` project,
+which runs the `*.dom.test.tsx` files in jsdom with a setup file that cleans up after each test.
+The file name decides the project. The `dom` project has Vitest transform `@zellige/react`, so a
+DOM test renders the real kit, which sets `aria-invalid` and `aria-describedby` itself, and
+presses and focuses with Testing Library. `npx vitest run tests/unit/<file>` runs a file of
+either kind. The older component tests still render markup in Node against a mocked kit.
+
 **What the verifier counts as a test having run.** A passing test command is evidence for a test
 inside a suite it runs, once the branch's files show the test exists, whether or not the diff
 changes it; the verifier reads which suites ran from the step lines in the test output
