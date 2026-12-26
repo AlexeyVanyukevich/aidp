@@ -1189,7 +1189,8 @@ that is too long, and a mirror or clone that cannot be made.
 **The container suite.** `runner/tests/integration/containers/` runs real containers with a
 stand-in for Claude, as the `containers` project of the runner's tests, so `./run check` includes
 it wherever a Linux container engine answers. Elsewhere it is skipped and says why, except on
-Ubuntu CI, where a skip fails. It labels what it makes `board.suite` and removes all of it.
+Ubuntu CI, where a skip fails. It labels what it makes `board.suite` and removes all of it. Its
+files run after the other projects' files, so its containers do not slow their tests.
 
 ## A rephrase run
 
