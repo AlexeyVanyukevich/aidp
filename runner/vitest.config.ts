@@ -33,6 +33,8 @@ export default defineConfig({
           // A container and its own Docker daemon take a while to start, above all on Windows.
           testTimeout: 300_000,
           hookTimeout: 300_000,
+          // After the other projects: its containers would slow their daemons past the timeouts.
+          sequence: { groupOrder: 1 },
         },
       },
       {
