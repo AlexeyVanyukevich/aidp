@@ -11,6 +11,7 @@ import { createGithub, type Github } from '../../src/modules/github/resolver.js'
 import type { Gh } from '../../src/modules/runs/pr-poller.js'
 import type { Database } from '../../src/db/schema.js'
 import type { PathRules } from '../../src/modules/projects/repo-path.js'
+import { newToken } from '../../src/shared/tokens.js'
 import { hashPassword } from '../../src/shared/password.js'
 
 /**
@@ -185,4 +186,33 @@ export async function signIn(
   const pair = line?.split(';')[0]
   if (pair === undefined) throw new Error('sign-in set no cookie')
   return pair
+}
+
+/**
+ * A registered runner of a user, inserted directly: its id, and the key a request sends. It serves
+ * every project unless `projects` names some.
+ */
+export async function createRunner(
+  ownerId: string,
+  options: { name?: string; projects?: string[]; removed?: boolean } = {},
+): Promise<{ id: string; key: string; auth: { authorization: string } }> {
+  const { token, hash } = newToken()
+  const row = await getTestDb()
+    .insertInto('runners')
+    .values({
+      owner_id: ownerId,
+      name: options.name ?? `runner-${hash.slice(0, 8)}`,
+      key_hash: hash,
+      all_projects: options.projects === undefined,
+      last_seen_at: null,
+      removed_at: options.removed === true ? new Date() : null,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow()
+  for (const projectId of options.projects ?? [])
+    await getTestDb()
+      .insertInto('runner_projects')
+      .values({ runner_id: row.id, project_id: projectId })
+      .execute()
+  return { id: row.id, key: token, auth: { authorization: `Bearer ${token}` } }
 }

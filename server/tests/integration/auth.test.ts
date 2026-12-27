@@ -9,7 +9,7 @@ import {
   resetDb,
   signIn,
   TEST_PASSWORD,
-  TEST_RUNNER_KEY,
+  createRunner,
 } from './helpers.js'
 import type { RepoKeeper } from '../../src/modules/projects/repo-keeper.js'
 import { addUser } from '../../src/modules/auth/users.service.js'
@@ -180,11 +180,12 @@ describe('hosted sign-in', () => {
     const app = await buildTestApp(hosted)
     expect((await app.inject({ method: 'GET', url: '/api/projects' })).statusCode).toBe(401)
     expect((await app.inject({ method: 'GET', url: '/api/health' })).statusCode).toBe(200)
+    const { auth } = await createRunner((await createUser('r@x.io')).id)
     const claim = (url: string) =>
       app.inject({
         method: 'POST',
         url,
-        headers: { authorization: `Bearer ${TEST_RUNNER_KEY}` },
+        headers: auth,
         payload: { runner_id: 'r1' },
       })
     const hostedClaim = await claim('/api/runner/claim')

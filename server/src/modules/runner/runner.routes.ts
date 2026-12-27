@@ -5,6 +5,8 @@ import { bearer, resolveRunToken, sameSecret } from '../../shared/tokens.js'
 import { HelpService } from '../approvals/help.service.js'
 import { IdeaLane } from '../ideas/idea.service.js'
 import { MockupLane } from '../mockups/mockup.service.js'
+import { isHosted } from '../auth/access.js'
+import { authenticateRunner, type RunnerIdentity } from '../runners/key-auth.js'
 import {
   ClaimBody,
   EventsBody,
@@ -19,6 +21,8 @@ import { RunnerService } from './runner.service.js'
 
 declare module 'fastify' {
   interface FastifyRequest {
+    /** The registered runner behind a hosted board's key route; null on a local board. */
+    runner: RunnerIdentity | null
     runContext: {
       runId: string
       taskId: string | null
@@ -35,8 +39,14 @@ export function registerRunner(instance: FastifyInstance): void {
   const ideas = new IdeaLane(app.db, app.bus, app.clock)
   const mockups = new MockupLane(app.db, app.bus, app.clock)
   app.decorateRequest('runContext', null)
+  app.decorateRequest('runner', null)
+  const hosted = isHosted(app)
 
   const runnerKey = async (request: FastifyRequest) => {
+    if (hosted) {
+      request.runner = await authenticateRunner(app.db, request.headers.authorization, app.clock())
+      return
+    }
     const token = bearer(request.headers.authorization)
     if (token === undefined || !sameSecret(token, app.config.runnerKey))
       throw new UnauthorizedError()
@@ -44,6 +54,8 @@ export function registerRunner(instance: FastifyInstance): void {
   const runToken = async (request: FastifyRequest) => {
     request.runContext = await resolveRunToken(app.db, request.headers.authorization, app.clock())
   }
+  /** A hosted runner is who its key says, whatever the body names; a local one names itself. */
+  const identity = (request: FastifyRequest, named: string) => request.runner?.id ?? named
   const context = (request: FastifyRequest) => {
     if (request.runContext === null) throw new UnauthorizedError()
     return request.runContext
@@ -54,7 +66,7 @@ export function registerRunner(instance: FastifyInstance): void {
     { preValidation: runnerKey, schema: { body: ClaimBody } },
     async (request) => ({
       work: await service.claim(
-        request.body.runner_id,
+        identity(request, identity(request, request.body.runner_id)),
         request.body.wait_ms ?? app.config.claimWaitMs,
         request.body.kinds,
       ),
@@ -64,7 +76,11 @@ export function registerRunner(instance: FastifyInstance): void {
   app.post(
     '/api/runner/heartbeat',
     { preValidation: runnerKey, schema: { body: HeartbeatBody } },
-    async (request) => service.heartbeat(request.body.runner_id, request.body.run_ids),
+    async (request) =>
+      service.heartbeat(
+        identity(request, identity(request, request.body.runner_id)),
+        request.body.run_ids,
+      ),
   )
 
   app.post(
@@ -72,7 +88,7 @@ export function registerRunner(instance: FastifyInstance): void {
     { preValidation: runnerKey, schema: { body: ClaimBody } },
     async (request) => ({
       help: await helps.claim(
-        request.body.runner_id,
+        identity(request, identity(request, request.body.runner_id)),
         request.body.wait_ms ?? app.config.claimWaitMs,
       ),
     }),
@@ -87,7 +103,11 @@ export function registerRunner(instance: FastifyInstance): void {
   app.post(
     '/api/runner/helps/heartbeat',
     { preValidation: runnerKey, schema: { body: HelpHeartbeatBody } },
-    async (request) => helps.heartbeat(request.body.runner_id, request.body.help_ids),
+    async (request) =>
+      helps.heartbeat(
+        identity(request, identity(request, request.body.runner_id)),
+        request.body.help_ids,
+      ),
   )
 
   app.post(
@@ -109,7 +129,7 @@ export function registerRunner(instance: FastifyInstance): void {
     '/api/runner/helps/:id/release',
     { preValidation: runnerKey, schema: { params: RunParams, body: HelpReleaseBody } },
     async (request, reply) => {
-      await helps.release(request.params.id, request.body.runner_id)
+      await helps.release(request.params.id, identity(request, request.body.runner_id))
       reply.status(204)
     },
   )
@@ -119,7 +139,7 @@ export function registerRunner(instance: FastifyInstance): void {
     { preValidation: runnerKey, schema: { body: ClaimBody } },
     async (request) => ({
       ideas: await ideas.claim(
-        request.body.runner_id,
+        identity(request, identity(request, request.body.runner_id)),
         request.body.wait_ms ?? app.config.claimWaitMs,
       ),
     }),
@@ -134,7 +154,11 @@ export function registerRunner(instance: FastifyInstance): void {
   app.post(
     '/api/runner/ideas/heartbeat',
     { preValidation: runnerKey, schema: { body: HeartbeatBody } },
-    async (request) => ideas.heartbeat(request.body.runner_id, request.body.run_ids),
+    async (request) =>
+      ideas.heartbeat(
+        identity(request, identity(request, request.body.runner_id)),
+        request.body.run_ids,
+      ),
   )
 
   app.post(
@@ -156,7 +180,7 @@ export function registerRunner(instance: FastifyInstance): void {
     '/api/runner/ideas/:id/release',
     { preValidation: runnerKey, schema: { params: RunParams, body: HelpReleaseBody } },
     async (request, reply) => {
-      await ideas.release(request.params.id, request.body.runner_id)
+      await ideas.release(request.params.id, identity(request, request.body.runner_id))
       reply.status(204)
     },
   )
