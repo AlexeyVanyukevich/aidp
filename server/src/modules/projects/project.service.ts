@@ -1,3 +1,6 @@
+import type { Kysely } from 'kysely'
+import type { Database } from '../../db/schema.js'
+import { countEnding, endWork } from '../runners/endings.js'
 import {
   ConflictError,
   ForbiddenError,
@@ -11,7 +14,7 @@ import {
   isTakenName,
   isTakenPath,
   type MemberView,
-  type ProjectRepository,
+  ProjectRepository,
   type ProjectView,
   type ProjectWithLinks,
   type RunSettings,
@@ -171,15 +174,42 @@ export class ProjectService {
     return added ?? { user_id: user.id, email, role: 'member' }
   }
 
-  async removeMember(key: string, actorId: string, userId: string): Promise<void> {
+  /** How many runs removing the member would fail; only the owner may ask. */
+  async unfinishedRuns(
+    db: Kysely<Database>,
+    key: string,
+    actorId: string,
+    userId: string,
+  ): Promise<{ unfinished_runs: number }> {
+    const project = await this.ownedBy(key, actorId)
+    if ((await this.repository.memberRole(project.id, userId)) === undefined)
+      throw new NotFoundError('No such member')
+    return { unfinished_runs: await countEnding(db, { projectId: project.id, userId }) }
+  }
+
+  /** On a hosted board the member's unfinished runs of the project end with the membership. */
+  async removeMember(
+    key: string,
+    actorId: string,
+    userId: string,
+    ending?: { db: Kysely<Database>; now: Date },
+  ): Promise<void> {
     const project = await this.ownedBy(key, actorId)
     const role = await this.repository.memberRole(project.id, userId)
     if (role === 'owner') {
       throw new ValidationError('The owner of a project cannot be removed', { field: 'userId' })
     }
-    if (!(await this.repository.removeMember(project.id, userId))) {
-      throw new NotFoundError('No such member')
+    if (ending === undefined) {
+      if (!(await this.repository.removeMember(project.id, userId)))
+        throw new NotFoundError('No such member')
+      return
     }
+    await ending.db.transaction().execute(async (trx) => {
+      // Deleted first: the row's lock makes a claim in flight finish before the work is read.
+      if (!(await new ProjectRepository(trx).removeMember(project.id, userId)))
+        throw new NotFoundError('No such member')
+      await endWork(trx, { projectId: project.id, userId }, ending.now)
+    })
   }
 
   private async ownedBy(key: string, actorId: string): Promise<ProjectView> {

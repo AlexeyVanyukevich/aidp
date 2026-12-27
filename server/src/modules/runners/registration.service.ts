@@ -8,6 +8,7 @@ import {
   replaceProjects,
   runnerRows,
 } from './registration.repository.js'
+import { countEnding, endWork } from './endings.js'
 
 /** `all`, or the keys of some of the owner's projects. */
 export type ServedProjects = 'all' | string[]
@@ -93,7 +94,10 @@ export class RegistrationService {
     return this.view(ownerId, id)
   }
 
-  /** Refuses its key from that moment; the row stays, so the runs it held still name it. */
+  /**
+   * Refuses its key from that moment and ends what it carries. The row stays, so the runs it held
+   * still name it.
+   */
   async remove(ownerId: string, id: string): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
       await this.owned(trx, ownerId, id)
@@ -102,6 +106,7 @@ export class RegistrationService {
         .set({ removed_at: this.clock() })
         .where('id', '=', id)
         .execute()
+      await endWork(trx, { runnerId: id }, this.clock())
     })
   }
 
@@ -160,7 +165,10 @@ export class RegistrationService {
       rows.map((row) => row.id),
     )
     const now = this.clock().getTime()
-    return rows.map((row) => ({
+    const unfinished = await Promise.all(
+      rows.map((row) => countEnding(this.db, { runnerId: row.id })),
+    )
+    return rows.map((row, index) => ({
       id: row.id,
       name: row.name,
       projects: row.all_projects
@@ -168,7 +176,7 @@ export class RegistrationService {
         : listed.filter((item) => item.runner_id === row.id).map((item) => item.key),
       connected: row.last_seen_at !== null && now - row.last_seen_at.getTime() <= CONNECTED_MS,
       last_seen_at: row.last_seen_at?.toISOString() ?? null,
-      unfinished_runs: 0,
+      unfinished_runs: unfinished[index] ?? 0,
     }))
   }
 }
