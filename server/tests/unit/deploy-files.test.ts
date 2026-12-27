@@ -48,6 +48,13 @@ describe('the hosted stack (AC16)', () => {
     expect(service(compose, 'server')).toContain(line)
   })
 
+  it.each([
+    ['deploy/docker-compose.yml', 'RUNNER_KEY:?'],
+    ['deploy/.env.example', 'RUNNER_KEY='],
+  ])('%s no longer asks for %s', (path, text) => {
+    expect(read(path)).not.toContain(text)
+  })
+
   it('writes no secret value', () => {
     for (const text of [compose, read('deploy/.env.example')]) {
       expect(text).not.toMatch(

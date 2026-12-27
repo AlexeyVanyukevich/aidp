@@ -12,7 +12,10 @@ export interface Config {
   host: string
   /** Host names a request may be addressed to. Anything else is a DNS-rebinding attempt. */
   allowedHosts: string[]
-  /** Shared with the runner; authenticates claim and heartbeat. */
+  /**
+   * Shared with the runner; authenticates claim and heartbeat. Empty on a `hosted` board, which
+   * takes only the keys of registered runners.
+   */
   runnerKey: string
   logLevel: string
   prPollMs: number
@@ -96,6 +99,15 @@ function secretsKey(env: NodeJS.ProcessEnv): Buffer | undefined {
   return key
 }
 
+/** The key a local board shares with its runner. */
+function sharedKey(env: NodeJS.ProcessEnv): string {
+  const key = required(env, 'RUNNER_KEY')
+  if (key.length < 32) {
+    throw new Error('Invalid configuration: RUNNER_KEY must be at least 32 characters')
+  }
+  return key
+}
+
 const LOOPBACK = ['127.0.0.1', '::1', 'localhost', '[::1]']
 
 function publicUrl(env: NodeJS.ProcessEnv): URL | undefined {
@@ -135,11 +147,6 @@ function group(env: NodeJS.ProcessEnv, keys: string[]): string[] | undefined {
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
-  const runnerKey = required(env, 'RUNNER_KEY')
-  if (runnerKey.length < 32) {
-    throw new Error('Invalid configuration: RUNNER_KEY must be at least 32 characters')
-  }
-
   const allowedHosts = (env.ALLOWED_HOSTS ?? 'localhost,127.0.0.1')
     .split(',')
     .map((host) => host.trim().toLowerCase())
@@ -150,6 +157,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
 
   const key = secretsKey(env)
   const mode = authMode(env)
+  const runnerKey = mode === 'local' ? sharedKey(env) : ''
   const pub = publicUrl(env)
   if (pub !== undefined && !allowedHosts.includes(pub.hostname.toLowerCase())) {
     allowedHosts.push(pub.hostname.toLowerCase())

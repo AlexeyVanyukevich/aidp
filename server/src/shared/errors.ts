@@ -21,8 +21,8 @@ export class ValidationError extends AppError {
 export class UnauthorizedError extends AppError {
   readonly statusCode = 401
   readonly code = 'unauthorized'
-  constructor() {
-    super('Missing or invalid credential')
+  constructor(details?: Record<string, unknown>) {
+    super('Missing or invalid credential', details)
   }
 }
 

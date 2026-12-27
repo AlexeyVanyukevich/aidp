@@ -105,6 +105,13 @@ describe('loadConfig', () => {
     expect(() => loadConfig(env)).toThrow(message)
   })
 
+  it.each([
+    ['hosted with the runner key unset', { AUTH_MODE: 'hosted', RUNNER_KEY: undefined }],
+    ['hosted with a short runner key', { AUTH_MODE: 'hosted', RUNNER_KEY: 'short' }],
+  ])('AC1: loads %s', (_name, env) => {
+    expect(() => loadConfig({ ...BASE, ...env })).not.toThrow()
+  })
+
   const HOSTED = { ...BASE, AUTH_MODE: 'hosted' }
   const HTTPS = 'https://board.example.com'
 
