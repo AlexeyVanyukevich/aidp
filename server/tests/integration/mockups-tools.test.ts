@@ -415,6 +415,30 @@ describe('save_mockup (AC21, AC22)', () => {
     ])
   })
 
+  // Only the session knows whether it could read the project's or a linked project's kit.
+  const read = [
+    { source: 'project', approximates: true },
+    { source: 'project', approximates: false },
+    { source: 'linked', approximates: true },
+    { source: 'linked', approximates: false },
+  ]
+  it.each(read)(
+    'stores what the call says for a $source kit: approximates $approximates',
+    async ({ source, approximates }) => {
+      const { s } = await drawSession()
+      const out = await s.call('save_mockup', {
+        kit: { name: 'kit-a', registry: 'npm', source, version: '1.0.0' },
+        approximates,
+        variants: [variant('A'), variant('B')],
+      })
+      expect(out.isError).toBe(false)
+      expect(await db().selectFrom('mockup_variants').select('approximates').execute()).toEqual([
+        { approximates },
+        { approximates },
+      ])
+    },
+  )
+
   it('a later call replaces the round’s variants', async () => {
     const { s } = await drawSession({ kit: { kind: 'plain' } })
     const call = (labels: string[]) =>
