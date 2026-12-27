@@ -599,6 +599,59 @@ export class Git {
     await this.run('git', ['-C', dir, 'push', '-u', 'origin', branch])
   }
 
+  /** A push of the local branch to a remote name: the plain push when they match, never forced. */
+  async pushTo(dir: string, local: string, remote: string): Promise<void> {
+    if (remote === local) return this.push(dir, local)
+    await this.run('git', ['-C', dir, 'push', '-u', 'origin', `${local}:${remote}`])
+  }
+
+  /**
+   * The name to push a run's branch to on origin: `name` itself when origin has no such branch,
+   * else the first of `name-2`, `name-3`, … it lacks. Exact names only; a failed listing throws.
+   */
+  async freeBranchName(repo: string, name: string): Promise<string> {
+    const there = new Set(
+      (await this.run('git', ['-C', repo, 'ls-remote', '--heads', 'origin']))
+        .split('\n')
+        .flatMap((line) => line.split('\trefs/heads/')[1] ?? []),
+    )
+    if (!there.has(name)) return name
+    for (let n = 2; ; n++) if (!there.has(`${name}-${n}`)) return `${name}-${n}`
+  }
+
+  /**
+   * Where the run's push goes: `remote` when origin lacks it, or its tip is the run's own, that
+   * is HEAD itself or an ancestor of HEAD that the base does not already hold. Otherwise the
+   * branch is someone else's, and the free name for `local` is returned with `changed` set.
+   * A failed fetch throws.
+   */
+  async resolveRemoteName(
+    repo: string,
+    dir: string,
+    local: string,
+    remote: string,
+    base: string,
+  ): Promise<{ name: string; changed: boolean }> {
+    if ((await this.fetchBranch(repo, remote)) === 'missing')
+      return { name: remote, changed: false }
+    await this.fetchBase(repo, base)
+    const tip = (
+      await this.run('git', ['-C', dir, 'rev-parse', '--verify', `origin/${remote}`])
+    ).trim()
+    const head = (await this.run('git', ['-C', dir, 'rev-parse', '--verify', 'HEAD'])).trim()
+    const within = async (ancestor: string, of: string) => {
+      const args = ['-C', dir, 'merge-base', '--is-ancestor', ancestor, of]
+      const result = await this.exec('git', args, {})
+      if (result.code === 0) return true
+      if (result.code === 1) return false
+      throw new GitError(`git ${args.join(' ')}`, (result.stderr || result.stdout).trim())
+    }
+    const own =
+      tip === head || ((await within(tip, head)) && !(await within(tip, `origin/${base}`)))
+    if (own) return { name: remote, changed: false }
+    return { name: await this.freeBranchName(repo, local), changed: true }
+  }
+
   /** A continuing run's push: forced only if the remote branch is still at `expected`. */
   async pushLeased(dir: string, branch: string, expected: string): Promise<void> {
     await this.run('git', [
