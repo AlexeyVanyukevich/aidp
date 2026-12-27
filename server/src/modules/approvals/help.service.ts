@@ -227,6 +227,8 @@ export interface HelpWork {
     project: { key: string; name: string }
     /** The ideas run an idea's help is about; null for a task's help. */
     ideas_run: { number: number } | null
+    /** The mockup or kits run a mockup help is about, as its test-support tag names it. */
+    mockup_help: { key: string; title: string } | null
   }
 }
 
@@ -1111,6 +1113,18 @@ export class HelpService {
               .where('proposals.id', '=', help.subject.proposal_id)
               .executeTakeFirst()
           : undefined
+      let mockupHelp: { key: string; title: string } | null = null
+      if (help.subject !== null && 'mockup_id' in help.subject) {
+        const mockup = await trx
+          .selectFrom('mockups')
+          .select(['number', 'title'])
+          .where('id', '=', help.subject.mockup_id)
+          .executeTakeFirst()
+        if (mockup !== undefined)
+          mockupHelp = { key: `${row.key}-M${mockup.number}`, title: mockup.title }
+      } else if (help.subject !== null && 'kits_run' in help.subject) {
+        mockupHelp = { key: `${row.key}-kits`, title: row.project_name }
+      }
       const decisionWork =
         help.decision === 'question'
           ? null
@@ -1149,6 +1163,7 @@ export class HelpService {
                 },
           project: { key: row.key, name: row.project_name },
           ideas_run: ideasRun === undefined ? null : { number: ideasRun.number },
+          mockup_help: mockupHelp,
         },
       }
     })

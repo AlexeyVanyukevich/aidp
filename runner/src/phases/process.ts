@@ -35,6 +35,8 @@ export interface ProcessInput {
   token: string
   /** A help's mode: its model and effort come from the mode, for the first process and a resume. */
   helpMode?: HelpMode
+  /** The tools of this session when they differ from the phase's: a mockup run's, by its request. */
+  tools?: string[]
 }
 
 export interface ProcessTiming {
@@ -250,7 +252,7 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
     model,
     effort,
     permissionMode: config.permissionMode,
-    tools: config.tools,
+    tools: input.tools ?? config.tools,
     agentsPath: inRunDir('agents.json'),
     settingsPath: inRunDir('settings.json'),
     mcpPath: inRunDir('mcp.json'),

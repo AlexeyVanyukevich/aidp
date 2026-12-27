@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'no
 import { join } from 'node:path'
 import type { BoardApi } from './api.js'
 import type { RunnerConfig } from './config.js'
-import type { HelpWork, IdeasWork, SessionTotals } from './contract.js'
+import type { HelpWork, IdeasWork, MockupWork, SessionTotals } from './contract.js'
 import type { Git } from './git.js'
 import {
   LINKED_FILE,
@@ -15,7 +15,8 @@ import {
 import { diffSections, type DiffSection } from './pr-diff.js'
 import { deleteRunDirectory, removeCheckout, type LogContext } from './worktree-log.js'
 import { newEvent, EventSink } from './sink.js'
-import { PHASES, helpModel } from './phases/agents.js'
+import { PHASES, helpModel, mockupTools } from './phases/agents.js'
+import { mockupPrompt } from './phases/mockup.js'
 import { attr, escape, linkedProjects } from './phases/handoff.js'
 import { runPaths } from './run-steps.js'
 import { runProcess, type ProcessResult, type ProcessTiming } from './phases/process.js'
@@ -46,6 +47,11 @@ export function helpPrompt(work: HelpWork, checkout?: CheckoutMade): string {
       ? [
           `<project key="${attr(project?.key ?? '')}">${escape(project?.name ?? '')}</project>`,
           ...(ideasRun == null ? [] : [`<ideas_run number="${ideasRun.number}"/>`]),
+          ...(work.run.mockup_help == null
+            ? []
+            : [
+                `<mockup_help key="${attr(work.run.mockup_help.key)}">${escape(work.run.mockup_help.title)}</mockup_help>`,
+              ]),
         ]
       : [`<task key="${attr(task.key)}">${escape(task.title)}</task>`]
   if (isQuestion(work)) {
@@ -315,6 +321,13 @@ export async function clearEndedHelps(api: BoardApi, git: Git, home: string): Pr
   } catch (error) {
     console.error(
       `board-cli: could not ask which ideas runs have ended: ${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
+  try {
+    ended = [...ended, ...(await api.mockupsEnded(ids))]
+  } catch (error) {
+    console.error(
+      `board-cli: could not ask which mockup runs have ended: ${error instanceof Error ? error.message : String(error)}`,
     )
   }
   for (const id of ended.filter((id) => ids.includes(id))) await cleanUpHelp(git, home, id)
@@ -678,5 +691,151 @@ export async function carryIdeas(work: IdeasWork, deps: HelpDeps): Promise<void>
     clearInterval(heartbeat)
     if (token !== '') await api.retire(token).catch(() => undefined)
     await cleanUpHelp(deps.git, config.home, runId)
+  }
+}
+
+/**
+ * One mockup run: its own checkout of the base branch with the linked checkouts, as a decision
+ * help's is, its own run directory, token and heartbeat. It ends by its `run_end`; a process
+ * that could not be run, a restart or a stop fails it with the reason. Whatever the outcome, the
+ * checkouts and the run directory are removed.
+ */
+export async function carryMockup(work: MockupWork, deps: HelpDeps): Promise<void> {
+  const { api, config } = deps
+  const runId = work.run.id
+  const controller = new AbortController()
+  const heartbeat = setInterval(() => {
+    api
+      .mockupsHeartbeat(config.runnerId, [runId])
+      .then(({ stop }) => {
+        if (stop.includes(runId)) controller.abort()
+      })
+      .catch(() => undefined)
+  }, config.heartbeatMs)
+  const onRestart = () => controller.abort()
+  deps.restart?.addEventListener('abort', onRestart)
+  if (deps.restart?.aborted === true) controller.abort()
+  let token = ''
+  const phase = PHASES.mockup
+  const phaseId = randomUUID()
+  const removals: LogContext = { home: config.home, runId, clock: () => new Date() }
+  try {
+    let made: CheckoutMade
+    try {
+      made = await prepareHelpCheckout(
+        {
+          run: { id: runId },
+          decision_work: {
+            repo_path: work.project.repo_path,
+            ...(work.project.repo_kept === undefined ? {} : { repo_kept: work.project.repo_kept }),
+            ...(work.project.github_repo === undefined
+              ? {}
+              : { github_repo: work.project.github_repo }),
+            base_branch: work.project.base_branch,
+            links: work.links,
+            checkout: { source: 'base' },
+          },
+        },
+        deps.git,
+        config.home,
+        removals,
+      )
+    } catch (error) {
+      const detail =
+        error instanceof Error
+          ? 'output' in error && typeof error.output === 'string'
+            ? error.output
+            : error.message
+          : String(error)
+      await api.failMockup(runId, `the mockup checkout could not be made: ${detail}`.slice(0, 500))
+      return
+    }
+    const { worktree, runDir } = made
+    writeHelpAgents(runDir, 'advise')
+    token = await api.issueMockupToken(runId)
+    const sink = new EventSink(api, join(runDir, 'events.ndjson'), () => token)
+    const sessionId = randomUUID()
+    await sink.send([
+      newEvent(
+        { runId, phaseId, agent: phase.agent, type: 'phase_start', model: phase.model },
+        { payload: { name: 'mockup', attempt: 1, session_id: sessionId } },
+      ),
+    ])
+    const result = await runProcess(
+      {
+        runId,
+        phaseId,
+        phase: 'mockup',
+        attempt: 1,
+        prompt: mockupPrompt(work, { linked: made.linked, hasCode: hasCode(worktree) }),
+        tools: mockupTools(work.run.request),
+        sessionId,
+        resume: false,
+        worktree,
+        runDir,
+        budgetUsd: null,
+        baseline: {},
+        token,
+      },
+      {
+        sink,
+        claudeBin: config.claudeBin,
+        boardUrl: config.boardUrl,
+        allowUntested: config.allowUntested,
+        runnerCode: deps.runnerCode,
+        signal: controller.signal,
+        ...(deps.shutdown === undefined ? {} : { shutdown: deps.shutdown }),
+        ...TIMING,
+        ...deps.timing,
+      },
+    )
+    const restarted = deps.restart?.aborted === true
+    const stopped = deps.shutdown?.aborted === true
+    const ok =
+      !restarted &&
+      !stopped &&
+      result.exitCode === 0 &&
+      result.normalizer.result !== null &&
+      !result.normalizer.result.isError
+    const reason = ok
+      ? null
+      : restarted
+        ? RESTART_REASON
+        : stopped
+          ? 'the runner stopped'
+          : 'the mockup session ended with an error'
+    await sink.send([
+      newEvent(
+        { runId, phaseId, agent: phase.agent, type: 'phase_end' },
+        {
+          payload: {
+            status: ok ? 'succeeded' : 'failed',
+            summary_md: result.normalizer.result?.text ?? '',
+            reported_cost: result.normalizer.reportedCost(),
+            session_id: result.normalizer.sessionId ?? sessionId,
+            ...(result.interrupted ? { interrupted: true } : {}),
+          },
+        },
+      ),
+      newEvent(
+        { runId, phaseId: null, type: 'run_end' },
+        { payload: { outcome: ok ? 'suggested' : 'failed', reason } },
+      ),
+    ])
+    if (reason !== null) await api.failMockup(runId, reason)
+  } finally {
+    deps.restart?.removeEventListener('abort', onRestart)
+    clearInterval(heartbeat)
+    if (token !== '') await api.retire(token).catch(() => undefined)
+    await cleanUpHelp(deps.git, config.home, runId)
+  }
+}
+
+/** Whether the checkout holds a file besides git's own. */
+function hasCode(worktree: string): boolean {
+  try {
+    return readdirSync(worktree).some((name) => name !== '.git')
+  } catch {
+    return false
   }
 }

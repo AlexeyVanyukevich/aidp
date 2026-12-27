@@ -56,6 +56,16 @@ export interface HandoffInput {
   linked?: LinkedElement[]
   /** Plan, Build and Verify: the spec's prototype, held in the file at `path`. */
   prototype?: { characters: number; path: string; states: string[]; kitGaps: string[] }
+  /** A spec run of a task filed from a mockup: the chosen page, held in the file at `path`. */
+  mockup?: {
+    number: number
+    kit: string
+    approximates: boolean
+    characters: number
+    path: string
+    states: string[]
+    kitGaps: string[]
+  }
 }
 
 /** A kept or stubbed file or name in a failing run's proof. */
@@ -232,6 +242,7 @@ const RETURNS: Record<HandoffInput['phase'], string> = {
   rephrase: 'Call save_suggestion, then reply with one sentence.',
   help: 'Call save_help_result, then end your turn.',
   ideas: 'Call propose_task for each idea, then reply with one paragraph.',
+  mockup: 'Call the save tool of your request, then reply with one sentence.',
 }
 
 /**
@@ -286,6 +297,15 @@ export function buildHandoff(input: HandoffInput): string {
         ...states.map((s) => `<state>${escape(s)}</state>`),
         ...kitGaps.map((g) => `<kit_gap>${escape(g)}</kit_gap>`),
       ].join('\n')}\n</prototype>`,
+    )
+  }
+  if (input.phase === 'spec' && input.mockup !== undefined) {
+    const { number, kit, approximates, characters, path, states, kitGaps } = input.mockup
+    parts.push(
+      `<mockup number="${number}" kit="${attr(kit)}" approximates="${approximates}" characters="${characters}" path="${attr(path)}">\n${[
+        ...states.map((s) => `<state>${escape(s)}</state>`),
+        ...kitGaps.map((g) => `<kit_gap>${escape(g)}</kit_gap>`),
+      ].join('\n')}\n</mockup>`,
     )
   }
   if (input.phase === 'spec' && input.failedRun !== undefined && input.failedRun !== null)
