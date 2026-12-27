@@ -140,6 +140,38 @@ const SAVE_DESCRIPTION = {
       'Retry failed webhook deliveries with delays of 1, 2 and 4 seconds (src/retry.ts). Unsure: whether a 429 counts as a failure.',
   },
 }
+/** A mockup variant: a static, accessible page that no check refuses. */
+const variant = (label: string, color: string) => ({
+  label,
+  html: `<main style="font-family:sans-serif;padding:8px"><h1 style="font-size:1.2rem;color:${color}">${label}</h1><p style="color:#222">Run limit: 3</p></main>`,
+  states: ['Default', 'Error'],
+  kit_gaps: label === 'Single column' ? ['A stepper with a unit label'] : [],
+})
+const THREE = [
+  variant('Single column', '#234aa6'),
+  variant('Two columns', '#1f7a4d'),
+  variant('A table', '#9a6200'),
+]
+const SAVE_THREE = {
+  tool: 'save_mockup',
+  args: { kit: { plain: true }, approximates: false, variants: THREE },
+}
+const SAVE_TWO = {
+  tool: 'save_mockup',
+  args: { kit: { plain: true }, approximates: false, variants: THREE.slice(0, 2) },
+}
+const KITS = {
+  tool: 'save_kit_suggestions',
+  args: {
+    kits: ['kit-one', 'kit-two', 'kit-three'].map((name) => ({
+      name,
+      registry: null,
+      source: 'linked',
+      reason: `${name} fits the stack`,
+      adoption_cost: 'one package',
+    })),
+  },
+}
 export const SCRIPT = {
   // Slice 2's and slice 3's journeys pick their script by the task's title.
   byTitle: {
@@ -152,6 +184,30 @@ export const SCRIPT = {
     'Rephrase one': { rephraser: [[SAVE_DESCRIPTION]] },
     'Rephrase slowly': { rephraser: [[{ sleep: 6_000 }, SAVE_DESCRIPTION]] },
     'Rephrase nothing': { rephraser: [[]] },
+    // A kits run is titled by the project's name; a draw run by the mockup's first line.
+    Drafts: {
+      mockup: [[{ sleep: 1_500 }, KITS]],
+      helper: [
+        SUGGEST({
+          variant: 'plain',
+          reasoning: 'No kit is adopted yet.',
+          unsure: 'Whether a kit is wanted.',
+        }),
+      ],
+    },
+    'Settings screen': { mockup: [[SAVE_THREE], [{ sleep: 1_500 }, SAVE_TWO]] },
+    'Silent screen': { mockup: [[{ sleep: 1_500 }], [SAVE_TWO]] },
+    'Filed screen': { mockup: [[SAVE_THREE]] },
+    'Helped screen': {
+      mockup: [[SAVE_TWO]],
+      helper: [
+        SUGGEST({
+          variant: 'file',
+          reasoning: 'It matches the brief.',
+          unsure: 'The kit was not read.',
+        }),
+      ],
+    },
     'Draft a retry spec': drafting,
     // A first run that saves a prototype, then a redraft that saves none.
     'Prototype a screen': { 'spec-writer': [[SAVE, SAVE_PROTOTYPE], [SAVE]] },
