@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useState, type FormEvent, type ReactNode, type Ref } from 'react'
 import { Button, Field, Input, Notice } from '@zellige/react'
 import type { Member } from '../types'
 
@@ -9,6 +9,7 @@ export function MembersList({
   onAdd,
   onRemove,
   error,
+  listRef,
   children,
 }: {
   members: Member[]
@@ -16,6 +17,8 @@ export function MembersList({
   onAdd: (email: string) => void
   onRemove: (member: Member) => void
   error: string | undefined
+  /** The list itself, which takes focus after a removal. */
+  listRef?: Ref<HTMLUListElement>
   /** Shown to the owner after the add form: the invitation form for people with no account. */
   children?: ReactNode
 }) {
@@ -31,7 +34,7 @@ export function MembersList({
       <Notice tone="danger" className="announce">
         {error ?? ''}
       </Notice>
-      <ul className="projects">
+      <ul ref={listRef} tabIndex={-1} className="projects" aria-label="Members">
         {members.map((member) => (
           <li key={member.user_id}>
             {member.email} ({member.role})

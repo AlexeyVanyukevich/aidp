@@ -254,6 +254,12 @@ export const api = {
   members: (key: string) => request<Member[]>('GET', `/api/projects/${key}/members`),
   addMember: (key: string, email: string) =>
     request<Member>('POST', `/api/projects/${key}/members`, { email }),
+  /** How many runs removing the member would end. */
+  unfinishedRuns: (key: string, userId: string) =>
+    request<{ unfinished_runs: number }>(
+      'GET',
+      `/api/projects/${key}/members/${userId}/unfinished-runs`,
+    ),
   removeMember: (key: string, userId: string) =>
     request<void>('DELETE', `/api/projects/${key}/members/${userId}`),
   costsByUser: (key: string) => request<UserCost[]>('GET', `/api/projects/${key}/costs/by-user`),
