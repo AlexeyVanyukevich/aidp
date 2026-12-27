@@ -305,6 +305,50 @@ describe('buildHandoff', () => {
     ).toBe(body)
   })
 
+  const TAKEN = 'This branch has this name because the usual one was already taken on origin.\n\n'
+  it.each([
+    {
+      name: 'unmanaged, renamed',
+      managed: false,
+      renamed: true,
+      body: `PAY-42, run 2, spec v3.\n\n${TAKEN}Tested on \`main\` at \`abc\`.\n\n## Verify report\n\nall pass\n`,
+    },
+    {
+      name: 'managed, renamed',
+      managed: true,
+      renamed: true,
+      body: `${TAKEN}Tested on \`main\` at \`abc\`.\n\n## Verify report\n\nall pass\n`,
+    },
+    {
+      name: 'unmanaged, not renamed',
+      managed: false,
+      renamed: false,
+      body: 'PAY-42, run 2, spec v3.\n\nTested on `main` at `abc`.\n\n## Verify report\n\nall pass\n',
+    },
+    {
+      name: 'managed, not renamed',
+      managed: true,
+      renamed: false,
+      body: 'Tested on `main` at `abc`.\n\n## Verify report\n\nall pass\n',
+    },
+  ])(
+    'puts one sentence about a taken branch name in the body: $name',
+    ({ managed, renamed, body }) => {
+      expect(
+        pullRequestBody({
+          taskKey: 'PAY-42',
+          run: 2,
+          specVersion: 3,
+          tested: 'Tested on `main` at `abc`.\n\n',
+          cuts: '',
+          report: 'all pass',
+          managed,
+          renamed,
+        }),
+      ).toBe(body)
+    },
+  )
+
   const PHASES_FOR_NOTE: { phase: PhaseName; carries: boolean }[] = [
     { phase: 'plan', carries: true },
     { phase: 'build', carries: true },
