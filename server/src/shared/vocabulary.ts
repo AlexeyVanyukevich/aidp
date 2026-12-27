@@ -25,7 +25,15 @@ export type RunStatus = (typeof RUN_STATUSES)[number]
 
 /** A run's kind: a spec run drafts, a delivery run delivers, a title run suggests a title, a rephrase
  * run suggests a clearer description, an ideas run proposes tasks for a project. */
-export const RUN_KINDS = ['spec', 'delivery', 'title', 'rephrase', 'help', 'ideas'] as const
+export const RUN_KINDS = [
+  'spec',
+  'delivery',
+  'title',
+  'rephrase',
+  'help',
+  'ideas',
+  'mockup',
+] as const
 export type RunKind = (typeof RUN_KINDS)[number]
 
 export const SUGGESTION_STATUSES = ['pending', 'accepted', 'discarded', 'replaced'] as const
@@ -41,6 +49,7 @@ export const PHASE_NAMES = [
   'help',
   'rephrase',
   'ideas',
+  'mockup',
 ] as const
 export type PhaseName = (typeof PHASE_NAMES)[number]
 
@@ -77,6 +86,7 @@ export const HELP_DECISIONS = [
   'mark_done',
   'proposal',
   'pull_request',
+  'mockup',
 ] as const
 export type HelpDecision = (typeof HELP_DECISIONS)[number]
 
@@ -87,6 +97,8 @@ export type HelpSubject =
   | { task_state: TaskState; spec_version: number | null; delivery_run_id: string | null }
   | { proposal_id: string }
   | { pr_run_id: string }
+  | { mockup_id: string }
+  | { kits_run: string }
 
 export const HELP_STATUSES = ['queued', 'running', 'succeeded', 'failed', 'stopped'] as const
 export type HelpStatus = (typeof HELP_STATUSES)[number]
@@ -354,3 +366,22 @@ export interface SpecCriterion {
 /** How the owner settles a proposal. `wait` belongs to a later slice and is never offered yet. */
 export const PROPOSAL_OUTCOMES = ['file', 'workaround', 'wait', 'dismiss'] as const
 export type ProposalOutcome = (typeof PROPOSAL_OUTCOMES)[number]
+
+/** What a mockup run does: propose kits, or draw a round. */
+export const MOCKUP_REQUESTS = ['kits', 'draw'] as const
+export type MockupRequest = (typeof MOCKUP_REQUESTS)[number]
+
+export const MOCKUP_STATES = ['open', 'kept', 'dismissed', 'filed'] as const
+export type MockupState = (typeof MOCKUP_STATES)[number]
+
+/** The kit a mockup is drawn in, or the project's default. */
+export type MockupKit =
+  | { kind: 'plain' }
+  | {
+      kind: 'kit'
+      name: string
+      registry: 'npm' | 'pypi' | 'crates' | null
+      source: 'project' | 'linked' | 'suggested'
+      version: string | null
+      deprecated: 'yes' | 'no' | 'not_reported'
+    }

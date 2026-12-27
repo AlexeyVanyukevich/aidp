@@ -13,6 +13,8 @@ export type BoardMessage =
   | { topic: 'help.updated'; taskId: string }
   /** A project's ideas request, an idea or an idea's help changed. */
   | { topic: 'ideas.updated'; key: string }
+  /** A project's mockup request, mockup, round or kit choice changed. */
+  | { topic: 'mockups.updated'; key: string }
   /** A project's test commands changed. */
   | { topic: 'project.updated'; key: string }
   /** Sent in-process after the listening connection comes back: notices meanwhile are lost. */
@@ -93,6 +95,19 @@ export async function publishIdeasUpdated(
     .where('id', '=', projectId)
     .executeTakeFirst()
   if (project !== undefined) await publish(db, { topic: 'ideas.updated', key: project.key })
+}
+
+/** Tells a project's Mockups pages that something on them changed. */
+export async function publishMockupsUpdated(
+  db: Kysely<Database> | Transaction<Database>,
+  projectId: string,
+): Promise<void> {
+  const project = await db
+    .selectFrom('projects')
+    .select('key')
+    .where('id', '=', projectId)
+    .executeTakeFirst()
+  if (project !== undefined) await publish(db, { topic: 'mockups.updated', key: project.key })
 }
 
 /** The same, for the project a run with no task belongs to. */

@@ -31,6 +31,7 @@ import * as pullResults from './029_pull_results.js'
 import * as userIdentities from './030_user_identities.js'
 import * as specPrototypes from './031_spec_prototypes.js'
 import * as projectRuns from './032_project_runs.js'
+import * as mockups from './033_mockups.js'
 
 /**
  * Listed rather than discovered from disk: a file provider imports at runtime, which fails
@@ -70,4 +71,5 @@ export const migrations: Record<string, Migration> = {
   '030_user_identities': userIdentities,
   '031_spec_prototypes': specPrototypes,
   '032_project_runs': projectRuns,
+  '033_mockups': mockups,
 }

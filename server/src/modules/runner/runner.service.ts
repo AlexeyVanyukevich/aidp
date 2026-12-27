@@ -150,6 +150,8 @@ const START_STATES: Record<RunKind, readonly TaskState[]> = {
   help: [],
   // An ideas run belongs to a project and is claimed on its own routes, never by the main claim.
   ideas: [],
+  // A mockup run belongs to a project and is claimed on its own routes, as an ideas run is.
+  mockup: [],
 }
 
 /**
@@ -240,7 +242,7 @@ export class RunnerService {
           .where(
             'kind',
             'in',
-            kinds.filter((kind) => kind !== 'ideas' && kind !== 'help'),
+            kinds.filter((kind) => kind !== 'ideas' && kind !== 'help' && kind !== 'mockup'),
           )
           .where(
             sql<boolean>`(

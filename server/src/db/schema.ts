@@ -15,6 +15,9 @@ import type {
   HelpResult,
   HelpStatus,
   HelpSubject,
+  MockupKit,
+  MockupRequest,
+  MockupState,
   PendingWork,
   PhaseName,
   PhaseStatus,
@@ -53,6 +56,8 @@ export interface ProjectsTable {
   run_image: ColumnType<string | null, string | null | undefined, string | null>
   /** The names of the variables an isolated run's containers get; never values. */
   container_env: ColumnType<string[], string[] | undefined, string[]>
+  /** The kit new mockups start from; null when none was chosen. */
+  mockup_kit: JSONColumnType<MockupKit | null, string | null | undefined, string | null>
   next_task_number: Generated<number>
   created_at: Generated<Date>
 }
@@ -96,6 +101,8 @@ export interface TasksTable {
   created_by: ColumnType<string | null, string | null | undefined, string | null>
   /** Whether Start the project made the task: its runs follow its spec's commands. */
   start: Generated<boolean>
+  /** The mockup this task was filed from; null for any other. */
+  mockup_id: ColumnType<string | null, string | null | undefined, string | null>
   /** A Start task's project commands as they were when it was started. */
   start_settings: JSONColumnType<ProjectCommands | null, string | null | undefined, string | null>
   /** What became of writing a Start task's commands to the project; null until decided. */
@@ -135,6 +142,16 @@ export interface RunsTable {
   project_id: ColumnType<string | null, string | null | undefined, string | null>
   /** An ideas run's focus note from the owner. */
   ideas_note: ColumnType<string | null, string | null | undefined, string | null>
+  /** A mockup run's request: `kits` or `draw`. */
+  mockup_request: ColumnType<
+    MockupRequest | null,
+    MockupRequest | null | undefined,
+    MockupRequest | null
+  >
+  /** A kits run's focus note. */
+  mockup_note: ColumnType<string | null, string | null | undefined, string | null>
+  /** The round a draw run draws. */
+  mockup_round_id: ColumnType<string | null, string | null | undefined, string | null>
   kind: RunKind
   /** Its number among the task's runs of the same kind: "Draft 2", "Run 1". */
   number: number
@@ -414,7 +431,61 @@ export interface PullResultsTable {
   at: Timestamp
 }
 
+export interface MockupsTable {
+  id: Generated<string>
+  project_id: string
+  number: number
+  title: string
+  brief: string
+  kit: JSONColumnType<MockupKit | null, string | null | undefined, string | null>
+  state: Generated<MockupState>
+  picked_variant_id: ColumnType<string | null, string | null | undefined, string | null>
+  filed_task_id: ColumnType<string | null, string | null | undefined, string | null>
+  created_at: Generated<Date>
+  updated_at: Generated<Date>
+}
+
+export interface MockupRoundsTable {
+  id: Generated<string>
+  mockup_id: string
+  number: number
+  note: string | null
+  based_on_variant_id: string | null
+  run_id: ColumnType<string | null, string | null | undefined, string | null>
+  created_at: Generated<Date>
+}
+
+export interface MockupVariantsTable {
+  id: Generated<string>
+  round_id: string
+  position: number
+  label: string
+  html: string
+  states: JSONColumnType<string[], string, string>
+  kit_gaps: JSONColumnType<string[], string, string>
+  approximates: boolean
+  created_at: Generated<Date>
+}
+
+export interface KitSuggestionsTable {
+  id: Generated<string>
+  run_id: string
+  position: number
+  name: string
+  registry: string | null
+  source: 'project' | 'linked' | 'suggested'
+  version: string | null
+  deprecated: 'yes' | 'no' | 'not_reported'
+  deprecation_message: string | null
+  reason: string
+  adoption_cost: string
+}
+
 export interface Database {
+  mockups: MockupsTable
+  mockup_rounds: MockupRoundsTable
+  mockup_variants: MockupVariantsTable
+  kit_suggestions: KitSuggestionsTable
   users: UsersTable
   sessions: SessionsTable
   project_members: ProjectMembersTable
