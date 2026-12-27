@@ -35,6 +35,7 @@ import {
 import { rephraseDescription } from './rephrase.js'
 import { suggestTitle } from './titling.js'
 import { Git } from './git.js'
+import { helpWithOwnClones, ideasWithOwnClones, withOwnClones } from './own-clone.js'
 import type { CredentialLookup } from './git-token.js'
 import { realKeepAwake, type KeepAwake } from './keep-awake.js'
 import { readLinked } from './linked.js'
@@ -148,9 +149,14 @@ export class Daemon {
     return taken === null ? false : taken.done
   }
 
+  private async claim(kinds: readonly RunKind[]): Promise<Work | null> {
+    const work = await this.api.claim(this.config.runnerId, this.config.claimWaitMs, kinds)
+    return work === null ? null : withOwnClones(work, this.config.home)
+  }
+
   /** Claims one piece of work and starts it, without waiting for it: null when there was none. */
   private async take(shutdown?: AbortSignal): Promise<{ done: Promise<Carried> } | null> {
-    const work = await this.api.claim(this.config.runnerId, this.config.claimWaitMs, MAIN_KINDS)
+    const work = await this.claim(MAIN_KINDS)
     if (work === null) return null
     const runId = work.run.id
     if (work.kind === 'cleanup')
@@ -201,7 +207,7 @@ export class Daemon {
   async runTitleOnce(
     shutdown?: AbortSignal,
   ): Promise<'suggested' | 'failed' | 'cancelled' | 'released' | 'cleaned' | false> {
-    const work = await this.api.claim(this.config.runnerId, this.config.claimWaitMs, TITLE_KINDS)
+    const work = await this.claim(TITLE_KINDS)
     if (work === null) return false
     if (work.kind === 'cleanup') {
       await this.cleanUp(work)
@@ -643,7 +649,10 @@ export class Daemon {
     }
     await Promise.all([
       this.sideClaims(stop, running, {
-        claim: () => this.api.claimHelp(this.config.runnerId, this.config.claimWaitMs),
+        claim: async () => {
+          const help = await this.api.claimHelp(this.config.runnerId, this.config.claimWaitMs)
+          return help === null ? null : helpWithOwnClones(help, this.config.home)
+        },
         release: (work) => this.api.releaseHelp(work.id, this.config.runnerId),
         carry: (work) =>
           carryHelp(work, deps).catch((error: unknown) => {
@@ -654,7 +663,10 @@ export class Daemon {
           }),
       }),
       this.sideClaims(stop, running, {
-        claim: () => this.api.claimIdeas(this.config.runnerId, this.config.claimWaitMs),
+        claim: async () => {
+          const ideas = await this.api.claimIdeas(this.config.runnerId, this.config.claimWaitMs)
+          return ideas === null ? null : ideasWithOwnClones(ideas, this.config.home)
+        },
         release: (work) => this.api.releaseIdeas(work.run.id, this.config.runnerId),
         carry: (work) =>
           carryIdeas(work, deps).catch((error: unknown) => {
