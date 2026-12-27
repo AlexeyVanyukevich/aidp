@@ -376,14 +376,14 @@ async function noteBashRecords(m: Machine, files: string[]): Promise<void> {
 }
 
 /**
- * Stops every recorded part, runner first, and removes each pid file once its part is gone. A
- * record that no longer names its part is removed and nothing is ended for it. True when any part
- * was running.
+ * Stops every recorded part of `parts`, runner first, and removes each pid file once its part is
+ * gone. A record that no longer names its part is removed and nothing is ended for it. True when
+ * any part was running.
  */
-export async function stopBoard(m: Machine): Promise<boolean> {
+export async function stopBoard(m: Machine, parts: Part[] = STOP_ORDER): Promise<boolean> {
   let stopped = false
   const bashOnWindows: string[] = []
-  for (const part of STOP_ORDER) {
+  for (const part of STOP_ORDER.filter((p) => parts.includes(p))) {
     const file = pidFile(m, part)
     const record = readRecord(file)
     if (record.kind === 'missing') continue
@@ -438,9 +438,9 @@ export function partStart(
  * start time the OS gives for it. A root the OS no longer knows died at its start: its record says
  * so with a null start time, and the start check fails it at once.
  */
-export function startBoard(m: Machine): void {
+export function startBoard(m: Machine, parts: Part[] = START_ORDER): void {
   mkdirSync(m.runDir, { recursive: true })
-  for (const part of START_ORDER) {
+  for (const part of parts) {
     rotateLog(
       m.runDir,
       part,
@@ -482,27 +482,36 @@ function runnerUp(m: Machine): boolean {
 const START_CHECK_MS = 60_000
 
 /**
- * Up to 60 s for the server's health, any answer from the web app, and the runner claiming. The
- * part whose check failed, at once when its root has gone; null once all three are up, or when
- * `cancelled` says so. `onTick` runs on every look.
+ * Up to 60 s for the server's health, any answer from the web app, and the runner claiming, of
+ * those in `parts`. The part whose check failed, at once when its root has gone; null once all
+ * are up, or when `cancelled` says so. `onTick` runs on every look.
  */
 export async function waitForBoard(
   m: Machine,
   cancelled: () => boolean = () => false,
   onTick: () => void = () => {},
+  parts: Part[] = START_ORDER,
 ): Promise<Part | null> {
+  const up: Record<Part, () => Promise<boolean>> = {
+    server: () => serverUp(m),
+    web: () => webUp(m),
+    runner: async () => runnerUp(m),
+  }
+  /** The first of `parts` that is not up, or null. */
+  const down = async (): Promise<Part | null> => {
+    for (const part of START_ORDER) if (parts.includes(part) && !(await up[part]())) return part
+    return null
+  }
   const deadline = m.now().getTime() + START_CHECK_MS
   for (;;) {
     onTick()
     if (cancelled()) return null
-    for (const part of STOP_ORDER) if (!partAlive(m, part)) return part
-    if ((await serverUp(m)) && (await webUp(m)) && runnerUp(m)) return null
+    for (const part of STOP_ORDER) if (parts.includes(part) && !partAlive(m, part)) return part
+    if ((await down()) === null) return null
     if (m.now().getTime() >= deadline) break
     await m.sleep(500)
   }
-  if (!(await serverUp(m))) return 'server'
-  if (!(await webUp(m))) return 'web'
-  return 'runner'
+  return (await down()) ?? 'runner'
 }
 
 const FAILED: Record<Part, string> = {
@@ -525,23 +534,33 @@ function lastLines(file: string, n: number): string {
 }
 
 /** A start that did not come up stops what it started and shows why. */
-export async function failStart(m: Machine, part: Part): Promise<never> {
-  await stopBoard(m)
+export async function failStart(
+  m: Machine,
+  part: Part,
+  parts: Part[] = START_ORDER,
+): Promise<never> {
+  await stopBoard(m, parts)
   const { RED, DIM, OFF } = m.core
   m.error(`${RED}✗ ${FAILED[part]}${OFF}\n`)
   m.error(`${DIM}  The end of .run/${part}.log:${OFF}\n`)
   m.error(lastLines(logFile(m, part), 20))
-  return m.core.die('Nothing was left running.', 'Fix the cause above, then:  ./run dev')
+  const scenario = parts.includes('server') ? 'dev' : 'runner'
+  return m.core.die('Nothing was left running.', `Fix the cause above, then:  ./run ${scenario}`)
 }
 
-/** `dev --bg`: the board started, and checked to be up. */
-export async function background(m: Machine): Promise<void> {
-  m.core.step('Starting the server, the web app and the runner')
-  startBoard(m)
-  const failed = await waitForBoard(m)
-  if (failed !== null) await failStart(m, failed)
+/** `--bg`: the parts started, and checked to be up. */
+export async function background(m: Machine, parts: Part[] = START_ORDER): Promise<void> {
+  const whole = parts.includes('server')
+  m.core.step(whole ? 'Starting the server, the web app and the runner' : 'Starting the runner')
+  startBoard(m, parts)
+  const failed = await waitForBoard(m, undefined, undefined, parts)
+  if (failed !== null) await failStart(m, failed, parts)
   m.core.ok('Running in the background')
-  m.core.note(`http://127.0.0.1:${WEB_PORT}   logs: .run/*.log   stop: ./run stop`)
+  m.core.note(
+    whole
+      ? `http://127.0.0.1:${WEB_PORT}   logs: .run/*.log   stop: ./run stop`
+      : 'log: .run/runner.log   stop: ./run stop',
+  )
 }
 
 const PREFIX: Record<Part, string> = { server: '[server]', web: '[web]   ', runner: '[runner]' }
@@ -600,7 +619,7 @@ const stopSignals = (platform: NodeJS.Platform) =>
  * `dev` in the foreground: the board started and its logs shown until a signal (130) or until
  * every part has exited (0); either way the board is stopped as `stop` does.
  */
-export async function foreground(m: Machine): Promise<number> {
+export async function foreground(m: Machine, parts: Part[] = START_ORDER): Promise<number> {
   let signalled = false
   const onSignal = () => {
     signalled = true
@@ -609,22 +628,25 @@ export async function foreground(m: Machine): Promise<number> {
   for (const signal of signals) m.signals.on(signal, onSignal)
   const logs = logFollower(m)
   try {
-    startBoard(m)
-    const failed = await waitForBoard(m, () => signalled, logs.pump)
+    startBoard(m, parts)
+    const failed = await waitForBoard(m, () => signalled, logs.pump, parts)
     if (!signalled && failed !== null) {
       logs.flush()
-      await failStart(m, failed)
+      await failStart(m, failed, parts)
     }
     if (!signalled) {
-      m.core.ok(`Board on http://127.0.0.1:${WEB_PORT}`)
-      m.core.note('Ctrl-C stops the server, the web app and the runner')
+      const whole = parts.includes('server')
+      m.core.ok(whole ? `Board on http://127.0.0.1:${WEB_PORT}` : 'The runner is claiming')
+      m.core.note(
+        whole ? 'Ctrl-C stops the server, the web app and the runner' : 'Ctrl-C stops the runner',
+      )
     }
-    while (!signalled && START_ORDER.some((part) => partAlive(m, part))) {
+    while (!signalled && parts.some((part) => partAlive(m, part))) {
       logs.pump()
       await m.sleep(250)
     }
     logs.pump()
-    await stopBoard(m)
+    await stopBoard(m, parts)
     logs.flush()
     return signalled ? 130 : 0
   } finally {
@@ -730,6 +752,27 @@ async function dev(m: Machine, args: string[]): Promise<number> {
     return 0
   }
   return foreground(m)
+}
+
+/**
+ * The runner alone, serving a board elsewhere: no database, server, web app or Docker. Its key is
+ * the one the board showed, so a blank one is never filled in here.
+ */
+async function runnerOnly(m: Machine, args: string[]): Promise<number> {
+  prepare(m)
+  if (!m.env.RUNNER_KEY?.trim())
+    m.core.die(
+      'RUNNER_KEY is blank.',
+      'Set it to the key the board’s Runners page showed, then:  ./run runner',
+    )
+  const record = readRecord(pidFile(m, 'runner'))
+  if ((record.kind === 'run' || record.kind === 'bash') && matches(m, 'runner', record))
+    m.core.die('A runner is already running here.', 'Stop it first:  ./run stop')
+  if (args[0] === '--bg') {
+    await background(m, ['runner'])
+    return 0
+  }
+  return foreground(m, ['runner'])
 }
 
 async function stop(m: Machine): Promise<number> {
@@ -1052,6 +1095,7 @@ function usage(m: Machine): number {
 
   ${BOLD}dev${OFF}        [--bg]  PostgreSQL, migrations, the server, the web app and the runner;
              refuses while a board runs, and reports success once all three are up
+  ${BOLD}runner${OFF}     [--bg]  the runner alone, for a board hosted elsewhere: BOARD_URL and RUNNER_KEY
   ${BOLD}stop${OFF}       stop what dev started, runner first, up to 30 s for each part
   ${BOLD}test${OFF}       every workspace's suite
   ${BOLD}test:ui${OFF}    the browser journeys, with a fake claude
@@ -1073,6 +1117,8 @@ export async function main(argv: string[], m: Machine): Promise<number> {
   switch (scenario) {
     case 'dev':
       return dev(m, args)
+    case 'runner':
+      return runnerOnly(m, args)
     case 'stop':
       return stop(m)
     case 'test':
