@@ -210,6 +210,10 @@ export class IsolatedGit extends Git {
     return fetched
   }
 
+  override freeBranchName(repo: string, name: string): Promise<string> {
+    return super.freeBranchName(this.mirrorOf(repo), name)
+  }
+
   override pullRequestDiff(repo: string, base: string, branch: string) {
     return super.pullRequestDiff(this.mirrorOf(repo), base, branch)
   }

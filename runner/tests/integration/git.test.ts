@@ -11,7 +11,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { realExec } from '../../src/exec.js'
+import { type Exec, realExec } from '../../src/exec.js'
 import { Git, GitError } from '../../src/git.js'
 import { diffSections } from '../../src/pr-diff.js'
 import { fakeGh } from '../fake/programs.js'
@@ -552,5 +552,144 @@ describe('Git', () => {
         command: 'git -C ' + worktree + ' merge --ff-only origin/main',
       })
     })
+  })
+})
+
+describe('a free name on origin for the run’s branch', () => {
+  const DEFAULT = 'board/PAY-1-r1'
+  const spied = () => {
+    const calls: string[][] = []
+    const exec: Exec = (cmd, args, options) => {
+      calls.push([cmd, ...args])
+      return realExec(cmd, args, options)
+    }
+    return { calls, subject: new Git(exec, FAKE_GH) }
+  }
+  const publish = (repo: string, names: string[]) => {
+    for (const name of names) git(['push', '-q', 'origin', `HEAD:refs/heads/${name}`], repo)
+  }
+  const tip = (remote: string, name: string) =>
+    git(['rev-parse', `refs/heads/${name}`], remote).trim()
+
+  it.each([
+    { name: 'origin holds none', there: [], free: DEFAULT },
+    { name: 'origin holds the default', there: [DEFAULT], free: `${DEFAULT}-2` },
+    {
+      name: 'origin holds the default and -2',
+      there: [DEFAULT, `${DEFAULT}-2`],
+      free: `${DEFAULT}-3`,
+    },
+    {
+      name: 'origin holds -3 and -20 but not the default’s -2',
+      there: [DEFAULT, `${DEFAULT}-3`, `${DEFAULT}-20`],
+      free: `${DEFAULT}-2`,
+    },
+    { name: 'a longer name is no match', there: [`${DEFAULT}0`, `${DEFAULT}-2x`], free: DEFAULT },
+  ])('names the free branch: $name', async ({ there, free }) => {
+    const { repo } = targetRepository()
+    publish(repo, there)
+    expect(await new Git(realExec, FAKE_GH).freeBranchName(repo, DEFAULT)).toBe(free)
+  })
+
+  it('fails with a GitError when the listing fails', async () => {
+    const { repo } = targetRepository()
+    git(['remote', 'set-url', 'origin', '/nonexistent/origin.git'], repo)
+    await expect(new Git(realExec, FAKE_GH).freeBranchName(repo, DEFAULT)).rejects.toBeInstanceOf(
+      GitError,
+    )
+  })
+
+  const worktreeWithCommit = async (subject: Git, repo: string) => {
+    const worktree = join(mkdtempSync(join(tmpdir(), 'wt-')), 'run')
+    await subject.prepareWorktree(repo, 'main', DEFAULT, worktree)
+    writeFileSync(join(worktree, 'src/retry.ts'), 'export const delays = [1]\n')
+    git(['commit', '-q', '-am', 'work'], worktree)
+    return worktree
+  }
+
+  it('leaves someone else’s branch alone and pushes the work to a free name', async () => {
+    const { remote, repo } = targetRepository()
+    // A merged pull request's rebased commit: on origin, not in the run's HEAD.
+    git(['checkout', '-q', '-b', 'theirs'], repo)
+    writeFileSync(join(repo, 'other.txt'), 'x\n')
+    git(['add', '-A'], repo)
+    git(['commit', '-q', '-m', 'rebased'], repo)
+    git(['push', '-q', 'origin', `theirs:refs/heads/${DEFAULT}`], repo)
+    git(['checkout', '-q', 'main'], repo)
+    const before = tip(remote, DEFAULT)
+    const { calls, subject } = spied()
+    const worktree = await worktreeWithCommit(subject, repo)
+
+    const resolved = await subject.resolveRemoteName(repo, worktree, DEFAULT, DEFAULT, 'main')
+    expect(resolved).toEqual({ name: `${DEFAULT}-2`, changed: true })
+    await subject.pushTo(worktree, DEFAULT, resolved.name)
+
+    expect(tip(remote, DEFAULT)).toBe(before)
+    expect(tip(remote, `${DEFAULT}-2`)).toBe(git(['rev-parse', 'HEAD'], worktree).trim())
+    expect(git(['rev-parse', '--abbrev-ref', 'HEAD'], worktree).trim()).toBe(DEFAULT)
+    const pushes = calls.filter((c) => c.includes('push'))
+    expect(pushes.map((c) => c.slice(3).join(' '))).toEqual([
+      `push -u origin ${DEFAULT}:${DEFAULT}-2`,
+    ])
+  })
+
+  it('takes a branch whose tip is already in the base for someone else’s', async () => {
+    const { remote, repo } = targetRepository()
+    publish(repo, [DEFAULT])
+    const { subject } = spied()
+    const worktree = await worktreeWithCommit(subject, repo)
+    const resolved = await subject.resolveRemoteName(repo, worktree, DEFAULT, DEFAULT, 'main')
+    expect(resolved).toEqual({ name: `${DEFAULT}-2`, changed: true })
+    expect(tip(remote, DEFAULT)).toBe(git(['rev-parse', 'origin/main'], worktree).trim())
+  })
+
+  it('pushes an earlier push of its own to the same name', async () => {
+    const { remote, repo } = targetRepository()
+    const { calls, subject } = spied()
+    const worktree = await worktreeWithCommit(subject, repo)
+    await subject.push(worktree, DEFAULT)
+    calls.length = 0
+
+    const resolved = await subject.resolveRemoteName(repo, worktree, DEFAULT, DEFAULT, 'main')
+    expect(resolved).toEqual({ name: DEFAULT, changed: false })
+    await subject.pushTo(worktree, DEFAULT, resolved.name)
+
+    expect(tip(remote, DEFAULT)).toBe(git(['rev-parse', 'HEAD'], worktree).trim())
+    const pushes = calls.filter((c) => c.includes('push')).map((c) => c.slice(3).join(' '))
+    expect(pushes).toEqual([`push -u origin ${DEFAULT}`])
+  })
+
+  it('keeps a saved name that origin lacks, and pushes local to remote with no force', async () => {
+    const { remote, repo } = targetRepository()
+    const { calls, subject } = spied()
+    const worktree = await worktreeWithCommit(subject, repo)
+
+    const resolved = await subject.resolveRemoteName(
+      repo,
+      worktree,
+      DEFAULT,
+      `${DEFAULT}-2`,
+      'main',
+    )
+    expect(resolved).toEqual({ name: `${DEFAULT}-2`, changed: false })
+    await subject.pushTo(worktree, DEFAULT, resolved.name)
+
+    expect(tip(remote, `${DEFAULT}-2`)).toBe(git(['rev-parse', 'HEAD'], worktree).trim())
+    const all = calls.map((c) => c.join(' '))
+    for (const line of all)
+      expect(line).not.toMatch(/--force|--delete| -f | -d |--force-with-lease| :refs| :board/)
+    expect(all.filter((l) => l.includes(' push ')).map((l) => l.split(' push ')[1])).toEqual([
+      `-u origin ${DEFAULT}:${DEFAULT}-2`,
+    ])
+  })
+
+  it('fails with a GitError when the fetch of the remote name fails', async () => {
+    const { repo } = targetRepository()
+    const { subject } = spied()
+    const worktree = await worktreeWithCommit(subject, repo)
+    git(['remote', 'set-url', 'origin', '/nonexistent/origin.git'], repo)
+    await expect(
+      subject.resolveRemoteName(repo, worktree, DEFAULT, DEFAULT, 'main'),
+    ).rejects.toBeInstanceOf(GitError)
   })
 })
