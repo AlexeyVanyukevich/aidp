@@ -64,7 +64,11 @@ async function expectAccessible(page: Page) {
   expect(violations).toEqual([])
 }
 
-test('a kit chosen for the project is the default of the next mockup', async ({ page }) => {
+test('a kit chosen for the project is the default of the next mockup', async ({
+  page,
+  request,
+}) => {
+  await registerProject(request, draft())
   await page.goto(appUrl('/p/DFT/mockups'))
   await page.getByRole('button', { name: 'Use kit-two' }).click()
   await expect(page.getByText('Mockups are drawn in')).toContainText('kit-two')
@@ -75,7 +79,11 @@ test('a kit chosen for the project is the default of the next mockup', async ({ 
   await expect(page.getByText('No kit chosen.')).toBeVisible()
 })
 
-test('a brief becomes a mockup with three variants in sandboxed frames', async ({ page }) => {
+test('a brief becomes a mockup with three variants in sandboxed frames', async ({
+  page,
+  request,
+}) => {
+  await registerProject(request, draft())
   await page.goto(appUrl('/p/DFT/mockups'))
   // A blank brief is an error tied to its field, and focus goes there.
   await page.getByRole('button', { name: 'Draw mockup' }).click()
@@ -108,7 +116,11 @@ test('a brief becomes a mockup with three variants in sandboxed frames', async (
   ])
 })
 
-test('another round needs a pick, takes a note and keeps focus in the field', async ({ page }) => {
+test('another round needs a pick, takes a note and keeps focus in the field', async ({
+  page,
+  request,
+}) => {
+  await registerProject(request, draft())
   await page.goto(appUrl('/p/DFT/mockups/1'))
   await expect(page.getByRole('heading', { level: 3, name: 'Two columns' })).toBeVisible(RUN)
   const note = page.getByRole('textbox', { name: 'What should change?' })
@@ -131,7 +143,9 @@ test('another round needs a pick, takes a note and keeps focus in the field', as
 
 test('a round that saved nothing fails, and the next round redraws from the brief', async ({
   page,
+  request,
 }) => {
+  await registerProject(request, draft())
   await page.goto(appUrl('/p/DFT/mockups'))
   await draw(page, 'Silent screen\nNothing will be saved.', 'Plain HTML')
   await expect(page.getByRole('heading', { level: 1, name: 'Silent screen' })).toBeFocused(RUN)
@@ -149,7 +163,11 @@ test('a round that saved nothing fails, and the next round redraws from the brie
   await expect(page.getByRole('heading', { level: 3, name: 'Single column' })).toBeVisible(RUN)
 })
 
-test('a picked variant is filed as a task, and the page offers nothing more', async ({ page }) => {
+test('a picked variant is filed as a task, and the page offers nothing more', async ({
+  page,
+  request,
+}) => {
+  await registerProject(request, draft())
   await page.goto(appUrl('/p/DFT/mockups'))
   await draw(page, 'Filed screen\nA page to file.', 'Plain HTML')
   await expect(page.getByRole('heading', { level: 3, name: 'Two columns' })).toBeVisible(RUN)
@@ -167,7 +185,8 @@ test('a picked variant is filed as a task, and the page offers nothing more', as
   await expect(page.getByText('Filed screen').first()).toBeVisible()
 })
 
-test('help recommends for a mockup and for the kits', async ({ page }) => {
+test('help recommends for a mockup and for the kits', async ({ page, request }) => {
+  await registerProject(request, draft())
   await page.goto(appUrl('/p/DFT/mockups'))
   // The kits help advises on the newest succeeded kits run.
   await page.getByRole('button', { name: 'Suggest how to choose' }).click()
@@ -184,7 +203,8 @@ test('help recommends for a mockup and for the kits', async ({ page }) => {
   await expect(page.getByText('The kit was not read.')).toBeVisible()
 })
 
-test('the flow works by keyboard alone, with focus where it belongs', async ({ page }) => {
+test('the flow works by keyboard alone, with focus where it belongs', async ({ page, request }) => {
+  await registerProject(request, draft())
   await page.goto(appUrl('/p/DFT/mockups'))
   const brief = page.getByRole('textbox', { name: 'What should the mockup show?' })
   await brief.focus()

@@ -1,7 +1,11 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { expect, test } from './fixtures'
-import type { Page } from '@playwright/test'
+import type { APIRequestContext, Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import { appUrl, WCAG_TAGS } from './helpers'
+import { appUrl, registerProject, WCAG_TAGS } from './helpers'
 
 // The mockup page in states the real server cannot reach without the network, with its API mocked:
 // a round whose variants approximate a kit, one whose variants do not, a round in flight, a
@@ -39,7 +43,20 @@ const round = (
   variants,
 })
 
-async function mockMockup(page: Page, detail: object) {
+function repository(): string {
+  const path = mkdtempSync(join(tmpdir(), 'mockups-pages-repo-'))
+  execFileSync('git', ['init', '-q', path])
+  execFileSync('git', ['-C', path, 'remote', 'add', 'origin', 'git@github.com:owner/mocks.git'])
+  return path
+}
+
+async function mockMockup(page: Page, request: APIRequestContext, detail: object) {
+  await registerProject(request, {
+    key: 'MCK',
+    name: 'Mocks',
+    path: repository(),
+    repo: 'owner/mocks',
+  })
   await page.route('**/api/stream', (route) =>
     route.fulfill({ contentType: 'text/event-stream', body: 'retry: 600000\n\n' }),
   )
@@ -82,9 +99,11 @@ async function expectAccessibleAround(page: Page) {
 
 test('only the round whose variants approximate a kit shows the notice, once, above them', async ({
   page,
+  request,
 }) => {
   await mockMockup(
     page,
+    request,
     mockup('Run limit settings', [
       round(1, 'succeeded', [variant('One', true), variant('Two', true), variant('Three', true)]),
       round(2, 'succeeded', [variant('Four', false), variant('Five', false)]),
@@ -106,11 +125,12 @@ test('only the round whose variants approximate a kit shows the notice, once, ab
   await expectAccessibleAround(page)
 })
 
-test('a round in flight, a failed round and a long title render', async ({ page }) => {
+test('a round in flight, a failed round and a long title render', async ({ page, request }) => {
   const long =
     'A settings page for the board where the owner sets how many runs go at once '.repeat(3)
   await mockMockup(
     page,
+    request,
     mockup(long, [round(1, 'failed', [], 'the runner was lost'), round(2, 'running', [])]),
   )
   await page.goto(appUrl('/p/MCK/mockups/1'))
