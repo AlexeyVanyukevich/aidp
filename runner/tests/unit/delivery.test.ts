@@ -4071,6 +4071,16 @@ describe('a continuing run (AIDP-59)', () => {
     })
     return { h, seen, bodies }
   }
+  it('AC11 (taken names): a continuing run asks origin for no name and pushes with its lease', async () => {
+    const { h, seen } = continuing({ commits: [0], buildHeads: [NEW], taken: ['board/PAY-1-r1'] })
+    expect(await carryOut(START_CONT, h.deps)).toBe('review')
+    expect(h.order).not.toContain('origin names')
+    expect(h.order).not.toContain('origin check')
+    expect(h.sent.filter((e) => e.tool === 'branch_named')).toHaveLength(0)
+    expect(seen).toContain(`lease board/PAY-1-r1 ${S}`)
+    expect(h.runEnd()).toMatchObject({ payload: { branch: 'board/PAY-1-r1' } })
+  })
+
   const NOTE_TAG = '<changes_note>\nfix the &lt;comment&gt;\n</changes_note>'
 
   it('AC4: the push stage blocks for a continuing run, nothing leased', async () => {
@@ -5529,5 +5539,115 @@ describe('a run whose spec has a prototype', () => {
     const h = harness({})
     await carryOut({ kind: 'start', run } as Extract<Work, { kind: 'start' }>, h.deps)
     for (const text of Object.values(h.handoffs)) expect(text).not.toContain('<prototype')
+  })
+})
+
+describe('a branch name taken on origin', () => {
+  const TAKEN = `${BRANCH}-2`
+  const named = (h: ReturnType<typeof harness>) =>
+    h.sent.filter((e) => e.type === 'tool_call' && e.tool === 'branch_named')
+  const resumedAt = (
+    stage: 'push' | 'pr',
+    remote: string | null,
+  ): Extract<Work, { kind: 'resume' }> => ({
+    ...(resume(checkpoint(stage, 1), INTERRUPTED) as Extract<Work, { kind: 'resume' }>),
+    run: { ...RUN, remote_branch: remote },
+  })
+
+  it('AC2/AC3: asks origin before the worktree and any phase, and says so once', async () => {
+    const h = harness({ taken: [BRANCH] })
+    expect(await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)).toBe('review')
+    const at = (name: string) => h.order.indexOf(name)
+    expect(at('origin names')).toBeGreaterThanOrEqual(0)
+    expect(at('origin names')).toBeLessThan(at('branch_named'))
+    expect(at('branch_named')).toBeLessThan(at('worktree'))
+    expect(at('worktree')).toBeLessThan(at('phase'))
+    expect(h.gitCalls[0]).toBe(`worktree ${BRANCH}`)
+    expect(named(h)).toHaveLength(1)
+    expect(named(h)[0]).toMatchObject({
+      status: 'ok',
+      target: `${TAKEN}: ${BRANCH} is taken on origin`,
+      payload: { remote: TAKEN, default: BRANCH, reason: expect.stringContaining('origin') },
+    })
+    expect(h.gitCalls).toContain(`push ${BRANCH}:${TAKEN}`)
+    expect(h.prBranches).toEqual([`find ${TAKEN}`, `create ${TAKEN}`])
+    expect(h.runEnd()).toMatchObject({ payload: { branch: TAKEN } })
+    expect(h.prBodies[0]).toContain('already taken on origin')
+  })
+
+  it('AC3: says nothing when origin lacks the default', async () => {
+    const h = harness({})
+    expect(await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)).toBe('review')
+    expect(named(h)).toHaveLength(0)
+    expect(h.runEnd()).toMatchObject({ payload: { branch: BRANCH } })
+    expect(h.prBodies[0]).not.toContain('taken on origin')
+  })
+
+  it('AC5: a resume at push with a saved name pushes there and opens the pull request on it', async () => {
+    const h = withPlan(harness({ worktreeGone: true }))
+    expect(await carryOut(resumedAt('push', TAKEN), h.deps)).toBe('review')
+    expect(h.gitCalls).toEqual([
+      `add on ${BRANCH}`,
+      `push ${BRANCH}:${TAKEN}`,
+      'find pr',
+      'create pr',
+      'remove',
+    ])
+    expect(h.prBranches).toEqual([`find ${TAKEN}`, `create ${TAKEN}`])
+    expect(h.runEnd()).toMatchObject({ payload: { branch: TAKEN } })
+    expect(named(h)).toHaveLength(0)
+  })
+
+  it('AC6: a resume at push whose name is someone else’s names a free one before the push', async () => {
+    const h = withPlan(harness({ taken: [BRANCH], theirs: true }))
+    expect(await carryOut(resumedAt('push', null), h.deps)).toBe('review')
+    expect(h.order.indexOf('origin check')).toBeLessThan(h.order.indexOf('branch_named'))
+    expect(h.order.indexOf('branch_named')).toBeLessThan(h.order.indexOf('push'))
+    expect(named(h)).toHaveLength(1)
+    expect(h.gitCalls).toContain(`push ${BRANCH}:${TAKEN}`)
+    expect(h.runEnd()).toMatchObject({ payload: { branch: TAKEN } })
+  })
+
+  it('AC7: a resume at push whose name is its own earlier push keeps the name', async () => {
+    const h = withPlan(harness({ taken: [BRANCH] }))
+    expect(await carryOut(resumedAt('push', null), h.deps)).toBe('review')
+    expect(named(h)).toHaveLength(0)
+    expect(h.gitCalls).toContain(`push ${BRANCH}`)
+  })
+
+  it('AC9: a run that renamed and then fails in Verify ends on the remote name', async () => {
+    const h = harness({
+      taken: [BRANCH],
+      buildHeads: [undefined, 'head-2', 'head-3'],
+      verdicts: ['fail', 'fail', 'fail'],
+    })
+    expect(await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)).toBe('failed')
+    expect(h.runEnd()).toMatchObject({ payload: { outcome: 'failed', branch: TAKEN } })
+  })
+
+  it('AC12: a failed origin listing blocks the prepare with no worktree and no event', async () => {
+    const h = harness({ originFails: 'list' })
+    expect(await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)).toBe('released')
+    expect(h.of('error').at(-1)?.payload).toMatchObject({
+      blocks: true,
+      cause: 'step_failed',
+      command: 'git -C /repo ls-remote --heads origin',
+      output: 'fatal: no network',
+    })
+    expect(h.gitCalls.some((c) => c.startsWith('worktree'))).toBe(false)
+    expect(named(h)).toHaveLength(0)
+  })
+
+  it('AC12: a failed fetch of the remote name blocks the push stage with no push and no event', async () => {
+    const h = withPlan(harness({ originFails: 'fetch' }))
+    expect(await carryOut(resumedAt('push', null), h.deps)).toBe('released')
+    expect(h.of('error').at(-1)?.payload).toMatchObject({
+      blocks: true,
+      cause: 'step_failed',
+      stage: 'push',
+      command: `git -C /repo fetch origin ${BRANCH}`,
+    })
+    expect(h.gitCalls.some((c) => c.startsWith('push'))).toBe(false)
+    expect(named(h)).toHaveLength(0)
   })
 })

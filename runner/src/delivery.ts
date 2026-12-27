@@ -183,6 +183,27 @@ export async function carryOut(
   /** A send-back: this run continues a reviewed run on its branch and pull request. */
   const continuing = run.continues ?? null
   const branch = continuing?.branch ?? `board/${task.key}-r${run.number}`
+  /**
+   * The name the branch has on origin: the local name, unless origin held it already. Never
+   * changed for a continuing run, whose branch is the pull request's.
+   */
+  let remote = continuing === null ? (run.remote_branch ?? branch) : branch
+  const where = { repo: project.repo_path, branch: remote }
+  /** Saves a new remote name on the board and keeps it for the rest of the run. */
+  const nameRemote = async (name: string) => {
+    remote = name
+    where.branch = name
+    await steps.runnerEvent({
+      tool: 'branch_named',
+      target: `${name}: ${branch} is taken on origin`,
+      status: 'ok',
+      payload: {
+        remote: name,
+        default: branch,
+        reason: `origin already has a branch named ${branch}, so the work is pushed to ${name}`,
+      },
+    })
+  }
   const { worktree, runDir } = runPaths(deps.config.home, run.id)
   const steps = runSteps(work, deps, { worktree, runDir, budgetUsd: task.budget_usd })
   const { state } = steps
@@ -814,7 +835,7 @@ export async function carryOut(
     if (approvedClaim.length > 0) writeApprovedMigrations(runDir, approvedClaim)
   }
 
-  return steps.carry({ repo: project.repo_path, branch }, async () => {
+  return steps.carry(where, async () => {
     if (run.kind !== 'delivery') throw new End('failed', 'a spec run is not a delivery run')
     // A claim in the old form (plain strings) would allow a path without a content check.
     const claimed = work.approved_migrations ?? []
@@ -903,6 +924,11 @@ export async function carryOut(
             // A continuing run's branch is the pull request's: it is set afresh, never deleted.
             if (continuing === null)
               await deps.git.deleteBranch(project.repo_path, branch).catch(() => undefined)
+          }
+          // Before the worktree and any phase: origin's branch names settle the name pushed to.
+          if (continuing === null && run.remote_branch == null) {
+            const free = await deps.git.freeBranchName(project.repo_path, branch)
+            if (free !== branch) await nameRemote(free)
           }
           if (continuing === null)
             await deps.git.prepareWorktree(project.repo_path, project.base_branch, branch, worktree)
@@ -1394,8 +1420,17 @@ export async function carryOut(
               })
             }
           }
-          if (continuing === null) await deps.git.push(worktree, branch)
-          else {
+          if (continuing === null) {
+            const resolved = await deps.git.resolveRemoteName(
+              project.repo_path,
+              worktree,
+              branch,
+              remote,
+              project.base_branch,
+            )
+            if (resolved.changed) await nameRemote(resolved.name)
+            await deps.git.pushTo(worktree, branch, remote)
+          } else {
             // Checked again just before: the pull request may have merged while Build ran.
             const closed = await notOpen()
             if (closed !== null) return closed
@@ -1422,6 +1457,7 @@ export async function carryOut(
             tested: testedSection(),
             cuts: verifyCuts(),
             report: report?.body_md ?? '',
+            renamed: remote !== branch,
           })
           if (continuing !== null) {
             // The pull request stands: only its body is rewritten.
@@ -1442,11 +1478,14 @@ export async function carryOut(
           }
           // A run stopped after `gh pr create` already has its pull request: it is taken.
           const pr =
-            (await deps.git.findPr(worktree, { githubRepo: project.github_repo, branch })) ??
+            (await deps.git.findPr(worktree, {
+              githubRepo: project.github_repo,
+              branch: remote,
+            })) ??
             (await deps.git.createPr(worktree, {
               githubRepo: project.github_repo,
               base: project.base_branch,
-              branch,
+              branch: remote,
               title: managed ? task.title : `${task.key}: ${task.title}`,
               body,
             }))
