@@ -54,6 +54,7 @@ export interface MockupsView {
 }
 
 export interface MockupDetail {
+  id: string
   number: number
   title: string
   brief: string
@@ -554,6 +555,7 @@ export class MockupService {
     const row = (await mockupRows(this.db, project.id)).find((r) => r.number === number)
     if (row === undefined) throw new NotFoundError(`No Mockup ${number}`)
     return {
+      id: row.id,
       number: row.number,
       title: row.title,
       brief: row.brief,

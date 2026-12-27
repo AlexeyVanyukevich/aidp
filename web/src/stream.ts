@@ -8,6 +8,7 @@ export type BoardMessage =
   | { topic: 'approval.answered'; taskId: string }
   | { topic: 'help.updated'; taskId: string }
   | { topic: 'ideas.updated'; key: string }
+  | { topic: 'mockups.updated'; key: string }
   | { topic: 'project.updated'; key: string }
   | { topic: 'resync' }
 
@@ -31,6 +32,8 @@ export function keysFor(message: BoardMessage): QueryKey[] {
   if (message.topic === 'project.updated') return [['projects'], testCommandsKey(message.key)]
   // A project's request, idea or idea's help changed: its Ideas page reads all three at once.
   if (message.topic === 'ideas.updated') return [['ideas', message.key]]
+  // A project's kit request, mockup, round, pick or mockup help changed: both Mockups pages read it.
+  if (message.topic === 'mockups.updated') return [['mockups', message.key]]
   // A help's result arrives: the question shows it, and the Help phase is in runs and costs.
   if (message.topic === 'help.updated')
     return [
@@ -71,6 +74,7 @@ export function useBoardStream(client: QueryClient): void {
       'approval.answered',
       'help.updated',
       'ideas.updated',
+      'mockups.updated',
       'project.updated',
       'resync',
     ])
