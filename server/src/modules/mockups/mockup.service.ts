@@ -6,7 +6,7 @@ import { newToken } from '../../shared/tokens.js'
 import { ConflictError, NotFoundError, ValidationError } from '../../shared/errors.js'
 import type { MockupKit, MockupRequest } from '../../shared/vocabulary.js'
 import { NO_REQUESTER, type Requester } from '../auth/requester.js'
-import { HelpService, type HelpView } from '../approvals/help.service.js'
+import { HelpService, settleProjectHelps, type HelpView } from '../approvals/help.service.js'
 import { TaskRepository } from '../tasks/task.repository.js'
 import {
   mockupRows,
@@ -387,6 +387,8 @@ export class MockupService {
         .set({ run_id: runId })
         .where('id', '=', round.id)
         .execute()
+      // Advice was given on the round before: it does not stand for the one now asked for.
+      await settleProjectHelps(trx, project.id, this.clock())
       return { round: { number: round.number }, run: await runById(trx, project.id, runId) }
     })
   }
