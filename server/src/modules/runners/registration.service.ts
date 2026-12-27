@@ -9,6 +9,7 @@ import {
   runnerRows,
 } from './registration.repository.js'
 import { countEnding, endWork } from './endings.js'
+import { CONNECTED_MS, publishRunnerChange } from './waiting.js'
 
 /** `all`, or the keys of some of the owner's projects. */
 export type ServedProjects = 'all' | string[]
@@ -22,9 +23,6 @@ export interface RunnerView {
   /** The unfinished runs it holds, which removing it would fail. */
   unfinished_runs: number
 }
-
-/** A runner is connected while its last accepted request is at most this old. */
-export const CONNECTED_MS = 90_000
 
 const NAME_LIMIT = 60
 
@@ -91,6 +89,7 @@ export class RegistrationService {
         }
       }),
     )
+    await publishRunnerChange(this.db, ownerId, this.clock())
     return this.view(ownerId, id)
   }
 
@@ -107,6 +106,7 @@ export class RegistrationService {
         .where('id', '=', id)
         .execute()
       await endWork(trx, { runnerId: id }, this.clock())
+      await publishRunnerChange(trx, ownerId, this.clock())
     })
   }
 

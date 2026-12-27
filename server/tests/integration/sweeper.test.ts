@@ -1,6 +1,16 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
-import { buildTestApp, closeTestDb, getTestDb, resetDb, TEST_RUNNER_KEY } from './helpers.js'
+import {
+  buildTestApp,
+  closeTestDb,
+  createProject,
+  createRunner,
+  createUser,
+  getTestDb,
+  resetDb,
+  seedRun,
+  TEST_RUNNER_KEY,
+} from './helpers.js'
 import { seedProject, seedQueuedRun, seedRunningRun, seedTask, seedTitleRun } from './fixtures.js'
 import { openApproval } from '../../src/modules/approvals/approval.service.js'
 import { Sweeper } from '../../src/modules/runs/sweeper.js'
@@ -349,5 +359,41 @@ describe('resuming a refused run at its limit’s reset (AIDP-14, R5)', () => {
     await sweep.tick()
     expect(await run(runId)).toEqual(before)
     expect(await state(taskId)).toBe('failed')
+  })
+})
+
+describe('a runner that went offline (AC36)', () => {
+  it('publishes the tasks its owner’s queued work waits on', async () => {
+    const owner = await createUser('v@x.io')
+    const project = await createProject('PAY', owner.id)
+    const runner = await createRunner(owner.id)
+    await db()
+      .updateTable('runners')
+      .set({ last_seen_at: now })
+      .where('id', '=', runner.id)
+      .execute()
+    const { taskId } = await seedRun(project, {
+      kind: 'delivery',
+      status: 'queued',
+      started_by: owner.id,
+      state: 'running',
+    })
+    const updated: string[] = []
+    const stop = app.bus.subscribe((message) => {
+      if (message.topic === 'task.updated') updated.push(message.taskId)
+    })
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 200))
+    const sweep = sweeper()
+
+    later(90_000)
+    await sweep.tick()
+    await settle()
+    expect(updated).toEqual([])
+
+    later(1_000)
+    await sweep.tick()
+    await settle()
+    stop()
+    expect(updated).toEqual([taskId])
   })
 })

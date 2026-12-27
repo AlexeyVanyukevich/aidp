@@ -1,7 +1,8 @@
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyRequest } from 'fastify'
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
 import { Type, type Static } from 'typebox'
 import { Compile } from 'typebox/compile'
+import { isHosted } from '../auth/access.js'
 import { requesterOf } from '../auth/requester.js'
 import { attachPullRequest } from './attach-pull-request.service.js'
 import { HelpActionsService } from '../approvals/help-actions.service.js'
@@ -77,7 +78,11 @@ export function registerTasks(instance: FastifyInstance): void {
     new CostService(app.db),
     app.platform,
     app.github,
+    isHosted(app) ? app.clock : null,
   )
+  /** The task of the route, as the one asking reads it. */
+  const view = (request: FastifyRequest) =>
+    service.get((request.params as { id: string }).id, request.actor?.id ?? null)
 
   app.get('/api/projects/:key/tasks', { schema: { params: ProjectKeyParams } }, async (request) =>
     service.board(request.params.key),
@@ -98,14 +103,12 @@ export function registerTasks(instance: FastifyInstance): void {
     async (request) => service.reorder(request.params.key),
   )
 
-  app.get('/api/tasks/:id', { schema: { params: TaskParams } }, async (request) =>
-    service.get(request.params.id),
-  )
+  app.get('/api/tasks/:id', { schema: { params: TaskParams } }, async (request) => view(request))
 
   app.patch(
     '/api/tasks/:id',
     { schema: { params: TaskParams, body: PatchTaskBody } },
-    async (request) => service.patch(request.params.id, request.body),
+    async (request) => service.patch(request.params.id, request.body, request.actor?.id ?? null),
   )
 
   const ActionParams = Type.Object({
@@ -124,7 +127,7 @@ export function registerTasks(instance: FastifyInstance): void {
         undefined,
         request.actor?.id ?? null,
       )
-      return service.get(request.params.id)
+      return view(request)
     },
   )
 
@@ -139,7 +142,7 @@ export function registerTasks(instance: FastifyInstance): void {
       { plan: body?.plan ?? 'again', note: body?.note ?? null },
       request.actor?.id ?? null,
     )
-    return service.get(request.params.id)
+    return view(request)
   })
 
   // A static path too: the body is optional, and it answers with the pull request, not the card.
@@ -161,7 +164,7 @@ export function registerTasks(instance: FastifyInstance): void {
       const { note, help_id: helpId } = request.body
       if (note.trim() === '') throw new ValidationError('Say what to change', { field: 'note' })
       await helpActions.sendBack(request.params.id, helpId ?? null, note, requesterOf(app, request))
-      return service.get(request.params.id)
+      return view(request)
     },
   )
 
@@ -170,7 +173,7 @@ export function registerTasks(instance: FastifyInstance): void {
     { schema: { params: TaskParams, body: AllowFilesBody } },
     async (request) => {
       await allowFiles(app.db, request.params.id, request.body.files, app.clock())
-      return service.get(request.params.id)
+      return view(request)
     },
   )
 
@@ -186,7 +189,7 @@ export function registerTasks(instance: FastifyInstance): void {
         app.clock(),
         request.actor?.id ?? null,
       )
-      return service.get(request.params.id)
+      return view(request)
     },
   )
 
@@ -196,7 +199,7 @@ export function registerTasks(instance: FastifyInstance): void {
     { schema: { params: TaskParams } },
     async (request) => {
       await rephraseTitle(app.db, request.params.id, app.clock(), request.actor?.id ?? null)
-      return service.get(request.params.id)
+      return view(request)
     },
   )
   app.post(
@@ -204,7 +207,7 @@ export function registerTasks(instance: FastifyInstance): void {
     { schema: { params: TaskParams } },
     async (request) => {
       await stopTitle(app.db, request.params.id, app.clock())
-      return service.get(request.params.id)
+      return view(request)
     },
   )
   app.post(
@@ -212,7 +215,7 @@ export function registerTasks(instance: FastifyInstance): void {
     { schema: { params: TaskParams, body: AcceptTitleBody } },
     async (request) => {
       await decideTitle(app.db, request.params.id, { accept: request.body.title })
-      return service.get(request.params.id)
+      return view(request)
     },
   )
   app.post(
@@ -220,7 +223,7 @@ export function registerTasks(instance: FastifyInstance): void {
     { schema: { params: TaskParams } },
     async (request) => {
       await decideTitle(app.db, request.params.id, 'discard')
-      return service.get(request.params.id)
+      return view(request)
     },
   )
 
@@ -230,7 +233,7 @@ export function registerTasks(instance: FastifyInstance): void {
     { schema: { params: TaskParams } },
     async (request) => {
       await rephraseDescription(app.db, request.params.id, app.clock(), request.actor?.id ?? null)
-      return service.get(request.params.id)
+      return view(request)
     },
   )
   app.post(
@@ -238,7 +241,7 @@ export function registerTasks(instance: FastifyInstance): void {
     { schema: { params: TaskParams } },
     async (request) => {
       await cancelRephrase(app.db, request.params.id, app.clock())
-      return service.get(request.params.id)
+      return view(request)
     },
   )
   app.post(
@@ -251,7 +254,7 @@ export function registerTasks(instance: FastifyInstance): void {
         { accept: request.body.description_md },
         app.clock(),
       )
-      return service.get(request.params.id)
+      return view(request)
     },
   )
   app.post(
@@ -259,7 +262,7 @@ export function registerTasks(instance: FastifyInstance): void {
     { schema: { params: TaskParams } },
     async (request) => {
       await decideSuggestion(app.db, request.params.id, 'discard', app.clock())
-      return service.get(request.params.id)
+      return view(request)
     },
   )
 }

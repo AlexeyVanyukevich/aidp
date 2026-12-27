@@ -8,6 +8,7 @@ import type { CostService } from '../costs/cost.service.js'
 import type { ProjectRepository, ProjectView } from '../projects/project.repository.js'
 import type { RunRepository } from '../runs/run.repository.js'
 import { readPullRequest, settleStartResult } from '../projects/start-result.js'
+import { runnerWait, type RunnerWait } from '../runners/waiting.js'
 import type { Github } from '../github/resolver.js'
 import { moveTask } from './task.moves.js'
 import { renumber } from './task.reorder.js'
@@ -26,6 +27,8 @@ export class TaskService {
     /** The Node platform of the machine the board runs on. */
     private readonly platform: NodeJS.Platform,
     private readonly github: Github,
+    /** A hosted board's clock, for why queued work waits for a runner; null on a local board. */
+    private readonly hosted: (() => Date) | null,
   ) {}
 
   /**
@@ -58,10 +61,16 @@ export class TaskService {
     return project
   }
 
-  async get(id: string): Promise<TaskView & { host_os: HostOs | null }> {
+  /** The task as `viewerId` reads it. */
+  async get(
+    id: string,
+    viewerId: string | null = null,
+  ): Promise<TaskView & { host_os: HostOs | null; runner_wait: RunnerWait | null }> {
     const task = await this.tasks.get(id)
     if (task === undefined) throw new NotFoundError('No such task')
-    return { ...task, host_os: hostOs(this.platform) }
+    const wait =
+      this.hosted === null ? null : await runnerWait(this.db, id, viewerId, this.hosted())
+    return { ...task, host_os: hostOs(this.platform), runner_wait: wait }
   }
 
   async board(key: string): Promise<{ project: ProjectView; tasks: TaskCard[] }> {
@@ -98,7 +107,7 @@ export class TaskService {
     const project = await this.project(key)
     const id = await this.tasks.insert(project.id, { ...input, createdBy })
     await publish(this.db, { topic: 'task.updated', taskId: id })
-    return this.get(id)
+    return this.get(id, createdBy)
   }
 
   async patch(
@@ -112,6 +121,7 @@ export class TaskService {
       platforms?: Platform[]
       state?: 'done'
     },
+    viewerId: string | null = null,
   ): Promise<TaskView> {
     const task = await this.get(id)
     const { state, ...fields } = input
@@ -142,7 +152,7 @@ export class TaskService {
       await this.tasks.update(id, fields)
       await publish(this.db, { topic: 'task.updated', taskId: id })
     }
-    return this.get(id)
+    return this.get(id, viewerId)
   }
 
   /** Renumbers every column to 1, 2, … n in its current order; returns how many tasks changed. */

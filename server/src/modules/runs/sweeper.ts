@@ -11,6 +11,7 @@ import {
 } from '../../shared/bus.js'
 import { HELP_LOST_AFTER_MS } from '../approvals/help-rules.js'
 import { endHelpRun } from '../approvals/help.service.js'
+import { publishOfflineWaits } from '../runners/waiting.js'
 import { resumeBlocked } from '../tasks/task.actions.js'
 import { moveTask } from '../tasks/task.moves.js'
 import {
@@ -79,6 +80,8 @@ export class Sweeper {
       helps,
     })
     this.lastTick = now
+    // Before the re-arm: telling a card again is harmless, whatever the gap since the last sweep.
+    await publishOfflineWaits(this.db, now)
     if (decision.rearm) return decision
     for (const runId of decision.lost) await this.lose(runId, now)
     for (const helpId of decision.lostHelps) await this.loseHelp(helpId, now)
