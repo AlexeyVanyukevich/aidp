@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { BoardApi } from './api.js'
+import { BoardApi, isRefusedKey } from './api.js'
 import { claimHome } from './board-home.js'
 import { IsolatedGit, type Mirrored } from './clone.js'
 import { dockerEngine, type ContainerEngine } from './container/engine.js'
@@ -39,9 +39,9 @@ import { helpWithOwnClones, ideasWithOwnClones, withOwnClones } from './own-clon
 import type { CredentialLookup } from './git-token.js'
 import { realKeepAwake, type KeepAwake } from './keep-awake.js'
 import { readLinked } from './linked.js'
-import { runPaths } from './run-steps.js'
+import { runPaths, TakenAwaySink } from './run-steps.js'
 import { continuePhase, endPhase, restartPhase, rolloverPhase, startPhase } from './phases/phase.js'
-import { EventSink, dropSpooledRunEnds } from './sink.js'
+import { dropSpooledRunEnds } from './sink.js'
 import { checkTestCommand, type CheckTestCommand } from './command-check.js'
 import { runTestCommand } from './test-command.js'
 
@@ -49,6 +49,8 @@ const BACKOFF_MS = 5_000
 /** The exit status that tells the wrapper to start the daemon again. */
 export const RESTART_STATUS = 75
 const SETTLE_MS = 2_000
+const REFUSED_LINE =
+  "board-cli: the board refused this runner's key; add a runner on the board's Runners page and set RUNNER_KEY"
 /** A claim older than this is the sweeper's: the run is blocked as `runner_lost`. */
 const HANDOFF_FRESH_MS = 60_000
 
@@ -81,6 +83,8 @@ export class Daemon {
   private exiting = false
   /** Set once either loop has seen the code move: neither sends a new claim request. */
   private moved = false
+  /** Set once the refused key was logged, until a claim is accepted again. */
+  private refusedSaid = false
   /** Aborted when the daemon exits: a title run in flight ends failed, "the runner stopped". */
   private readonly titleStop = new AbortController()
   private codeCheck: Promise<boolean> | null = null
@@ -123,6 +127,8 @@ export class Daemon {
       /** The wait between the two reads of the moved-code check. */
       settle: () => Promise<void>
       handoffPath: string
+      /** The wait before a failed claim is made again. */
+      backoffMs: number
     }> = {},
   ) {
     this.engine = overrides.engine ?? dockerEngine()
@@ -149,8 +155,38 @@ export class Daemon {
     return taken === null ? false : taken.done
   }
 
+  private get backoffMs(): number {
+    return this.overrides.backoffMs ?? BACKOFF_MS
+  }
+
+  private backOff(): Promise<void> {
+    return new Promise((done) => setTimeout(done, this.backoffMs))
+  }
+
+  /** The answer of a claim the board accepted: a later refusal of the key is news again. */
+  private async accepted<T>(claim: Promise<T>): Promise<T> {
+    const work = await claim
+    this.refusedSaid = false
+    return work
+  }
+
+  /** A claim loop's failed turn: logged, a refused key once for all the loops, then a wait. */
+  private async failedTurn(error: unknown): Promise<void> {
+    if (!isRefusedKey(error))
+      console.error(
+        `board-cli: ${error instanceof Error ? error.message : String(error)}; retrying in ${this.backoffMs / 1000}s`,
+      )
+    else if (!this.refusedSaid) {
+      this.refusedSaid = true
+      console.error(REFUSED_LINE)
+    }
+    await this.backOff()
+  }
+
   private async claim(kinds: readonly RunKind[]): Promise<Work | null> {
-    const work = await this.api.claim(this.config.runnerId, this.config.claimWaitMs, kinds)
+    const work = await this.accepted(
+      this.api.claim(this.config.runnerId, this.config.claimWaitMs, kinds),
+    )
     return work === null ? null : withOwnClones(work, this.config.home)
   }
 
@@ -350,7 +386,10 @@ export class Daemon {
         () => {
           for (const claim of this.handed) if (sent > claim.heard) claim.heard = sent
         },
-        () => undefined,
+        (error: unknown) => {
+          // The board has ended these runs: nothing is left to hand on.
+          if (isRefusedKey(error)) this.handed.length = 0
+        },
       )
   }
 
@@ -437,6 +476,10 @@ export class Daemon {
       }
       await this.carryWork(work, shutdown)
     } catch (error) {
+      if (isRefusedKey(error)) {
+        console.log('board-cli: handoff discarded: the board refused the key')
+        return
+      }
       console.error(
         `board-cli: handed-on work failed: ${error instanceof Error ? error.message : String(error)}`,
       )
@@ -453,15 +496,24 @@ export class Daemon {
       dropSpooledRunEnds(join(this.config.home, 'runs', runId, 'events.ndjson'))
     const controller = new AbortController()
     let pauseAsked = false
-    const heartbeat = setInterval(() => {
+    const refused = new AbortController()
+    const beat = () =>
       this.api
         .heartbeat(this.config.runnerId, [runId])
         .then(({ cancel, pause }) => {
           if (cancel.includes(runId)) controller.abort()
           if (pause.includes(runId)) pauseAsked = true
         })
-        .catch(() => undefined)
-    }, this.config.heartbeatMs)
+        .catch((error: unknown) => {
+          if (isRefusedKey(error)) refused.abort()
+        })
+    const heartbeat = setInterval(() => void beat(), this.config.heartbeatMs)
+    const keyRefused = async () => {
+      if (!refused.signal.aborted) await beat()
+      return refused.signal.aborted
+    }
+    // A run the board cancelled or no longer lets this runner near: its token is refused.
+    const gone = async () => (await keyRefused()) || controller.signal.aborted
     const git = work.run.isolation
       ? this.isolatedGit(runId, work.run.project, work.run.links ?? [])
       : this.git
@@ -477,10 +529,11 @@ export class Daemon {
         api: this.api,
         git,
         ...(box === undefined ? {} : { box }),
-        sink: new EventSink(
+        sink: new TakenAwaySink(
           this.api,
           join(this.config.home, 'runs', runId, 'events.ndjson'),
           () => token,
+          gone,
         ),
         setToken: (next: string) => {
           token = next
@@ -500,7 +553,10 @@ export class Daemon {
         runnerCode: this.startCode,
         currentCode: this.fingerprint,
         signal: controller.signal,
-        ...(shutdown === undefined ? {} : { shutdown }),
+        // A refused key stops the processes and the project's commands, as a stop does.
+        shutdown: AbortSignal.any([refused.signal, ...(shutdown === undefined ? [] : [shutdown])]),
+        refused: refused.signal,
+        keyRefused,
         pauseRequested: () => pauseAsked,
         ...(this.overrides.clock === undefined ? {} : { clock: this.overrides.clock }),
       }
@@ -581,10 +637,7 @@ export class Daemon {
         const claimed = await this.take(stop)
         if (claimed !== null) hold(claimed.done)
       } catch (error) {
-        console.error(
-          `board-cli: ${error instanceof Error ? error.message : String(error)}; retrying in ${BACKOFF_MS / 1000}s`,
-        )
-        await new Promise((done) => setTimeout(done, BACKOFF_MS))
+        await this.failedTurn(error)
       }
     }
     await Promise.all(running)
@@ -650,7 +703,9 @@ export class Daemon {
     await Promise.all([
       this.sideClaims(stop, running, {
         claim: async () => {
-          const help = await this.api.claimHelp(this.config.runnerId, this.config.claimWaitMs)
+          const help = await this.accepted(
+            this.api.claimHelp(this.config.runnerId, this.config.claimWaitMs),
+          )
           return help === null ? null : helpWithOwnClones(help, this.config.home)
         },
         release: (work) => this.api.releaseHelp(work.id, this.config.runnerId),
@@ -664,7 +719,9 @@ export class Daemon {
       }),
       this.sideClaims(stop, running, {
         claim: async () => {
-          const ideas = await this.api.claimIdeas(this.config.runnerId, this.config.claimWaitMs)
+          const ideas = await this.accepted(
+            this.api.claimIdeas(this.config.runnerId, this.config.claimWaitMs),
+          )
           return ideas === null ? null : ideasWithOwnClones(ideas, this.config.home)
         },
         release: (work) => this.api.releaseIdeas(work.run.id, this.config.runnerId),
@@ -729,10 +786,7 @@ export class Daemon {
         const carried: Promise<void> = kind.carry(work).finally(() => running.delete(carried))
         running.add(carried)
       } catch (error) {
-        console.error(
-          `board-cli: ${error instanceof Error ? error.message : String(error)}; retrying in ${BACKOFF_MS / 1000}s`,
-        )
-        await new Promise((done) => setTimeout(done, BACKOFF_MS))
+        await this.failedTurn(error)
       }
     }
   }
@@ -743,10 +797,7 @@ export class Daemon {
       try {
         await this.runTitleOnce(stop)
       } catch (error) {
-        console.error(
-          `board-cli: ${error instanceof Error ? error.message : String(error)}; retrying in ${BACKOFF_MS / 1000}s`,
-        )
-        await new Promise((done) => setTimeout(done, BACKOFF_MS))
+        await this.failedTurn(error)
       }
     }
   }

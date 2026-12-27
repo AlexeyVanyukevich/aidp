@@ -1429,8 +1429,10 @@ export async function carryOut(
               project.base_branch,
             )
             if (resolved.changed) await nameRemote(resolved.name)
+            await steps.leaveIfRefused()
             await deps.git.pushTo(worktree, branch, remote)
           } else {
+            await steps.leaveIfRefused()
             // Checked again just before: the pull request may have merged while Build ran.
             const closed = await notOpen()
             if (closed !== null) return closed
@@ -1459,6 +1461,7 @@ export async function carryOut(
             report: report?.body_md ?? '',
             renamed: remote !== branch,
           })
+          await steps.leaveIfRefused()
           if (continuing !== null) {
             // The pull request stands: only its body is rewritten.
             await deps.git.editPrBody(worktree, {

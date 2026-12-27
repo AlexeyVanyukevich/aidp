@@ -19,6 +19,16 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Whether a hosted board refused the runner's own key: it takes registered runners' keys only, and
+ * says so. Any other `401`, a run token's included, carries no such detail.
+ */
+export const isRefusedKey = (error: unknown): boolean =>
+  error instanceof ApiError &&
+  error.status === 401 &&
+  (error.body as { details?: { runner_keys?: unknown } } | undefined)?.details?.runner_keys ===
+    'registered'
+
 /** Every request but a claim, whose own wait comes first. */
 const REQUEST_TIMEOUT_MS = 30_000
 const CLAIM_MARGIN_MS = 10_000
