@@ -749,20 +749,19 @@ It adds `projects.mockup_kit` (the default kit; null means the session finds one
 and, on `runs`, `mockup_request` (`kits` or `draw`), `mockup_note` (a kits request's focus note) and
 `mockup_round_id`. Its down step refuses while a mockup or a mockup run exists.
 
-**The run.** A run kind and phase `mockup`, with a project and no task, numbered per project from
-
-1. One mockup run per project is queued or running at a time: another request, simultaneous ones
-   included, is 409 `conflict` with `reason: "in_flight"` and the run's view (the project's row lock
-   and the partial unique index `runs_mockup_in_flight`). The runner carries these runs in its help
-   lane, on its own routes under `/api/runner/mockups/` (`claim`, `heartbeat`, `ended`, `:id/tokens`,
-   `:id/fail`, `:id/release`); the main claim never takes one; a run is never isolated, never resumed,
-   and a lost one is failed once with `the runner was lost`. A run that ends with nothing saved fails
-   with `the session saved nothing`. A mockup run in flight blocks changing its project's repository
-   path. The session is Sonnet at high effort, on a detached checkout with the linked checkouts, with
-   `Read`, `Grep`, `Glob`, `list_projects`, `list_tasks`, `read_task`, `log_step`, `lookup_package` and
-   `lookup_runtime`, and `save_kit_suggestions` (a `kits` run) or `get_mockup` and `save_mockup` (a
-   `draw` run). The lookup tools also reach a help of the decision `mockup` and a spec run of a task
-   with `mockup_id`.
+**The run.** A run kind and phase `mockup`, with a project and no task, numbered from 1 per
+project. One mockup run per project is queued or running at a time: another request, simultaneous ones
+included, is 409 `conflict` with `reason: "in_flight"` and the run's view (the project's row lock
+and the partial unique index `runs_mockup_in_flight`). The runner carries these runs in its help
+lane, on its own routes under `/api/runner/mockups/` (`claim`, `heartbeat`, `ended`, `:id/tokens`,
+`:id/fail`, `:id/release`); the main claim never takes one; a run is never isolated, never resumed,
+and a lost one is failed once with `the runner was lost`. A run that ends with nothing saved fails
+with `the session saved nothing`. A mockup run in flight blocks changing its project's repository
+path. The session is Sonnet at high effort, on a detached checkout with the linked checkouts, with
+`Read`, `Grep`, `Glob`, `list_projects`, `list_tasks`, `read_task`, `log_step`, `lookup_package` and
+`lookup_runtime`, and `save_kit_suggestions` (a `kits` run) or `get_mockup` and `save_mockup` (a
+`draw` run). The lookup tools also reach a help of the decision `mockup` and a spec run of a task
+with `mockup_id`.
 
 **Routes.** `POST /api/projects/:key/kit-suggestions` (`{ note? }`, at most 1,000 characters) queues
 a kits run. `GET /api/projects/:key/mockups` answers `{ kit, requests, suggestions, mockups, helps }`.
