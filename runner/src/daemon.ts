@@ -23,7 +23,14 @@ import {
   type Where,
 } from '@board/platform'
 import { runnerCode } from './fingerprint.js'
-import { carryHelp, carryIdeas, clearEndedHelps, HELP_SLOTS, helpLeftovers } from './help.js'
+import {
+  carryHelp,
+  carryIdeas,
+  carryMockup,
+  clearEndedHelps,
+  HELP_SLOTS,
+  helpLeftovers,
+} from './help.js'
 import { rephraseDescription } from './rephrase.js'
 import { suggestTitle } from './titling.js'
 import { Git } from './git.js'
@@ -615,7 +622,7 @@ export class Daemon {
   }
 
   /**
-   * Carries helps and ideas runs, never more than `HELP_SLOTS` of them at once: each kind has a
+   * Carries helps, ideas runs and mockup runs, never more than `HELP_SLOTS` of them at once: each kind has a
    * claim loop of its own, sharing the slots. Neither is handed on through the handoff file: one
    * claimed once the code has moved is given back to the board, queued again, and the new daemon
    * claims it as usual.
@@ -655,6 +662,19 @@ export class Daemon {
             )
             return this.api
               .failIdeas(work.run.id, 'the ideas session could not run')
+              .catch(() => undefined)
+          }),
+      }),
+      this.sideClaims(stop, running, {
+        claim: () => this.api.claimMockups(this.config.runnerId, this.config.claimWaitMs),
+        release: (work) => this.api.releaseMockup(work.run.id, this.config.runnerId),
+        carry: (work) =>
+          carryMockup(work, deps).catch((error: unknown) => {
+            console.error(
+              `board-cli: mockup run ${work.run.id}: ${error instanceof Error ? error.message : String(error)}`,
+            )
+            return this.api
+              .failMockup(work.run.id, 'the mockup session could not run')
               .catch(() => undefined)
           }),
       }),

@@ -131,3 +131,91 @@ describe('fake claude call counters', () => {
     }
   })
 })
+
+type OwnRow = {
+  name: string
+  agent: string
+  /** The first message of each call, in order. */
+  messages: string[]
+  played: string[]
+}
+
+const RUN = (key: string, text = 'Pay screen') =>
+  `<mockup_run key="${key}" request="draw">${text}</mockup_run>`
+const HELP = (key: string, text = 'Pay screen') => `<mockup_help key="${key}">${text}</mockup_help>`
+
+const OWN_ROWS: OwnRow[] = [
+  {
+    name: 'AC41: two draw runs of one key play call 0 then call 1',
+    agent: 'mockup',
+    messages: [RUN('PAY-M1'), RUN('PAY-M1')],
+    played: ['call-0', 'call-1'],
+  },
+  {
+    name: 'AC41: draw runs of two keys each play call 0',
+    agent: 'mockup',
+    messages: [RUN('PAY-M1'), RUN('PAY-M2')],
+    played: ['call-0', 'call-0'],
+  },
+  {
+    name: 'AC41: a mockup help takes the script its title names',
+    agent: 'helper',
+    messages: [HELP('PAY-M1')],
+    played: ['call-0'],
+  },
+  {
+    name: 'AC41: a kits help takes the script its title names',
+    agent: 'helper',
+    messages: [HELP('PAY-kits')],
+    played: ['call-0'],
+  },
+]
+
+describe('fake claude scripts of a mockup run and a mockup help (AC41)', () => {
+  it.each(OWN_ROWS)('$name', (row) => {
+    const dir = mkdtempSync(join(tmpdir(), 'fake-own-'))
+    try {
+      const steps = [[{ edit: 'call-0', content: '0' }], [{ edit: 'call-1', content: '1' }]]
+      const scriptPath = join(dir, 'script.json')
+      writeFileSync(
+        scriptPath,
+        JSON.stringify({
+          byTitle: { 'Pay screen': { [row.agent]: steps } },
+          [row.agent]: [[{ edit: 'default', content: 'x' }]],
+        }),
+      )
+      const agents = join(dir, 'agents.json')
+      writeFileSync(agents, '{}')
+      const settings = join(dir, 'settings.json')
+      writeFileSync(settings, JSON.stringify({ hooks: {} }))
+      row.messages.forEach((content, index) => {
+        const cwd = join(dir, `work-${index}`)
+        mkdirSync(cwd)
+        const result = spawnSync(
+          fakeClaude(),
+          [
+            '--agent',
+            row.agent,
+            '--agents',
+            agents,
+            '--settings',
+            settings,
+            '--session-id',
+            `session-${index + 1}`,
+          ],
+          {
+            cwd,
+            input: `${JSON.stringify({ type: 'user', message: { role: 'user', content } })}\n`,
+            encoding: 'utf8',
+            env: { ...process.env, FAKE_CLAUDE_SCRIPT: scriptPath },
+          },
+        )
+        expect(result.status, result.stderr).toBe(0)
+        const played = ['default', 'call-0', 'call-1'].filter((file) => existsSync(join(cwd, file)))
+        expect(played).toEqual([row.played[index]])
+      })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})

@@ -120,8 +120,16 @@ const state = existsSync(statePath)
   : { calls: {}, sessions: {} }
 
 // Which script: the session's own on a resume; else the title's, from the handoff's <task> tag.
-const title = /<task [^>]*>([^<]*)<\/task>/.exec(prompt)?.[1] ?? ''
-const task = /<task [^>]*\b(?:id|key)="([^"]*)"/.exec(prompt)?.[1] ?? ''
+// A mockup run and a mockup help have no task: their own tags give the title and the key.
+const OWN_TAG = /<(?:mockup_run|mockup_help) [^>]*>([^<]*)<\/(?:mockup_run|mockup_help)>/
+const OWN_KEY = /<(?:mockup_run|mockup_help) [^>]*\bkey="([^"]*)"/
+const hasTask = /<task [^>]*>/.test(prompt)
+const title = hasTask
+  ? (/<task [^>]*>([^<]*)<\/task>/.exec(prompt)?.[1] ?? '')
+  : (OWN_TAG.exec(prompt)?.[1] ?? '')
+const task = hasTask
+  ? (/<task [^>]*\b(?:id|key)="([^"]*)"/.exec(prompt)?.[1] ?? '')
+  : (OWN_KEY.exec(prompt)?.[1] ?? '')
 // An older state file holds the script's name alone, with no task.
 const remembered = state.sessions[sessionId]
 const session = typeof remembered === 'string' ? { chosen: remembered, task: '' } : remembered

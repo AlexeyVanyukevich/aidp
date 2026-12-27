@@ -3,7 +3,7 @@
  * real server; they are what catches the two drifting apart. Change both in one commit.
  */
 export type PhaseName =
-  'spec' | 'plan' | 'build' | 'verify' | 'title' | 'help' | 'rephrase' | 'ideas'
+  'spec' | 'plan' | 'build' | 'verify' | 'title' | 'help' | 'rephrase' | 'ideas' | 'mockup'
 
 /** A run's kind: a title or rephrase run suggests text for the task and makes no move. */
 export type RunKind = 'spec' | 'delivery' | 'title' | 'rephrase'
@@ -54,7 +54,50 @@ export interface HelpWork {
     project?: { key: string; name: string }
     /** The ideas run an idea's help is about; null for a task's help. */
     ideas_run?: { number: number } | null
+    /** The mockup or kits run a mockup help is about, named as the fake session reads it. */
+    mockup_help?: { key: string; title: string } | null
   }
+}
+
+/** The kit a mockup is drawn in: a registry package or a checkout's kit, or plain HTML. */
+export type MockupKit =
+  | { kind: 'plain' }
+  | {
+      kind: 'kit'
+      name: string
+      registry: string | null
+      source: string
+      version: string | null
+      deprecated?: string
+    }
+
+/** One mockup request, as the board's mockup claim hands it over: a project, no task. */
+export interface MockupWork {
+  run: {
+    id: string
+    number: number
+    request: 'kits' | 'draw'
+    note: string | null
+    worktree_path: string | null
+  }
+  project: {
+    key: string
+    name: string
+    repo_path: string
+    repo_kept?: boolean
+    github_repo?: string
+    base_branch: string
+  }
+  links: LinkedProject[]
+  draw: {
+    mockup_number: number
+    title: string
+    brief: string
+    kit: MockupKit | null
+    round: number
+    note: string | null
+    base_variant_id: string | null
+  } | null
 }
 
 /** One ideas request, as the board's ideas claim hands it over: a project, no task. */
@@ -195,6 +238,14 @@ export interface RunWork {
     approval_note?: string | null
     /** The version's prototype page; null or absent when it has none (an older board). */
     prototype?: { html: string; states: string[]; kit_gaps: string[] } | null
+  } | null
+  /** The design a spec run's task was filed from; null or absent for any other run. */
+  mockup?: {
+    number: number
+    kit: MockupKit | null
+    approximates: boolean
+    note: string | null
+    variant: { label: string; html: string; states: string[]; kit_gaps: string[] }
   } | null
   project: {
     key: string

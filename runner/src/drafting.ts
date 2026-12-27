@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import type { Work } from './contract.js'
 import { isManagedProject } from './managed-project.js'
 import { buildHandoff } from './phases/handoff.js'
+import { mockupHandoffInput } from './phases/mockup.js'
 import { linkedForHandoff } from './linked.js'
 import { clearPendingAnswer, prepareContainerRunDir, prepareRunDir } from './phases/run-dir.js'
 import { End, runPaths, runSteps, type RunDeps } from './run-steps.js'
@@ -32,6 +33,7 @@ export async function draftSpec(
       description: task.description_md,
       ...(run.spec === null ? {} : { specVersion: run.spec.version, specMd: run.spec.body_md }),
       ...(run.note === null ? {} : { note: run.note }),
+      ...mockupHandoffInput(run, runDir),
       failedRun: run.failed_run ?? null,
       startProject: run.start === true,
       budgetUsd: task.budget_usd,

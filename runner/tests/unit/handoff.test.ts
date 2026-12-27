@@ -1,7 +1,9 @@
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import type { PhaseName } from '../../src/contract.js'
+import type { PhaseName, RunWork } from '../../src/contract.js'
+import { MOCKUP_FILE, mockupHandoffInput } from '../../src/phases/mockup.js'
 import {
   buildHandoff,
   diffCut,
@@ -918,5 +920,55 @@ describe('the prototype element', () => {
       '<prototype',
     )
     expect(buildHandoff({ ...BASE, phase: 'plan' })).not.toContain('<prototype')
+  })
+})
+
+describe('the handoff of a spec run of a task filed from a mockup (AC25)', () => {
+  const mockup = {
+    number: 4,
+    kit: 'zellige 1.2.0',
+    approximates: true,
+    characters: 120,
+    path: '/run/mockup.html',
+    states: ['Default', 'Empty <state>'],
+    kitGaps: ['No skeleton'],
+  }
+  const input = { ...BASE, phase: 'spec' as const, mockup }
+
+  it('names the file, the states and the kit gaps, and never the page', () => {
+    const text = buildHandoff(input)
+    expect(text).toContain(
+      '<mockup number="4" kit="zellige 1.2.0" approximates="true" characters="120" path="/run/mockup.html">',
+    )
+    expect(text).toContain('<state>Empty &lt;state&gt;</state>')
+    expect(text).toContain('<kit_gap>No skeleton</kit_gap>')
+    expect(text).not.toContain('<html')
+  })
+
+  it('has no element when the task has no mockup', () => {
+    expect(buildHandoff({ ...BASE, phase: 'spec' as const })).not.toContain('<mockup')
+  })
+})
+
+describe('the mockup file of a spec run (AC25)', () => {
+  it('is written to the run directory from the claim', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mockup-file-'))
+    try {
+      const run = {
+        mockup: {
+          number: 2,
+          kit: null,
+          approximates: false,
+          note: null,
+          variant: { label: 'A', html: '<p>page</p>', states: ['S'], kit_gaps: ['G'] },
+        },
+      } as unknown as RunWork
+      const out = mockupHandoffInput(run, dir)
+      expect(readFileSync(join(dir, MOCKUP_FILE), 'utf8')).toBe('<p>page</p>')
+      expect(out.mockup).toMatchObject({ number: 2, characters: 11, states: ['S'], kitGaps: ['G'] })
+      expect(mockupHandoffInput({ mockup: null } as unknown as RunWork, dir)).toEqual({})
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

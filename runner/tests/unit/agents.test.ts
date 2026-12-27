@@ -197,6 +197,7 @@ describe('the spec-writer', () => {
     'mcp__board__get_task',
     'mcp__board__get_spec',
     'mcp__board__get_prototype',
+    'mcp__board__get_mockup',
     'mcp__board__list_projects',
     'mcp__board__list_tasks',
     'mcp__board__read_task',
@@ -2170,5 +2171,33 @@ describe('the prototype in the prompts (AC5, AC11)', () => {
     it.each(phrases)('says %s', (phrase) => {
       expect(AGENTS[agent]!.prompt).toContain(phrase)
     })
+  })
+})
+
+describe('the helper’s advise instruction (AC28)', () => {
+  const prompt = AGENTS.helper!.prompt
+  it('still holds its text for proposals', () => {
+    expect(prompt).toContain('advise: a proposal is a finding or an improvement')
+  })
+  it.each([
+    'mockup: advise on a mockup',
+    'read each variant offered',
+    'the brief and the latest note',
+    'a kit held by a linked project that you could not read',
+    'Recommend one thing from the offered list',
+  ])('holds the clause for the decision mockup: %s', (words) => {
+    expect(prompt).toContain(words)
+  })
+})
+
+describe('the spec-writer’s rules for a task filed from a mockup (AC25)', () => {
+  const prompt = AGENTS['spec-writer']!.prompt
+  it.each([
+    'start the prototype from it',
+    'Keep its layout unless the description says otherwise',
+    'the spec asks for adding it, with the version from lookup_package',
+    'not the kit’s own markup',
+  ])('says %s', (words) => {
+    expect(prompt).toContain(words)
   })
 })

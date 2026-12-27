@@ -1,4 +1,12 @@
-import type { HelpWork, IdeasWork, RunKind, RunnerEvent, RunView, Work } from './contract.js'
+import type {
+  HelpWork,
+  IdeasWork,
+  MockupWork,
+  RunKind,
+  RunnerEvent,
+  RunView,
+  Work,
+} from './contract.js'
 
 export class ApiError extends Error {
   constructor(
@@ -189,6 +197,58 @@ export class BoardApi {
   /** Gives a claimed ideas run back: it is queued again. */
   async releaseIdeas(runId: string, runnerId: string): Promise<void> {
     await this.call<void>('POST', `/api/runner/ideas/${runId}/release`, this.runnerKey, {
+      runner_id: runnerId,
+    })
+  }
+
+  /** Takes the oldest queued mockup run: its own lane, never the main claim. */
+  async claimMockups(runnerId: string, waitMs: number): Promise<MockupWork | null> {
+    return (
+      await this.call<{ mockup: MockupWork | null }>(
+        'POST',
+        '/api/runner/mockups/claim',
+        this.runnerKey,
+        { runner_id: runnerId, wait_ms: waitMs },
+        waitMs + CLAIM_MARGIN_MS,
+      )
+    ).mockup
+  }
+
+  /** Which of these mockup runs have ended, so their leftovers can be removed. */
+  async mockupsEnded(runIds: string[]): Promise<string[]> {
+    return (
+      await this.call<{ ended: string[] }>('POST', '/api/runner/mockups/ended', this.runnerKey, {
+        run_ids: runIds,
+      })
+    ).ended
+  }
+
+  /** A mockup run's own heartbeat; the board names the runs to end. */
+  mockupsHeartbeat(runnerId: string, runIds: string[]): Promise<{ stop: string[] }> {
+    return this.call('POST', '/api/runner/mockups/heartbeat', this.runnerKey, {
+      runner_id: runnerId,
+      run_ids: runIds,
+    })
+  }
+
+  async issueMockupToken(runId: string): Promise<string> {
+    return (
+      await this.call<{ token: string }>(
+        'POST',
+        `/api/runner/mockups/${runId}/tokens`,
+        this.runnerKey,
+      )
+    ).token
+  }
+
+  /** The run ended without finishing: failed, with its reason. */
+  async failMockup(runId: string, reason: string): Promise<void> {
+    await this.call<void>('POST', `/api/runner/mockups/${runId}/fail`, this.runnerKey, { reason })
+  }
+
+  /** Gives a claimed mockup run back: it is queued again. */
+  async releaseMockup(runId: string, runnerId: string): Promise<void> {
+    await this.call<void>('POST', `/api/runner/mockups/${runId}/release`, this.runnerKey, {
       runner_id: runnerId,
     })
   }
