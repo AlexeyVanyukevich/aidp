@@ -6,6 +6,7 @@ import { ConflictError, NotFoundError, ValidationError } from '../../shared/erro
 import type { ProposalOutcome, RunStatus } from '../../shared/vocabulary.js'
 import { newToken } from '../../shared/tokens.js'
 import { HelpService, type HelpView } from '../approvals/help.service.js'
+import { claimableRun, lockClaimant } from '../runners/eligibility.js'
 import { NO_REQUESTER, type Requester } from '../auth/requester.js'
 import { ideasOf, type ProposalView } from '../proposals/proposal.repository.js'
 import { ProposalService } from '../proposals/proposal.service.js'
@@ -240,17 +241,20 @@ export class IdeaLane {
   ) {}
 
   /** Takes the oldest queued ideas run, waiting up to `waitMs` for one. */
-  async claim(runnerId: string, waitMs: number): Promise<IdeasWork | null> {
-    const first = await this.tryClaim(runnerId)
+  async claim(runnerId: string, waitMs: number, registered = false): Promise<IdeasWork | null> {
+    const first = await this.tryClaim(runnerId, registered)
     if (first !== null || waitMs === 0) return first
     await this.bus.next('run.queued', waitMs)
-    return this.tryClaim(runnerId)
+    return this.tryClaim(runnerId, registered)
   }
 
-  private async tryClaim(runnerId: string): Promise<IdeasWork | null> {
+  private async tryClaim(runnerId: string, registered: boolean): Promise<IdeasWork | null> {
     return this.db.transaction().execute(async (trx) => {
+      const claimant = registered ? await lockClaimant(trx, runnerId) : undefined
+      if (claimant === null) return null
       const run = await trx
         .selectFrom('runs')
+        .$if(claimant !== undefined, (query) => query.where(claimableRun(claimant!)))
         .select(['id', 'number', 'ideas_note', 'worktree_path', 'project_id'])
         .where('kind', '=', 'ideas')
         .where('status', '=', 'queued')
@@ -408,11 +412,12 @@ export class IdeaLane {
   }
 
   /** Which of these run ids are ideas runs that have ended: their leftovers can be removed. */
-  async ended(runIds: string[]): Promise<string[]> {
+  async ended(runIds: string[], holder?: string): Promise<string[]> {
     if (runIds.length === 0) return []
     const rows = await this.db
       .selectFrom('runs')
       .select('id')
+      .$if(holder !== undefined, (query) => query.where('runner_id', '=', holder!))
       .where('id', 'in', runIds)
       .where('kind', '=', 'ideas')
       .where('status', 'in', ['succeeded', 'failed', 'cancelled'])

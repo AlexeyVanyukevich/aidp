@@ -1,4 +1,5 @@
 import { sql, type Kysely, type Transaction } from 'kysely'
+import { claimableHelp, lockClaimant } from '../runners/eligibility.js'
 import type { Database } from '../../db/schema.js'
 import { lockProjectOfTask } from '../projects/project.repository.js'
 import { planToKeepFor } from '../tasks/plan-history.queries.js'
@@ -1036,17 +1037,20 @@ export class HelpService {
   }
 
   /** Takes the oldest queued help, waiting up to `waitMs` for one. */
-  async claim(runnerId: string, waitMs: number): Promise<HelpWork | null> {
-    const first = await this.tryClaim(runnerId)
+  async claim(runnerId: string, waitMs: number, registered = false): Promise<HelpWork | null> {
+    const first = await this.tryClaim(runnerId, registered)
     if (first !== null || waitMs === 0) return first
     await this.bus.next('help.queued', waitMs)
-    return this.tryClaim(runnerId)
+    return this.tryClaim(runnerId, registered)
   }
 
-  private async tryClaim(runnerId: string): Promise<HelpWork | null> {
+  private async tryClaim(runnerId: string, registered: boolean): Promise<HelpWork | null> {
     return this.db.transaction().execute(async (trx) => {
+      const claimant = registered ? await lockClaimant(trx, runnerId) : undefined
+      if (claimant === null) return null
       const help = await trx
         .selectFrom('helps')
+        .$if(claimant !== undefined, (query) => query.where(claimableHelp(claimant!)))
         .select(['id', 'run_id', 'approval_id', 'question_index', 'mode', 'decision', 'subject'])
         .where('status', '=', 'queued')
         .orderBy('created_at')
@@ -1240,11 +1244,16 @@ export class HelpService {
   }
 
   /** Which of these run ids are help runs that have ended: their leftovers can be removed. */
-  async ended(runIds: string[]): Promise<string[]> {
+  async ended(runIds: string[], holder?: string): Promise<string[]> {
     if (runIds.length === 0) return []
     const rows = await this.db
       .selectFrom('runs')
       .select('id')
+      .$if(holder !== undefined, (query) =>
+        query.where('id', 'in', (eb) =>
+          eb.selectFrom('helps').select('run_id').where('runner_id', '=', holder!),
+        ),
+      )
       .where('id', 'in', runIds)
       .where('kind', '=', 'help')
       .where('status', 'in', ['succeeded', 'failed', 'cancelled'])
