@@ -2351,12 +2351,17 @@ function registerSaveKitSuggestions(server: McpServer, ctx: ToolContext): void {
   )
 }
 
+/** A round's variants, and so the pages one `save_mockup` call may carry. */
+const MOCKUP_MAX_VARIANTS = 3
+
+/** The page characters one `save_mockup` call may carry: every variant at a page's own limit. */
+export const MOCKUP_CALL_MAX_CHARACTERS = MOCKUP_MAX_VARIANTS * PROTOTYPE_MAX_CHARACTERS
+
 function registerSaveMockup(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     'save_mockup',
     {
-      description:
-        'Save the 2 or 3 variants of this round: each one self-contained static HTML page with inline CSS, no script and no network (images only as data:image/ URLs), at most 60,000 characters. `kit` is the kit you drew in: { name, registry, source, version? } (`version` is the one you read in the checkout for source `project` or `linked`; the board looks up a `suggested` kit’s itself), or { plain: true } for plain HTML. `states` labels each state a page shows; `kit_gaps` names each part the kit lacks. A page the board refuses refuses the whole call, naming the variant and the offence. A later call of this run replaces the round’s variants.',
+      description: `Save the 2 or 3 variants of this round: each one self-contained static HTML page with inline CSS, no script and no network (images only as data:image/ URLs), at most 60,000 characters, so at most ${MOCKUP_CALL_MAX_CHARACTERS.toLocaleString('en-US')} characters of pages in one call. \`kit\` is the kit you drew in: { name, registry, source, version? } (\`version\` is the one you read in the checkout for source \`project\` or \`linked\`; the board looks up a \`suggested\` kit’s itself), or { plain: true } for plain HTML. \`states\` labels each state a page shows; \`kit_gaps\` names each part the kit lacks. A page the board refuses refuses the whole call, naming the variant and the offence. A later call of this run replaces the round’s variants.`,
       inputSchema: {
         kit: z.union([
           z.object({ plain: z.literal(true) }),
@@ -2378,7 +2383,7 @@ function registerSaveMockup(server: McpServer, ctx: ToolContext): void {
             }),
           )
           .min(2)
-          .max(3),
+          .max(MOCKUP_MAX_VARIANTS),
       },
     },
     async (input) => {

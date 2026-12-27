@@ -1,15 +1,20 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
+import type { FastifyInstance } from 'fastify'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
+  MOCKUP_CALL_MAX_CHARACTERS,
   mockupToolsOf,
   offersLookup,
   registerBoardTools,
 } from '../../src/modules/mcp/board-tools.js'
 import type { Lookup } from '../../src/modules/lookup/lookup.js'
+import { hashToken } from '../../src/shared/tokens.js'
 import { seedTask } from './fixtures.js'
-import { closeTestDb, getTestDb, resetDb } from './helpers.js'
+import { buildTestApp, closeTestDb, getTestDb, resetDb } from './helpers.js'
 import { addMockupRun, mockupsProject, PAGE, seedMockup } from './mockups-world.js'
 
 beforeEach(resetDb)
@@ -423,6 +428,62 @@ describe('save_mockup (AC21, AC22)', () => {
     expect(
       await db().selectFrom('mockup_variants').select('label').orderBy('position').execute(),
     ).toEqual([{ label: 'X' }, { label: 'Y' }])
+  })
+})
+
+describe('the size of one save_mockup call, over HTTP', () => {
+  let app: FastifyInstance
+  let base = ''
+  beforeAll(async () => {
+    app = await buildTestApp()
+    base = await app.listen({ port: 0, host: '127.0.0.1' })
+  })
+  afterAll(() => app.close())
+
+  /** A page of exactly `length` characters, filled with `fill`. */
+  const pageOf = (length: number, fill: string) => {
+    const [open, close] = ['<!doctype html><html><body><p>', '</p></body></html>']
+    return `${open}${fill.repeat(length - open.length - close.length)}${close}`
+  }
+
+  const sizes: { name: string; lengths: number[]; fill: string; ok: boolean }[] = [
+    { name: 'the cap, in ASCII', lengths: [60_000, 60_000, 60_000], fill: 'a', ok: true },
+    { name: 'the cap, at 3 bytes each', lengths: [60_000, 60_000, 60_000], fill: '界', ok: true },
+    { name: 'one page over its share', lengths: [60_001, 60_000, 59_999], fill: 'a', ok: false },
+  ]
+  it.each(sizes)('$name: saved $ok', async ({ lengths, fill, ok }) => {
+    expect(lengths.reduce((sum, length) => sum + length, 0)).toBe(MOCKUP_CALL_MAX_CHARACTERS)
+    const { last } = await drawSession({ kit: { kind: 'plain' } })
+    await db()
+      .insertInto('run_tokens')
+      .values({
+        run_id: last.runId,
+        help_id: null,
+        token_hash: hashToken('t'),
+        expires_at: new Date(Date.now() + 60_000),
+      })
+      .execute()
+    const client = new Client({ name: 'test', version: '0.0.0' })
+    const transport = new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
+      requestInit: { headers: { authorization: 'Bearer t' } },
+    })
+    await client.connect(transport as Transport)
+    const out = await client.callTool({
+      name: 'save_mockup',
+      arguments: {
+        kit: { plain: true },
+        approximates: false,
+        variants: lengths.map((length, at) => variant(`V${at}`, pageOf(length, fill))),
+      },
+    })
+    await client.close()
+    expect(out.isError === true).toBe(!ok)
+    const rows = await db()
+      .selectFrom('mockup_variants')
+      .select('html')
+      .orderBy('position')
+      .execute()
+    expect(rows.map((row) => row.html.length)).toEqual(ok ? lengths : [])
   })
 })
 
