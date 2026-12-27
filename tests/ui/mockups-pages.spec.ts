@@ -146,3 +146,49 @@ test('a round in flight, a failed round and a long title render', async ({ page,
   )
   await expectAccessibleAround(page)
 })
+
+// A session saves its variants before its run ends, so the server answers them for a while beside
+// a run in flight. The page offers them only once the run has ended.
+test('the variants of a round in flight are not offered, and those of an ended round stay', async ({
+  page,
+  request,
+}) => {
+  await mockMockup(
+    page,
+    request,
+    mockup('Run limit settings', [
+      round(1, 'succeeded', [variant('One', false), variant('Two', false)]),
+      round(2, 'running', [variant('Three', false), variant('Four', false)]),
+    ]),
+  )
+  await page.goto(appUrl('/p/MCK/mockups/1'))
+  await expect(page.getByRole('heading', { level: 3, name: 'One' })).toBeVisible()
+  await expect(page.getByText('The session is drawing.')).toBeVisible()
+  await expect(page.getByRole('heading', { level: 3, name: 'Three' })).toHaveCount(0)
+  const picks = page.getByRole('radiogroup', { name: 'Picked variant' })
+  await expect(picks.getByRole('radio')).toHaveCount(2)
+  await expect(picks.getByRole('radio', { name: 'One' })).toBeEnabled()
+  // Help is not offered while a round is drawn, so its button does not say it is.
+  await expect(page.getByRole('button', { name: 'Suggest how to settle' })).toBeDisabled()
+  await expectAccessibleAround(page)
+})
+
+test('the variants of a round that failed after saving are still offered', async ({
+  page,
+  request,
+}) => {
+  await mockMockup(
+    page,
+    request,
+    mockup('Run limit settings', [
+      round(1, 'failed', [variant('One', false), variant('Two', false)], 'the runner was lost'),
+    ]),
+  )
+  await page.goto(appUrl('/p/MCK/mockups/1'))
+  await expect(page.getByRole('heading', { level: 3, name: 'One' })).toBeVisible()
+  await expect(
+    page.getByRole('radiogroup', { name: 'Picked variant' }).getByRole('radio'),
+  ).toHaveCount(2)
+  await expect(page.getByRole('button', { name: 'File in MCK' })).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Suggest how to settle' })).toBeDisabled()
+})

@@ -800,7 +800,9 @@ help of it still in flight (`settleProjectHelps`).
 
 **The pages.** A saved page is shown by `PageFrame` (a sandboxed frame under the prototype's
 policy, with a width choice), shared with the spec gate's prototype. A round whose variants
-approximate a kit shows one notice above them. The status region announces what starts and ends,
+approximate a kit shows one notice above them. A round's variants are shown and offered once its run
+has ended, though `save_mockup` stores them before; `Suggest how to settle` is offered while the
+latest round is a succeeded one. The status region announces what starts and ends,
 and a failed run goes to the problem region, which takes focus.
 
 ## Start the project

@@ -82,7 +82,9 @@ export function Mockup() {
   const pickGroup = useRef<HTMLDivElement>(null)
 
   const data = detail.data
-  const rounds = data?.rounds ?? []
+  // A session saves its variants before its run ends, and may save them again: they are offered
+  // once the run has ended.
+  const rounds = (data?.rounds ?? []).map((r) => (inFlight(r.run) ? { ...r, variants: [] } : r))
   const withVariants = rounds.filter((r) => r.variants.length > 0)
   const allVariants = rounds.flatMap((r) => r.variants.map((v) => ({ round: r.number, v })))
   const last = rounds[rounds.length - 1]
@@ -271,7 +273,7 @@ export function Mockup() {
               <p className="muted" style={{ overflowWrap: 'anywhere' }}>
                 Mockup {m.number} · {stateText(m.state)} · {kitText(m.kit)}
               </p>
-              {m.rounds.map((r) => {
+              {rounds.map((r) => {
                 const approximates = r.variants.some((v) => v.approximates)
                 const failed = r.run?.status === 'failed'
                 return (
@@ -413,7 +415,7 @@ export function Mockup() {
                         <Button
                           type="button"
                           variant="quiet"
-                          disabled={help.busy || ask.isPending}
+                          disabled={help.busy || ask.isPending || last?.run?.status !== 'succeeded'}
                           onClick={() => ask.mutate()}
                         >
                           Suggest how to settle
