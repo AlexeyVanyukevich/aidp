@@ -128,3 +128,28 @@ export async function requireHeldHelp(
     .executeTakeFirst()
   if (row === undefined) throw new NotFoundError('No such help')
 }
+
+/**
+ * Refuses a run the runner may not read, as one that does not exist. It reads the runs it holds,
+ * and the earlier runs of a send-back chain of one it holds, in projects its owner is still in.
+ */
+export async function requireReadableRun(
+  db: Kysely<Database>,
+  runId: string,
+  runner: { id: string; ownerId: string },
+): Promise<void> {
+  const { rows } = await sql`
+    with recursive chain as (
+      select held.id, held.task_id, held.continues_run from runs as held
+      join tasks on tasks.id = held.task_id
+      join project_members as member
+        on member.project_id = tasks.project_id and member.user_id = ${runner.ownerId}
+      where held.runner_id = ${runner.id}
+      union
+      select earlier.id, earlier.task_id, earlier.continues_run from runs as earlier
+      join chain on earlier.task_id = chain.task_id and earlier.number = chain.continues_run
+      where earlier.kind = 'delivery'
+    )
+    select 1 from chain where id = ${runId} limit 1`.execute(db)
+  if (rows.length === 0) throw new NotFoundError('No such run')
+}

@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
+import { Type } from 'typebox'
 import { UnauthorizedError } from '../../shared/errors.js'
 import { bearer, resolveRunToken, sameSecret } from '../../shared/tokens.js'
 import { HelpService } from '../approvals/help.service.js'
@@ -7,7 +8,9 @@ import { IdeaLane } from '../ideas/idea.service.js'
 import { MockupLane } from '../mockups/mockup.service.js'
 import { isHosted } from '../auth/access.js'
 import { authenticateRunner, type RunnerIdentity } from '../runners/key-auth.js'
-import { requireHeldHelp, requireHeldRun } from '../runners/eligibility.js'
+import { requireHeldHelp, requireHeldRun, requireReadableRun } from '../runners/eligibility.js'
+import { RunRepository } from '../runs/run.repository.js'
+import { RunService } from '../runs/run.service.js'
 import {
   ClaimBody,
   EventsBody,
@@ -19,6 +22,15 @@ import {
   RunParams,
 } from './runner.schemas.js'
 import { RunnerService } from './runner.service.js'
+
+/** The same query as `/api/runs/:id/events` takes. */
+const EventsQuery = Type.Object(
+  {
+    after: Type.Optional(Type.String({ maxLength: 100 })),
+    limit: Type.Optional(Type.String({ pattern: '^(?:[1-9][0-9]{0,2}|1000)$' })),
+  },
+  { additionalProperties: false },
+)
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -66,6 +78,17 @@ export function registerRunner(instance: FastifyInstance): void {
   const holdsHelp = async (request: FastifyRequest, helpId: string) => {
     if (request.runner !== null) await requireHeldHelp(app.db, helpId, request.runner.id)
   }
+  const runs = new RunService(new RunRepository(app.db))
+  const readsRun = async (request: FastifyRequest, runId: string) => {
+    if (request.runner !== null) await requireReadableRun(app.db, runId, request.runner)
+  }
+  /** A claim's answer: a hosted board's folders are not on the runner's machine. */
+  const forRunner = <T>(work: T): T =>
+    hosted
+      ? (JSON.parse(
+          JSON.stringify(work, (key, value: unknown) => (key === 'repo_path' ? null : value)),
+        ) as T)
+      : work
   const context = (request: FastifyRequest) => {
     if (request.runContext === null) throw new UnauthorizedError()
     return request.runContext
@@ -75,11 +98,13 @@ export function registerRunner(instance: FastifyInstance): void {
     '/api/runner/claim',
     { preValidation: runnerKey, schema: { body: ClaimBody } },
     async (request) => ({
-      work: await service.claim(
-        identity(request, request.body.runner_id),
-        request.body.wait_ms ?? app.config.claimWaitMs,
-        request.body.kinds,
-        hosted,
+      work: forRunner(
+        await service.claim(
+          identity(request, request.body.runner_id),
+          request.body.wait_ms ?? app.config.claimWaitMs,
+          request.body.kinds,
+          hosted,
+        ),
       ),
     }),
   )
@@ -95,10 +120,12 @@ export function registerRunner(instance: FastifyInstance): void {
     '/api/runner/helps/claim',
     { preValidation: runnerKey, schema: { body: ClaimBody } },
     async (request) => ({
-      help: await helps.claim(
-        identity(request, request.body.runner_id),
-        request.body.wait_ms ?? app.config.claimWaitMs,
-        hosted,
+      help: forRunner(
+        await helps.claim(
+          identity(request, request.body.runner_id),
+          request.body.wait_ms ?? app.config.claimWaitMs,
+          hosted,
+        ),
       ),
     }),
   )
@@ -151,10 +178,12 @@ export function registerRunner(instance: FastifyInstance): void {
     '/api/runner/ideas/claim',
     { preValidation: runnerKey, schema: { body: ClaimBody } },
     async (request) => ({
-      ideas: await ideas.claim(
-        identity(request, request.body.runner_id),
-        request.body.wait_ms ?? app.config.claimWaitMs,
-        hosted,
+      ideas: forRunner(
+        await ideas.claim(
+          identity(request, request.body.runner_id),
+          request.body.wait_ms ?? app.config.claimWaitMs,
+          hosted,
+        ),
       ),
     }),
   )
@@ -256,6 +285,25 @@ export function registerRunner(instance: FastifyInstance): void {
     async (request) => {
       await holdsRun(request, request.params.id)
       return service.issueToken(request.params.id)
+    },
+  )
+
+  app.get(
+    '/api/runner/runs/:id',
+    { preValidation: runnerKey, schema: { params: RunParams } },
+    async (request) => {
+      await readsRun(request, request.params.id)
+      return runs.get(request.params.id)
+    },
+  )
+
+  app.get(
+    '/api/runner/runs/:id/events',
+    { preValidation: runnerKey, schema: { params: RunParams, querystring: EventsQuery } },
+    async (request) => {
+      await readsRun(request, request.params.id)
+      const { after, limit } = request.query
+      return runs.events(request.params.id, after, Number(limit ?? 500))
     },
   )
 
