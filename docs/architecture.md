@@ -3656,9 +3656,10 @@ AIDP-307 specifies.
 **Account.** The web edition spends API keys only, each user's own (AIDP-303, AIDP-309). A hosted
 board offers no claude.ai login and no subscription rate limits: the Agent SDK's documentation, as
 the task quotes it, says third-party products may not offer them without Anthropic's approval. The
-local install keeps the CLI's own login as its default account. That a local install may also
-choose an API key for a process is decided under keys below; which account a project, task or run
-spends is AIDP-303's.
+local install keeps the CLI's own login as its default account. Switching it between several Claude
+subscriptions, each by a token from `claude setup-token`, is AIDP-385's, and so is the choice of
+which account a project, task or run spends; AIDP-303 adds API keys to that choice. That a local
+install may also choose an API key for a process is decided under keys below.
 
 **Where agents run.** The server-side runner calls the Claude API directly (AIDP-306), with the
 board's MCP server as the agent's tools (AIDP-305). The Agent SDK on a server and Anthropic's
@@ -3677,9 +3678,10 @@ that follows the first of them (see "GitHub").
 - On either edition a key never reaches a project's test command, a project process or any other
   process. In an isolated run the Claude token reaches the Claude Code process alone (see
   "Isolated runs").
-- Not decided here: the choice of account per project, task or run (AIDP-303) and the billing kind
-  (AIDP-186). Today's runner environment passes any `ANTHROPIC_*` variable to every process; that
-  is what AIDP-186 changes.
+- Not decided here: the choice of account per project, task or run (AIDP-385, and AIDP-303 for
+  keys), where a subscription's token is kept (AIDP-385) and the billing kind (AIDP-186). Today's
+  runner environment passes any `ANTHROPIC_*` variable to every process; that is what AIDP-186
+  changes.
 
 **Hooks.** An API run has no shell or file tools and only the board's MCP tools, so it has no guard
 hook to evade. The runner records the run's events and usage itself from the API's responses, not
@@ -3700,7 +3702,7 @@ with no connected runner carries a task through its plan and no further.
 
 | Task     | Title                                     | State at writing | Takes as given                                                                                                                  |
 | -------- | ----------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| AIDP-303 | Agent accounts and keys in the app        | backlog          | account, keys                                                                                                                   |
+| AIDP-303 | API keys in the app                       | backlog          | account, keys                                                                                                                   |
 | AIDP-304 | The board as a website                    | done             | Docker stack, HTTPS through Caddy, PostgreSQL in the stack; OpenID Connect and GitHub sign-in replace passwords when configured |
 | AIDP-305 | MCP reachable by API requests             | backlog          | where agents run, hooks, code access                                                                                            |
 | AIDP-306 | A runner that calls the Claude API        | backlog          | where agents run, keys, hooks, code access                                                                                      |
@@ -3708,6 +3710,7 @@ with no connected runner carries a task through its plan and no further.
 | AIDP-308 | The owner's runner serving a hosted board | backlog          | editions, Build and Verify                                                                                                      |
 | AIDP-309 | Users, sessions and project membership    | done             | account, keys                                                                                                                   |
 | AIDP-310 | Hosted sandbox for Build and Verify       | backlog          | editions, Build and Verify (a sandbox is not chosen)                                                                            |
+| AIDP-385 | Switching Claude subscriptions locally    | backlog          | account                                                                                                                         |
 
 ## Security
 
