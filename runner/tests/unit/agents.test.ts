@@ -4,6 +4,7 @@ import {
   AGENTS,
   BASE_RESTORE_COMMAND,
   LIVE_CODE_CHECK,
+  COULD_FAIL_CHECK,
   LONG_PROOF_FORM,
   PHASES,
   TEST_KIND_CHECK,
@@ -1717,6 +1718,119 @@ describe('the live-code check', () => {
     ],
   ])('AC5: the review: mode has %s', (_name, clause) => {
     expect(reviewMode()).toContain(clause)
+  })
+})
+
+describe('the could-fail check', () => {
+  const paragraphs = (agent: string): string[] => AGENTS[agent]!.prompt.split('\n\n')
+  const reviewMode = (): string => paragraphs('helper').find((p) => p.startsWith('review:')) ?? ''
+  const writerParagraph = (): string => {
+    const parts = paragraphs('spec-writer')
+    const at = parts.indexOf(COULD_FAIL_CHECK)
+    return at === -1 ? '' : (parts[at + 1] ?? '')
+  }
+  const reviewSentences = (): string => {
+    const mode = reviewMode()
+    const at = mode.indexOf(COULD_FAIL_CHECK)
+    return at === -1 ? '' : mode.slice(at + COULD_FAIL_CHECK.length, mode.indexOf('Save findings'))
+  }
+
+  it('AC1: the constant is one line that is not empty', () => {
+    expect(COULD_FAIL_CHECK.length).toBeGreaterThan(0)
+    expect(COULD_FAIL_CHECK).not.toContain('\n')
+  })
+  it('AC1: the spec-writer prompt holds the check after the live-code check', () => {
+    const prompt = AGENTS['spec-writer']!.prompt
+    expect(prompt).toContain(COULD_FAIL_CHECK)
+    expect(prompt.indexOf(COULD_FAIL_CHECK)).toBeGreaterThan(prompt.indexOf(LIVE_CODE_CHECK))
+  })
+  it('AC1: the helper holds the check inside the review: mode', () => {
+    expect(COULD_FAIL_CHECK.length).toBeGreaterThan(0)
+    expect(reviewMode()).toContain(COULD_FAIL_CHECK)
+  })
+  it.each(['planner', 'builder', 'verifier'])('AC1: the %s prompt lacks the check', (agent) => {
+    expect(AGENTS[agent]!.prompt).not.toContain(COULD_FAIL_CHECK)
+  })
+
+  it.each([
+    ['its name first', /^Could-fail check:/],
+    [
+      'the change and what catches it',
+      /name the change to the code that would make its Then false/,
+    ],
+    [
+      'the case set up',
+      /in the case its Given and When set up, and the test, command or diff line/,
+    ],
+    ['a catch is a failure', /catches the change only when the change would make it fail/],
+    ['a same-behaving case', /behaves the same with and without the change catches nothing/],
+    ['a weaker assertion', /neither does an assertion weaker than the Then/],
+    ['the owner check', /the owner’s hand check is what catches the change/],
+    ['a Then held today', /the code already holds today is not a failure of the check/],
+    ['a build can meet it', /a correct build can make the Then true/],
+    [
+      'fails: nothing breaks it',
+      /fails the check when no change to the code could make its Then false/,
+    ],
+    ['fails: nothing catches it', /nothing would catch the change and it is not an owner check/],
+    ['fails: no build meets it', /no correct build can make its Then true/],
+  ])('AC2: the check says %s', (_name, clause) => {
+    expect(COULD_FAIL_CHECK).toMatch(clause)
+  })
+  it.each(['runner/', 'server/', 'web/', 'agents.ts', 'tests/ui'])(
+    'AC2: the check never holds %s',
+    (word) => {
+      expect(COULD_FAIL_CHECK.length).toBeGreaterThan(0)
+      expect(COULD_FAIL_CHECK).not.toContain(word)
+    },
+  )
+
+  it.each([
+    [
+      'every criterion',
+      'Before save_spec, the writer applies the could-fail check to every criterion',
+    ],
+    ['a kept criterion', 'including one kept from an earlier version on a redraft'],
+    ['rewrite on failure', 'It rewrites a criterion that fails the check'],
+    ['rewrite until met', 'a criterion no correct build can meet is rewritten until one can'],
+    ['ask after the rewrite', 'after the rewrite, a criterion still has nothing that would catch'],
+    ['in a batch', 'in another batch when one was already answered'],
+    ['the two choices', 'make it an owner check, or drop it'],
+    ['which case: unseen', 'no run can see it, where an owner check fits'],
+    ['which case: unbreakable', 'where dropping or restating the requirement fits'],
+    ['no rewrite can be met', 'offers to restate the requirement or drop the criterion'],
+    ['never alone', 'never chooses alone'],
+    ['eyes and devices', 'still carries owner without a question'],
+    ['the earlier checks settle', 'is settled by that check’s own choices'],
+    ['the list', 'under the line "How each criterion fails:", one short list item per criterion'],
+    ['the item', 'starts with its id and gives the change that would make its Then false'],
+    ['an unwritten test', 'For a test not yet written, the item says where it goes'],
+    ['the text unchanged', 'The criterion’s own text is not changed'],
+    ['no line for the build', 'the check of whether a criterion can be met adds no line'],
+  ])('AC3: the spec-writer paragraph has %s', (_name, clause) => {
+    expect(writerParagraph()).toContain(clause)
+  })
+
+  it.each([
+    [
+      'the finding and destination',
+      'fails the could-fail check is an `uncheckable` finding with destination blocker',
+    ],
+    [
+      'the evidence',
+      'the criterion’s id and, as path:line, the place in the code that shows the failure',
+    ],
+    [
+      'the text',
+      'names the change nothing would catch, or says why no change breaks the Then, or why no correct build can meet it',
+    ],
+    [
+      'the choices',
+      'rewrite the criterion so that it passes the check, make it an owner check where a change could break the Then but no run can see it, or drop it',
+    ],
+    ['one report per problem', 'is reported once, under that check and with that check’s choices'],
+  ])('AC4: the review: mode has %s', (_name, clause) => {
+    expect(reviewSentences()).toContain(clause)
   })
 })
 
