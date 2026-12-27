@@ -1,5 +1,11 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, type APIRequestContext, type Locator, type Page } from '@playwright/test'
+import {
+  expect,
+  request as playwrightRequest,
+  type APIRequestContext,
+  type Locator,
+  type Page,
+} from '@playwright/test'
 import { published, type HostedRuntime, type Runtime } from './stack-support.js'
 
 export function runtime(): Runtime {
@@ -121,4 +127,67 @@ export async function approvedTask(
   ).json()) as { id: string }
   expect((await request.post(appUrl(`/api/specs/${spec.id}/approve`))).ok()).toBe(true)
   return task.key
+}
+
+/** A session of a hosted account, for what a journey sets up beside the page. */
+export async function hostedSession(account: {
+  email: string
+  password: string
+}): Promise<APIRequestContext> {
+  const { baseURL } = runtime().hosted
+  const api = await playwrightRequest.newContext({
+    baseURL,
+    extraHTTPHeaders: { origin: baseURL },
+  })
+  const { email, password } = account
+  expect((await api.post('/api/auth/sign-in', { data: { email, password } })).ok()).toBe(true)
+  return api
+}
+
+/** A queued delivery run started by the session's user. */
+export async function queuedDelivery(
+  api: APIRequestContext,
+  key: string,
+  title: string,
+): Promise<{ id: string; key: string }> {
+  const created = await api.post(`/api/projects/${key}/tasks`, { data: { title } })
+  const task = (await created.json()) as { id: string; key: string }
+  const saved = await api.post(`/api/tasks/${task.id}/specs`, { data: { body_md: SPEC } })
+  const spec = (await saved.json()) as { id: string }
+  expect((await api.post(`/api/specs/${spec.id}/approve`)).ok()).toBe(true)
+  return task
+}
+
+/** What a runner holding `key` sends, on a route of its own. */
+export async function asRunner(key: string, path: 'heartbeat' | 'claim'): Promise<unknown> {
+  const api = await playwrightRequest.newContext({ baseURL: runtime().hosted.baseURL })
+  const data =
+    path === 'heartbeat'
+      ? { runner_id: 'journey', run_ids: [] }
+      : { runner_id: 'journey', wait_ms: 0 }
+  const answer = await api.post(`/api/runner/${path}`, {
+    headers: { authorization: `Bearer ${key}` },
+    data,
+  })
+  expect(answer.ok()).toBe(true)
+  const body = (await answer.json()) as unknown
+  await api.dispose()
+  return body
+}
+
+export async function signInByKeyboard(
+  page: Page,
+  account: { email: string; password: string },
+): Promise<void> {
+  await page.goto(`${runtime().hosted.baseURL}/`)
+  await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeVisible()
+  for (const [label, text] of [
+    ['Email', account.email],
+    ['Password', account.password],
+  ] as const) {
+    await tabTo(page, page.getByLabel(label, { exact: true }))
+    await page.keyboard.type(text)
+  }
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('heading', { level: 1, name: 'Projects' })).toBeVisible()
 }
