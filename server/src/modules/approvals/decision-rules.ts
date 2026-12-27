@@ -12,6 +12,7 @@ export const DECISIONS = [
   'mark_done',
   'proposal',
   'pull_request',
+  'mockup',
 ] as const
 export type Decision = (typeof DECISIONS)[number]
 
@@ -23,6 +24,7 @@ export const DECISION_MODES = {
   mark_done: ['check'],
   proposal: ['advise'],
   pull_request: ['code_review'],
+  mockup: ['advise'],
 } as const satisfies Record<Decision, readonly string[]>
 
 export type DecisionMode = (typeof DECISION_MODES)[Decision][number]
@@ -58,6 +60,10 @@ export interface DecisionFacts {
   openProposals: readonly string[]
   /** Whether the task's latest delivery run has a pull request. */
   hasPullRequest: boolean
+  /** The ids of the project's mockups a helper may advise on: open or kept, latest round succeeded. */
+  offeredMockups?: readonly string[]
+  /** The newest succeeded kits run with suggestions, which a helper may advise on; else null. */
+  kitsRun?: string | null
 }
 
 /** Whether the stopped run is one the owner can recommend an action for. */
@@ -82,6 +88,8 @@ export function offered(decision: Decision, facts: DecisionFacts): boolean {
       return facts.openProposals.length > 0
     case 'pull_request':
       return facts.taskState === 'review' && facts.hasPullRequest
+    case 'mockup':
+      return (facts.offeredMockups ?? []).length > 0 || (facts.kitsRun ?? null) !== null
   }
 }
 
@@ -151,6 +159,17 @@ export function ideaFacts(openIdeas: readonly string[]): SubjectFacts {
   }
 }
 
+/**
+ * The facts of a mockup, which has no task: the project's offered mockups and its newest kits run,
+ * so the `mockup` decision stands while its mockup or kits run is offered.
+ */
+export function mockupFacts(
+  offeredMockups: readonly string[],
+  kitsRun: string | null,
+): SubjectFacts {
+  return { ...ideaFacts([]), offeredMockups, kitsRun }
+}
+
 /** The subject the facts give a decision now. */
 export function subjectOf(
   decision: CardDecision,
@@ -158,6 +177,8 @@ export function subjectOf(
   proposalId?: string,
 ): Subject {
   if (decision === 'proposal') return { proposal_id: proposalId ?? '' }
+  // A mockup's subject is made where its target is known: `{ mockup_id }` or `{ kits_run }`.
+  if (decision === 'mockup') return { mockup_id: proposalId ?? '' }
   if (decision === 'pull_request') return { pr_run_id: facts.latestDeliveryRunId ?? '' }
   if (decision === 'spec_review') return { spec_version: facts.latestSpecVersion ?? 0 }
   if (decision === 'stopped_run')
@@ -181,6 +202,10 @@ export function stands(decision: CardDecision, subject: Subject, facts: SubjectF
   // A proposal's help stands while that proposal is open.
   if (decision === 'proposal')
     return 'proposal_id' in subject && facts.openProposals.includes(subject.proposal_id)
+  if (decision === 'mockup')
+    return 'mockup_id' in subject
+      ? (facts.offeredMockups ?? []).includes(subject.mockup_id)
+      : 'kits_run' in subject && (facts.kitsRun ?? null) === subject.kits_run
   const now = subjectOf(decision, facts)
   return JSON.stringify(sorted(subject)) === JSON.stringify(sorted(now))
 }
