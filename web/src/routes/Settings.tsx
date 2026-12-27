@@ -3,16 +3,18 @@ import { Link, useParams } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Field, Input, Notice, Radio, RadioGroup } from '@zellige/react'
 import { api, ApiError } from '../api'
+import { useAnnouncer } from '../announce'
 import { useMe } from '../auth/AuthGate'
 import { InvitationSection } from '../auth/InvitationForm'
 import { MembersList } from '../auth/MembersList'
+import { RemoveMemberDialog } from '../auth/RemoveMemberDialog'
 import { invalidField } from '../errors'
 import { commandProblem } from '../projectProblems'
 import { Loaded } from '../Loaded'
 import { usePage } from '../page'
 import { ProjectRuns } from './ProjectRuns'
 import { testCommandsKey } from '../stream'
-import type { BatchSuggest, TestCommand } from '../types'
+import type { BatchSuggest, Member, TestCommand } from '../types'
 
 const NAME_PROBLEM = 'Use 1 to 40 characters that no other test command of this project uses.'
 const COMMAND_PROBLEM = 'Enter a command of up to 500 characters that runs in that repository.'
@@ -68,6 +70,17 @@ export function Settings() {
   )
 }
 
+/** What the status line says once a member is removed. */
+function removedMessage(email: string, failed: number): string {
+  const runs =
+    failed === 0
+      ? 'No unfinished runs failed.'
+      : failed === 1
+        ? '1 unfinished run failed.'
+        : `${failed} unfinished runs failed.`
+  return `${email} was removed. ${runs}`
+}
+
 /** Members and per-user costs: shown only on a hosted board, where there are users. */
 function Hosted({ projectKey }: { projectKey: string }) {
   const me = useMe()
@@ -100,17 +113,32 @@ function Hosted({ projectKey }: { projectKey: string }) {
             : 'The member could not be added. Try again.',
       ),
   })
+  const { message, announce } = useAnnouncer()
+  const [removing, setRemoving] = useState<Member>()
+  const list = useRef<HTMLUListElement>(null)
+  const removed = useRef(false)
+  // Once the dialog is gone: until then focus stays inside it.
+  useEffect(() => {
+    if (removing === undefined && removed.current) {
+      removed.current = false
+      list.current?.focus()
+    }
+  }, [removing])
   const remove = useMutation({
-    mutationFn: (userId: string) => api.removeMember(projectKey, userId),
-    onSuccess: async () => {
+    mutationFn: ({ member }: { member: Member; count: number }) =>
+      api.removeMember(projectKey, member.user_id),
+    onSuccess: async (_none, { member, count }) => {
       setError(undefined)
       await changed()
+      removed.current = true
+      setRemoving(undefined)
+      announce(removedMessage(member.email, count))
     },
-    onError: () => setError('The member could not be removed. Try again.'),
   })
   if (!hosted) return null
   return (
     <>
+      <Notice className="announce">{message}</Notice>
       <Loaded query={members} failure="The members could not be loaded.">
         {(list) => (
           <MembersList
@@ -118,12 +146,26 @@ function Hosted({ projectKey }: { projectKey: string }) {
             isOwner={list.some((m) => m.user_id === me?.user.id && m.role === 'owner')}
             error={error}
             onAdd={(email) => add.mutate(email)}
-            onRemove={(member) => remove.mutate(member.user_id)}
+            listRef={list}
+            onRemove={(member) => {
+              remove.reset()
+              setRemoving(member)
+            }}
           >
             <InvitationSection projectKey={projectKey} />
           </MembersList>
         )}
       </Loaded>
+      {removing === undefined ? null : (
+        <RemoveMemberDialog
+          projectKey={projectKey}
+          member={removing}
+          busy={remove.isPending}
+          failed={remove.isError}
+          onCancel={() => setRemoving(undefined)}
+          onConfirm={(count) => remove.mutate({ member: removing, count })}
+        />
+      )}
       <Loaded query={costs} failure="The costs could not be loaded.">
         {(list) => (
           <>
