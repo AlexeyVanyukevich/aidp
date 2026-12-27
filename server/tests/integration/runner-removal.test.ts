@@ -214,6 +214,100 @@ describe('removing a runner (AC22)', () => {
   })
 })
 
+describe('removing a runner that carries a mockup run', () => {
+  it('fails the run, refuses its token and tells the Mockups page', async () => {
+    const w = await world()
+    const project = await db().selectFrom('projects').select('id').executeTakeFirstOrThrow()
+    const mockup = await db()
+      .insertInto('runs')
+      .values({
+        task_id: null,
+        project_id: project.id,
+        kind: 'mockup',
+        mockup_request: 'kits',
+        number: 1,
+        status: 'running',
+        started_by: w.a.id,
+        runner_id: w.l.id,
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow()
+    const issued = await app.inject({
+      method: 'POST',
+      url: `/api/runner/mockups/${mockup.id}/tokens`,
+      headers: w.l.auth,
+    })
+    const headers = { authorization: `Bearer ${issued.json().token}` }
+    const told: string[] = []
+    const stop = app.bus.subscribe((message) => {
+      if (message.topic === 'mockups.updated') told.push(message.key)
+    })
+
+    await remove(w.cookie, w.l.id)
+    // Notices arrive on the listening connection, after the answer.
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    stop()
+
+    expect(await run(mockup.id)).toMatchObject({ status: 'failed', failure_reason: SENTENCE })
+    const events = await app.inject({
+      method: 'POST',
+      url: '/api/runner/events',
+      headers,
+      payload: { events: [] },
+    })
+    expect(events.statusCode).toBe(401)
+    expect(told).toEqual(['PAY'])
+  })
+})
+
+describe('removing a runner that carries a mockup help', () => {
+  it('tells the Mockups page', async () => {
+    const w = await world()
+    const project = await db().selectFrom('projects').select('id').executeTakeFirstOrThrow()
+    const helpRun = await db()
+      .insertInto('runs')
+      .values({
+        task_id: null,
+        project_id: project.id,
+        kind: 'help',
+        number: 7,
+        status: 'running',
+        started_by: w.a.id,
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow()
+    await db()
+      .insertInto('helps')
+      .values({
+        run_id: helpRun.id,
+        approval_id: null,
+        decision: 'mockup',
+        subject: JSON.stringify({ kits_run: helpRun.id }),
+        question_index: null,
+        mode: 'advise',
+        status: 'running',
+        result: null,
+        reason: null,
+        phase_id: null,
+        runner_id: w.l.id,
+        started_at: null,
+        ended_at: null,
+        last_heartbeat_at: null,
+      })
+      .execute()
+    const told: string[] = []
+    const stop = app.bus.subscribe((message) => {
+      if (message.topic === 'mockups.updated') told.push(message.key)
+    })
+
+    await remove(w.cookie, w.l.id)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    stop()
+
+    expect(told).toContain('PAY')
+  })
+})
+
 describe('a removed runner’s tokens (AC23)', () => {
   it('are refused on events and on /mcp', async () => {
     const w = await world()

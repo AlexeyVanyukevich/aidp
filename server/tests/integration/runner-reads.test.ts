@@ -2,7 +2,6 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
 import {
-  addMember,
   buildTestApp,
   closeTestDb,
   createProject,
@@ -254,8 +253,22 @@ describe('a hosted claim’s answers (AC14)', () => {
       })
       .execute()
     bodies.push(await post('ideas/claim'))
+    await db()
+      .insertInto('runs')
+      .values({
+        task_id: null,
+        project_id: w.p,
+        kind: 'mockup',
+        mockup_request: 'kits',
+        number: 1,
+        status: 'queued',
+        queued_at: new Date(),
+        started_by: w.a.id,
+      })
+      .execute()
+    bodies.push(await post('mockups/claim'))
 
-    const [start, resume, cleanup, help, ideas] = bodies.map((response) => response.json())
+    const [start, resume, cleanup, help, ideas, mockups] = bodies.map((response) => response.json())
     expect(start.work.kind).toBe('start')
     expect(resume.work.kind).toBe('resume')
     expect(cleanup.work.kind).toBe('cleanup')
@@ -269,8 +282,10 @@ describe('a hosted claim’s answers (AC14)', () => {
       ...help.help.decision_work.links,
       ideas.ideas.project,
       ...ideas.ideas.links,
+      mockups.mockup.project,
+      ...mockups.mockup.links,
     ].map((source) => source.repo_path)
-    expect(paths).toEqual(Array(9).fill(null))
+    expect(paths).toEqual(Array(11).fill(null))
     for (const { body } of bodies)
       for (const secret of [
         JSON.stringify(SERVER_HOME).slice(1, -1),

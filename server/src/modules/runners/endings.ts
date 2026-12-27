@@ -1,6 +1,11 @@
 import { sql, type Kysely, type Transaction } from 'kysely'
 import type { Database } from '../../db/schema.js'
-import { publish, publishIdeasUpdated, publishSlotChange } from '../../shared/bus.js'
+import {
+  publish,
+  publishIdeasUpdated,
+  publishMockupsUpdated,
+  publishSlotChange,
+} from '../../shared/bus.js'
 import type { FailureCause, HelpStatus, RunKind, RunStatus } from '../../shared/vocabulary.js'
 import { endHelpRun } from '../approvals/help.service.js'
 import { endRunWithFailure, plainFailure } from '../runs/run-failure.repository.js'
@@ -36,6 +41,7 @@ interface EndingHelp {
   phase_id: string | null
   task_id: string | null
   project_id: string | null
+  decision: string
 }
 
 interface Ending {
@@ -86,6 +92,7 @@ async function endingWork(db: Kysely<Database>, removal: Removal): Promise<Endin
       'helps.id',
       'helps.run_id',
       'helps.phase_id',
+      'helps.decision',
       'runs.task_id',
       project.as('project_id'),
     ])
@@ -253,7 +260,9 @@ async function moveCard(trx: Transaction<Database>, run: EndingRun): Promise<voi
 async function announce(trx: Transaction<Database>, { runs, helps }: Ending): Promise<void> {
   for (const run of runs) {
     if (run.task_id === null) {
-      if (run.project_id !== null) await publishIdeasUpdated(trx, run.project_id)
+      if (run.project_id === null) continue
+      if (run.kind === 'mockup') await publishMockupsUpdated(trx, run.project_id)
+      else await publishIdeasUpdated(trx, run.project_id)
       continue
     }
     await publish(trx, { topic: 'task.updated', taskId: run.task_id })
@@ -262,6 +271,8 @@ async function announce(trx: Transaction<Database>, { runs, helps }: Ending): Pr
   }
   for (const help of helps) {
     if (help.task_id !== null) await publish(trx, { topic: 'help.updated', taskId: help.task_id })
-    else if (help.project_id !== null) await publishIdeasUpdated(trx, help.project_id)
+    else if (help.project_id === null) continue
+    else if (help.decision === 'mockup') await publishMockupsUpdated(trx, help.project_id)
+    else await publishIdeasUpdated(trx, help.project_id)
   }
 }
