@@ -197,9 +197,10 @@ export const SCRIPT = {
     },
     'Settings screen': { mockup: [[SAVE_THREE], [{ sleep: 1_500 }, SAVE_TWO]] },
     'Silent screen': { mockup: [[{ sleep: 1_500 }], [SAVE_TWO]] },
-    'Filed screen': { mockup: [[SAVE_THREE]] },
+    // A real session goes on for a while after its save: the page must wait for the run's end.
+    'Filed screen': { mockup: [[SAVE_THREE, { sleep: 3_000 }]] },
     'Helped screen': {
-      mockup: [[SAVE_TWO]],
+      mockup: [[SAVE_TWO, { sleep: 3_000 }]],
       helper: [
         SUGGEST({
           variant: 'file',
