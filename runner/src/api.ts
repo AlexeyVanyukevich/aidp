@@ -1,4 +1,5 @@
 import type {
+  Claimed,
   HelpWork,
   IdeasWork,
   MockupWork,
@@ -78,9 +79,13 @@ export class BoardApi {
   }
 
   /** `kinds` limits the claim to those run kinds; absent, the board offers `spec` and `delivery`. */
-  async claim(runnerId: string, waitMs: number, kinds?: readonly RunKind[]): Promise<Work | null> {
+  async claim(
+    runnerId: string,
+    waitMs: number,
+    kinds?: readonly RunKind[],
+  ): Promise<Claimed<Work> | null> {
     return (
-      await this.call<{ work: Work | null }>(
+      await this.call<{ work: Claimed<Work> | null }>(
         'POST',
         '/api/runner/claim',
         this.runnerKey,
@@ -98,9 +103,9 @@ export class BoardApi {
     })
   }
 
-  async claimHelp(runnerId: string, waitMs: number): Promise<HelpWork | null> {
+  async claimHelp(runnerId: string, waitMs: number): Promise<Claimed<HelpWork> | null> {
     return (
-      await this.call<{ help: HelpWork | null }>(
+      await this.call<{ help: Claimed<HelpWork> | null }>(
         'POST',
         '/api/runner/helps/claim',
         this.runnerKey,
@@ -150,9 +155,9 @@ export class BoardApi {
   }
 
   /** Takes the oldest queued ideas run: its own lane, never the main claim. */
-  async claimIdeas(runnerId: string, waitMs: number): Promise<IdeasWork | null> {
+  async claimIdeas(runnerId: string, waitMs: number): Promise<Claimed<IdeasWork> | null> {
     return (
-      await this.call<{ ideas: IdeasWork | null }>(
+      await this.call<{ ideas: Claimed<IdeasWork> | null }>(
         'POST',
         '/api/runner/ideas/claim',
         this.runnerKey,
@@ -260,7 +265,7 @@ export class BoardApi {
   }
 
   getRun(runId: string): Promise<RunView> {
-    return this.call<RunView>('GET', `/api/runs/${runId}`, undefined)
+    return this.call<RunView>('GET', `/api/runner/runs/${runId}`, this.runnerKey)
   }
 
   /**
@@ -272,7 +277,11 @@ export class BoardApi {
     do {
       const query: string = after === null ? '' : `&after=${encodeURIComponent(after)}`
       const page: { events: Pick<RunnerEvent, 'type' | 'phase_id'>[]; next: string | null } =
-        await this.call('GET', `/api/runs/${runId}/events?limit=1000${query}`, undefined)
+        await this.call(
+          'GET',
+          `/api/runner/runs/${runId}/events?limit=1000${query}`,
+          this.runnerKey,
+        )
       if (page.events.some((e) => e.phase_id === phaseId && e.type === 'message')) return true
       after = page.next
     } while (after !== null)

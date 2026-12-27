@@ -329,6 +329,16 @@ export type Work =
 
 export type StartWork = Extract<Work, { kind: 'start' }>
 
+/**
+ * A claim as the board sends it: a hosted board names no path of its own machine, so every
+ * `repo_path` may be null until `own-clone.ts` fills it.
+ */
+export type Claimed<T> = T extends (infer U)[]
+  ? Claimed<U>[]
+  : T extends object
+    ? { [K in keyof T]: K extends 'repo_path' ? string | null : Claimed<T[K]> }
+    : T
+
 export interface PlanData {
   summary: string
   confidence: 'high' | 'medium' | 'low'
