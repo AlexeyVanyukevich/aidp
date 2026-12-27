@@ -30,6 +30,15 @@ describe('loadConfig', () => {
     })
   })
 
+  it.each(['http://127.0.0.1:4100', 'https://board.example.com', 'https://board.example.com:8443'])(
+    'AC15: keeps the server’s home whatever BOARD_URL %s says',
+    (url) => {
+      const env = { ...BASE, BOARD_URL: url }
+      expect(loadConfig(env).home).toBe(boardHome({}, homedir()))
+      expect(loadConfig({ ...env, BOARD_HOME: '/set' }).home).toBe('/set')
+    },
+  )
+
   it('takes a 32-byte SECRETS_KEY, and starts without one', () => {
     const key = Buffer.alloc(32, 7)
     expect(loadConfig({ ...BASE, SECRETS_KEY: key.toString('base64') }).secretsKey).toEqual(key)
