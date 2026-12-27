@@ -27,6 +27,10 @@ async function press(page: Page, target: Locator) {
   await page.keyboard.press('Enter')
 }
 
+/** A message in a status region, so that it is announced and not merely shown. */
+const announced = (page: Page, message: string) =>
+  page.getByRole('status').filter({ hasText: message })
+
 /** Adds a runner by keyboard and answers the key the panel shows. */
 async function addRunner(page: Page, name: string): Promise<string> {
   await tabTo(page, page.getByRole('textbox', { name: 'Name' }))
@@ -58,10 +62,10 @@ test('a hosted user adds, copies, edits and removes a runner by keyboard', async
   await expectAccessible(page)
 
   const key = await addRunner(page, 'laptop')
-  await expect(page.getByText('laptop was added. Its key is shown once.')).toBeVisible()
+  await expect(announced(page, 'laptop was added. Its key is shown once.')).toBeVisible()
   await expectAccessible(page)
   await press(page, button(page, 'Copy'))
-  await expect(page.getByText('The two lines are copied.')).toBeVisible()
+  await expect(announced(page, 'The two lines are copied.')).toBeVisible()
   const copied = await page.evaluate(() => navigator.clipboard.readText())
   expect(copied.replaceAll('\r\n', '\n')).toBe(`BOARD_URL=${baseURL}\nRUNNER_KEY=${key}`)
   await press(page, button(page, 'Done'))
@@ -94,7 +98,7 @@ test('a hosted user adds, copies, edits and removes a runner by keyboard', async
   })
   await press(page, button(page, 'Copy'))
   const refused = 'The lines could not be copied. Select them and copy them by hand.'
-  await expect(page.getByRole('status').filter({ hasText: refused })).toBeVisible()
+  await expect(announced(page, refused)).toBeVisible()
   await expect(page.getByText(/RUNNER_KEY=/)).toBeVisible()
   await expectAccessible(page)
   await press(page, button(page, 'Done'))
@@ -147,7 +151,7 @@ test('a hosted user adds, copies, edits and removes a runner by keyboard', async
   await expect(dialog).toHaveCount(0)
   await expect(button(page, 'Edit laptop')).toHaveCount(0)
   await expect(list(page)).toBeFocused()
-  await expect(page.getByText('laptop was removed.')).toBeVisible()
+  await expect(announced(page, 'laptop was removed.')).toBeVisible()
   await expectAccessible(page)
 })
 
