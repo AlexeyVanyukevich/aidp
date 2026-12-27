@@ -217,9 +217,9 @@ export class BoardApi {
   }
 
   /** Takes the oldest queued mockup run: its own lane, never the main claim. */
-  async claimMockups(runnerId: string, waitMs: number): Promise<MockupWork | null> {
+  async claimMockups(runnerId: string, waitMs: number): Promise<Claimed<MockupWork> | null> {
     return (
-      await this.call<{ mockup: MockupWork | null }>(
+      await this.call<{ mockup: Claimed<MockupWork> | null }>(
         'POST',
         '/api/runner/mockups/claim',
         this.runnerKey,

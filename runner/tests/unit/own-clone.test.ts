@@ -1,7 +1,12 @@
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import type { Claimed, HelpWork, IdeasWork, Work } from '../../src/contract.js'
-import { helpWithOwnClones, ideasWithOwnClones, withOwnClones } from '../../src/own-clone.js'
+import type { Claimed, HelpWork, IdeasWork, MockupWork, Work } from '../../src/contract.js'
+import {
+  helpWithOwnClones,
+  ideasWithOwnClones,
+  mockupWithOwnClones,
+  withOwnClones,
+} from '../../src/own-clone.js'
 
 const HOME = join('home', 'boards', 'board.example.com')
 const clone = (key: string) => ({ repo_path: join(HOME, 'repos', key), repo_kept: true })
@@ -54,6 +59,17 @@ describe('the runner’s own clones (AC13)', () => {
       links: [link],
     } as unknown as Claimed<IdeasWork>
     expect(ideasWithOwnClones(ideas, HOME)).toMatchObject({
+      project: clone('PAY'),
+      links: [clone('LIB')],
+    })
+  })
+
+  it('fills a mockup run’s project and links', () => {
+    const mockup = {
+      project: { key: 'PAY', repo_path: null },
+      links: [link],
+    } as unknown as Claimed<MockupWork>
+    expect(mockupWithOwnClones(mockup, HOME)).toMatchObject({
       project: clone('PAY'),
       links: [clone('LIB')],
     })
