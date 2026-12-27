@@ -252,6 +252,8 @@ const RETURNS: Record<HandoffInput['phase'], string> = {
 export function pullRequestBody(input: {
   /** A managed project's body names neither the key, the run nor the spec version. */
   managed?: boolean
+  /** The branch carries a suffix because origin already held the usual name. */
+  renamed?: boolean
   taskKey: string
   run: number
   specVersion: number
@@ -263,7 +265,11 @@ export function pullRequestBody(input: {
     input.managed === true
       ? ''
       : `${input.taskKey}, run ${input.run}, spec v${input.specVersion}.\n\n`
-  return `${head}${input.tested}${input.cuts}## Verify report\n\n${input.report}\n`
+  const taken =
+    input.renamed === true
+      ? 'This branch has this name because the usual one was already taken on origin.\n\n'
+      : ''
+  return `${head}${taken}${input.tested}${input.cuts}## Verify report\n\n${input.report}\n`
 }
 
 /** The text of the `<managed_project>` element: what a run on a managed project keeps out of the repository. */
