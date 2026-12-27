@@ -606,6 +606,8 @@ export async function allowFiles(
   taskId: string,
   files: string[],
   now: Date,
+  /** Whether the server can look in the run's worktree: a hosted board's is on its runner. */
+  readsWorktree = true,
 ): Promise<void> {
   await db.transaction().execute(async (trx) => {
     const task = await trx
@@ -635,7 +637,7 @@ export async function allowFiles(
       throw new ConflictError('Files can be allowed only while the run is blocked at tests')
 
     const entries = [...new Set(files.map((file) => file.trim()))]
-    const directories = directoriesAmong(run.worktree_path, entries)
+    const directories = directoriesAmong(readsWorktree ? run.worktree_path : null, entries)
     for (const path of entries) {
       const reason =
         path.length > ALLOW_PATH_LIMIT
