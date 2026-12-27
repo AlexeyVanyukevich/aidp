@@ -14,6 +14,7 @@ import { registerApprovals } from './modules/approvals/approval.routes.js'
 import { registerCosts } from './modules/costs/cost.routes.js'
 import { createLookup, type Lookup } from './modules/lookup/lookup.js'
 import { registerIdeas } from './modules/ideas/idea.routes.js'
+import { registerMockups } from './modules/mockups/mockup.routes.js'
 import { registerProposals } from './modules/proposals/proposal.routes.js'
 import { registerMcp } from './modules/mcp/mcp.routes.js'
 import { registerProjects } from './modules/projects/project.routes.js'
@@ -197,6 +198,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   registerApprovals(app)
   registerProposals(app)
   registerIdeas(app)
+  registerMockups(app)
   registerStream(app)
 
   await registerSpa(app)

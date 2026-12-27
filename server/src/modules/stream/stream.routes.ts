@@ -12,6 +12,7 @@ const FORWARDED = new Set([
   'help.updated',
   'project.updated',
   'ideas.updated',
+  'mockups.updated',
   'resync',
 ])
 

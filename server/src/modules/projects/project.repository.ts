@@ -360,7 +360,10 @@ export class ProjectRepository {
       .where('runs.project_id', '=', project.id)
       .where((eb) =>
         eb.or([
-          eb.and([eb('runs.kind', '=', 'ideas'), eb('runs.status', 'in', ['queued', 'running'])]),
+          eb.and([
+            eb('runs.kind', 'in', ['ideas', 'mockup']),
+            eb('runs.status', 'in', ['queued', 'running']),
+          ]),
           eb.and([
             eb('runs.kind', '=', 'help'),
             eb.exists(
@@ -376,6 +379,7 @@ export class ProjectRepository {
       .orderBy('runs.number')
       .executeTakeFirst()
     if (ideas === undefined) return undefined
+    if (ideas.kind === 'mockup') return `Mockup run ${ideas.number} of ${project.key}`
     return ideas.kind === 'ideas'
       ? `Ideas run ${ideas.number} of ${project.key}`
       : `A help of ${project.key}`
