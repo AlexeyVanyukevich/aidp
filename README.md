@@ -248,9 +248,27 @@ What this stack does and does not do:
 - A project is made from its GitHub repository only: the board keeps the clone under
   `BOARD_HOME`. The container holds no git credential, so a private repository fails with
   `clone_failed`, and no other way exists yet. A path on the server is refused.
-- The stack has no runner, so no task is carried out on it yet. The proxy answers 404 for
-  `/api/runner/` and `/mcp`.
+- The stack runs no agent itself: each user's tasks are carried by that user's own machine,
+  registered as a runner (below). Until one is connected, a queued task waits and its card says so.
 - Failed sign-ins and failed provider callbacks are limited to 10 per address in 15 minutes.
+
+### Your machine as a hosted board's runner
+
+A runner carries the runs you started, from Spec to pull request, with your machine's Claude Code
+login and git credentials. It needs what a local install needs: Node, git, Claude Code, and the
+programs your projects' commands run.
+
+1. On the hosted board, open the Runners page and add a runner: give it a name and the projects it
+   serves. A runner runs the setup and test commands of those projects on your machine, and any
+   member of a project can change them, so register a runner only for projects whose members you
+   trust.
+2. Use a checkout of this repository that serves no local install. Copy `.env.example` to `.env` and
+   set the two lines the page shows once, `BOARD_URL` (the board's https address) and `RUNNER_KEY`.
+3. Run `./run runner`, or `./run runner --bg` to leave it in the background; `./run stop` stops it.
+   No database, server, web app or Docker is started.
+
+It keeps its own clones, runs and worktrees under `~/.aidp/boards/<host>` (`BOARD_HOME` overrides
+it). Removing the runner on the Runners page stops its key at once and fails its unfinished runs.
 
 **Backup.** Two named volumes hold state: `db-data` (the database) and `board-home` (the kept
 clones, at `BOARD_HOME`). Dump the database with
