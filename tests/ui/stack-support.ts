@@ -199,6 +199,9 @@ export const SCRIPT = {
     'Silent screen': { mockup: [[{ sleep: 1_500 }], [SAVE_TWO]] },
     // A real session goes on for a while after its save: the page must wait for the run's end.
     'Filed screen': { mockup: [[SAVE_THREE, { sleep: 3_000 }]] },
+    // The keyboard journey's two mockups: one that draws, one whose first round saves nothing.
+    'Keyboard screen': { mockup: [[SAVE_THREE], [{ sleep: 1_500 }, SAVE_TWO]] },
+    'Keyboard silent': { mockup: [[{ sleep: 1_500 }], [SAVE_TWO]] },
     'Helped screen': {
       mockup: [[SAVE_TWO, { sleep: 3_000 }]],
       helper: [
