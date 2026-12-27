@@ -42,6 +42,16 @@ async function addRunner(page: Page, name: string): Promise<string> {
   return /RUNNER_KEY=(\S+)/.exec(lines)![1]!
 }
 
+/** The key panel's lines: both variables of the `.env`, then the command. */
+async function expectKeyLines(page: Page, boardUrl: string, key: string) {
+  const lines = await page.getByText(/RUNNER_KEY=/).innerText()
+  expect(lines.trim().split(/\r?\n/)).toEqual([
+    `BOARD_URL=${boardUrl}`,
+    `RUNNER_KEY=${key}`,
+    './run runner',
+  ])
+}
+
 test('a hosted user adds, copies, edits and removes a runner by keyboard', async ({
   page,
   context,
@@ -63,6 +73,7 @@ test('a hosted user adds, copies, edits and removes a runner by keyboard', async
 
   const key = await addRunner(page, 'laptop')
   await expect(announced(page, 'laptop was added. Its key is shown once.')).toBeVisible()
+  await expectKeyLines(page, baseURL, key)
   await expectAccessible(page)
   await press(page, button(page, 'Copy'))
   await expect(announced(page, 'The two lines are copied.')).toBeVisible()
@@ -92,14 +103,14 @@ test('a hosted user adds, copies, edits and removes a runner by keyboard', async
 
   // A clipboard that refuses, on a second runner.
   await page.reload()
-  await addRunner(page, 'desktop')
+  const desktopKey = await addRunner(page, 'desktop')
   await page.evaluate(() => {
     navigator.clipboard.writeText = () => Promise.reject(new Error('refused'))
   })
   await press(page, button(page, 'Copy'))
   const refused = 'The lines could not be copied. Select them and copy them by hand.'
   await expect(announced(page, refused)).toBeVisible()
-  await expect(page.getByText(/RUNNER_KEY=/)).toBeVisible()
+  await expectKeyLines(page, baseURL, desktopKey)
   await expectAccessible(page)
   await press(page, button(page, 'Done'))
 
