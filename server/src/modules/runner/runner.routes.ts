@@ -236,9 +236,12 @@ export function registerRunner(instance: FastifyInstance): void {
     '/api/runner/mockups/claim',
     { preValidation: runnerKey, schema: { body: ClaimBody } },
     async (request) => ({
-      mockup: await mockups.claim(
-        request.body.runner_id,
-        request.body.wait_ms ?? app.config.claimWaitMs,
+      mockup: forRunner(
+        await mockups.claim(
+          identity(request, request.body.runner_id),
+          request.body.wait_ms ?? app.config.claimWaitMs,
+          hosted,
+        ),
       ),
     }),
   )
@@ -246,25 +249,32 @@ export function registerRunner(instance: FastifyInstance): void {
   app.post(
     '/api/runner/mockups/ended',
     { preValidation: runnerKey, schema: { body: HelpEndedBody } },
-    async (request) => ({ ended: await mockups.ended(request.body.run_ids) }),
+    async (request) => ({
+      ended: await mockups.ended(request.body.run_ids, holder(request)),
+    }),
   )
 
   app.post(
     '/api/runner/mockups/heartbeat',
     { preValidation: runnerKey, schema: { body: HeartbeatBody } },
-    async (request) => mockups.heartbeat(request.body.runner_id, request.body.run_ids),
+    async (request) =>
+      mockups.heartbeat(identity(request, request.body.runner_id), request.body.run_ids),
   )
 
   app.post(
     '/api/runner/mockups/:id/tokens',
     { preValidation: runnerKey, schema: { params: RunParams } },
-    async (request) => mockups.issueToken(request.params.id),
+    async (request) => {
+      await holdsRun(request, request.params.id)
+      return mockups.issueToken(request.params.id)
+    },
   )
 
   app.post(
     '/api/runner/mockups/:id/fail',
     { preValidation: runnerKey, schema: { params: RunParams, body: HelpFailBody } },
     async (request, reply) => {
+      await holdsRun(request, request.params.id)
       await mockups.fail(request.params.id, request.body.reason)
       reply.status(204)
     },
@@ -274,7 +284,8 @@ export function registerRunner(instance: FastifyInstance): void {
     '/api/runner/mockups/:id/release',
     { preValidation: runnerKey, schema: { params: RunParams, body: HelpReleaseBody } },
     async (request, reply) => {
-      await mockups.release(request.params.id, request.body.runner_id)
+      await holdsRun(request, request.params.id)
+      await mockups.release(request.params.id, identity(request, request.body.runner_id))
       reply.status(204)
     },
   )

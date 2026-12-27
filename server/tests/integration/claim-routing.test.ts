@@ -56,7 +56,8 @@ async function task(projectId: string, state: 'spec_draft' | 'ready' | 'running'
 async function insertRun(values: {
   task_id?: string | null
   project_id?: string
-  kind: 'spec' | 'delivery' | 'title' | 'help' | 'ideas'
+  kind: 'spec' | 'delivery' | 'title' | 'help' | 'ideas' | 'mockup'
+  mockup_request?: 'kits'
   started_by: string | null
   status?: 'queued' | 'running' | 'paused' | 'cancelled' | 'failed'
   runner_id?: string | null
@@ -133,6 +134,14 @@ async function ownCheckoutHelp(projectId: string, startedBy: string) {
 const ideasRun = (projectId: string, startedBy: string) =>
   insertRun({ project_id: projectId, kind: 'ideas', started_by: startedBy })
 
+const mockupRun = (projectId: string, startedBy: string) =>
+  insertRun({
+    project_id: projectId,
+    kind: 'mockup',
+    mockup_request: 'kits',
+    started_by: startedBy,
+  })
+
 const ZERO = '00000000-0000-4000-8000-000000000000'
 
 const post = (runner: Runner, url: string, payload?: object) =>
@@ -147,6 +156,7 @@ const LANES = {
   run: { url: '/claim', key: 'work' },
   help: { url: '/helps/claim', key: 'help' },
   ideas: { url: '/ideas/claim', key: 'ideas' },
+  mockup: { url: '/mockups/claim', key: 'mockup' },
 } as const
 
 async function claim(runner: Runner, lane: keyof typeof LANES, waitMs = 0) {
@@ -225,6 +235,66 @@ describe('work no runner holds (AC7)', () => {
       expect(await waiting).toBeNull()
     },
   )
+})
+
+describe('a mockup run is routed as an ideas run is', () => {
+  it('goes to a serving runner of its starter alone, who is the runner it records', async () => {
+    const w = await world()
+    const run = await mockupRun(w.p, w.a.id)
+    const bRunner = await createRunner(w.b.id)
+    const narrow = await createRunner(w.a.id, { projects: [w.q] })
+    const wide = await createRunner(w.a.id)
+
+    expect(await claimed(bRunner, 'mockup')).toBeNull()
+    expect(await claimed(narrow, 'mockup')).toBeNull()
+    expect(await claimed(wide, 'mockup')).toBe(run)
+    const row = await db()
+      .selectFrom('runs')
+      .select('runner_id')
+      .where('id', '=', run)
+      .executeTakeFirstOrThrow()
+    expect(row.runner_id).toBe(wide.id)
+  })
+
+  it('is not handed over once the starter has left the project', async () => {
+    const w = await world()
+    await mockupRun(w.p, w.b.id)
+    await db().deleteFrom('project_members').where('user_id', '=', w.b.id).execute()
+    const runner = await createRunner(w.b.id)
+
+    expect(await claimed(runner, 'mockup')).toBeNull()
+  })
+
+  it('is not handed to a runner removed while its claim waited', async () => {
+    const w = await world()
+    const runner = await createRunner(w.a.id)
+    const waiting = claim(runner, 'mockup', 1500)
+    await new Promise((done) => setTimeout(done, 300))
+    await db()
+      .updateTable('runners')
+      .set({ removed_at: new Date() })
+      .where('id', '=', runner.id)
+      .execute()
+    await mockupRun(w.p, w.a.id)
+    await publish(db(), { topic: 'run.queued', runId: ZERO })
+
+    expect(await waiting).toBeNull()
+  })
+
+  it('leaves the holder its ended run', async () => {
+    const w = await world()
+    const l = await createRunner(w.a.id)
+    const run = await insertRun({
+      project_id: w.p,
+      kind: 'mockup',
+      mockup_request: 'kits',
+      started_by: w.a.id,
+      status: 'failed',
+      runner_id: l.id,
+    })
+
+    expect((await post(l, '/mockups/ended', { run_ids: [run] })).json()).toEqual({ ended: [run] })
+  })
 })
 
 describe('held work (AC8, AC9)', () => {
@@ -357,6 +427,10 @@ interface Held {
   endedHelpRun: string
   ideas: string
   endedIdeas: string
+  mockup: string
+  endedMockup: string
+  /** The runner that holds it all, for a body that names it. */
+  holder: string
 }
 
 const ROUTES: {
@@ -402,6 +476,26 @@ const ROUTES: {
   { url: (h) => `/ideas/${h.ideas}/fail`, body: () => ({ reason: 'r' }), status: 404 },
   { url: (h) => `/helps/${h.help}/release`, body: () => ({ runner_id: 'x' }), status: 404 },
   { url: (h) => `/ideas/${h.ideas}/release`, body: () => ({ runner_id: 'x' }), status: 404 },
+  // A mockup run's bodies name the holder: the key, not the body, says who calls.
+  {
+    url: () => '/mockups/heartbeat',
+    body: (h) => ({ runner_id: h.holder, run_ids: [h.mockup] }),
+    status: 200,
+    answer: (h) => ({ stop: [h.mockup] }),
+  },
+  {
+    url: () => '/mockups/ended',
+    body: (h) => ({ run_ids: [h.endedMockup] }),
+    status: 200,
+    answer: () => ({ ended: [] }),
+  },
+  { url: (h) => `/mockups/${h.mockup}/tokens`, status: 404 },
+  { url: (h) => `/mockups/${h.mockup}/fail`, body: () => ({ reason: 'r' }), status: 404 },
+  {
+    url: (h) => `/mockups/${h.mockup}/release`,
+    body: (h) => ({ runner_id: h.holder }),
+    status: 404,
+  },
 ]
 
 describe('another runner’s work (AC11)', () => {
@@ -414,7 +508,16 @@ describe('another runner’s work (AC11)', () => {
       const run = await queuedSpec(w.p, w.a.id)
       const help = await ownCheckoutHelp(w.p, w.a.id)
       const ideas = await ideasRun(w.p, w.a.id)
-      for (const lane of ['run', 'help', 'ideas'] as const) await claim(l, lane)
+      const mockup = await mockupRun(w.p, w.a.id)
+      for (const lane of ['run', 'help', 'ideas', 'mockup'] as const) await claim(l, lane)
+      const endedMockup = await insertRun({
+        project_id: w.q,
+        kind: 'mockup',
+        mockup_request: 'kits',
+        started_by: w.a.id,
+        status: 'failed',
+        runner_id: l.id,
+      })
       const helpRun = await insertRun({
         task_id: await task(w.p, 'ready'),
         kind: 'help',
@@ -429,7 +532,16 @@ describe('another runner’s work (AC11)', () => {
         status: 'failed',
         runner_id: l.id,
       })
-      const held = { run, help, endedHelpRun: helpRun, ideas, endedIdeas }
+      const held = {
+        run,
+        help,
+        endedHelpRun: helpRun,
+        ideas,
+        endedIdeas,
+        mockup,
+        endedMockup,
+        holder: l.id,
+      }
       const before = await snapshot()
 
       const response = await post(m, route.url(held), route.body?.(held))
@@ -473,4 +585,7 @@ const NAMES: Held = {
   endedHelpRun: ':id',
   ideas: ':id',
   endedIdeas: ':id',
+  mockup: ':id',
+  endedMockup: ':id',
+  holder: ':id',
 }
