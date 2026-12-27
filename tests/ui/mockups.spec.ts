@@ -1,7 +1,7 @@
 import { expect, test } from './fixtures'
 import type { Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import { appUrl, registerProject, runtime, WCAG_TAGS } from './helpers'
+import { appUrl, registerProject, runtime, tabTo, WCAG_TAGS } from './helpers'
 
 // The Mockups pages, driven against the real server and runner with a scripted session. One
 // project holds every mockup, so the journeys run in order: the first sees the empty page.
@@ -203,24 +203,92 @@ test('help recommends for a mockup and for the kits', async ({ page, request }) 
   await expect(page.getByText('The kit was not read.')).toBeVisible()
 })
 
-test('the flow works by keyboard alone, with focus where it belongs', async ({ page, request }) => {
-  await registerProject(request, draft())
-  await page.goto(appUrl('/p/DFT/mockups'))
-  const brief = page.getByRole('textbox', { name: 'What should the mockup show?' })
-  await brief.focus()
-  await page.keyboard.type('Settings screen\nBy keyboard.')
-  // Tab reaches the kit radios; the arrow keys move within them.
+/** From the brief to the mockup's page by keyboard: Tab to each control, arrows within the radios. */
+async function drawByKeyboard(page: Page, brief: string, title: string) {
+  await tabTo(page, page.getByRole('textbox', { name: 'What should the mockup show?' }))
+  await page.keyboard.type(brief)
   await page.keyboard.press('Tab')
-  await expect(page.getByRole('radio', { checked: true })).toBeFocused()
+  await expect(page.getByRole('radio', { name: 'Let the session find the kit' })).toBeFocused()
+  await page.keyboard.press('ArrowUp')
+  const plain = page.getByRole('radio', { name: 'Plain HTML' })
+  await expect(plain).toBeFocused()
+  await expect(plain).toBeChecked()
   await page.keyboard.press('Tab')
   await expect(page.getByRole('button', { name: 'Draw mockup' })).toBeFocused()
   await page.keyboard.press('Enter')
-  await expect(page.getByRole('heading', { level: 1, name: 'Settings screen' })).toBeFocused(RUN)
-  await expect(page.getByRole('heading', { level: 3, name: 'Two columns' })).toBeVisible(RUN)
-  await page
-    .getByRole('radio', { name: /^Two columns/ })
-    .first()
-    .focus()
+  await expect(page.getByRole('heading', { level: 1, name: title })).toBeFocused(RUN)
+}
+
+test('the flow works by keyboard alone, with focus where it belongs', async ({ page, request }) => {
+  await registerProject(request, draft())
+  await page.goto(appUrl('/p/DFT/mockups'))
+  const note = page.getByRole('textbox', { name: 'What should change?' })
+  const another = page.getByRole('button', { name: 'Draw another round' })
+  const picks = page.getByRole('radiogroup', { name: 'Picked variant' })
+
+  // Kits are suggested. The button is disabled meanwhile, which drops its focus, but the owner's
+  // place is kept: the next Tab goes on from it, to the first kit.
+  const suggest = page.getByRole('button', { name: 'Suggest kits' })
+  await tabTo(page, suggest)
+  await page.keyboard.press('Enter')
+  await expect(suggest).toBeDisabled()
+  await expect(status(page)).toHaveText(/^Kit request \d+ proposed 3 kits\.$/, RUN)
+  await page.keyboard.press('Tab')
+  await expect(page.getByRole('button', { name: 'Use kit-one' })).toBeFocused()
+
+  // A first round that saves nothing: its failure takes focus, and the next round redraws.
+  await drawByKeyboard(page, 'Keyboard silent\nNothing at first.', 'Keyboard silent')
+  await expect(problem(page)).toHaveText(/Mockup run \d+ failed: the session saved nothing\./, RUN)
+  await expect(problem(page)).toBeFocused()
+  await expect(picks).toHaveCount(0)
+  await tabTo(page, note)
+  await page.keyboard.type('Same brief, fewer fields.')
+  await page.keyboard.press('Tab')
+  await expect(another).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(note).toBeFocused()
+  await expect(status(page)).toHaveText(/^Round 2 of Mockup \d+ has 2 variants\.$/, RUN)
+  await expect(note).toBeFocused()
+
+  // Back to the list, and a mockup that draws.
+  await tabTo(page, page.getByRole('main').getByRole('link', { name: 'Mockups', exact: true }))
+  await page.keyboard.press('Enter')
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Mockups for DFT · Drafts' }),
+  ).toBeFocused()
+  await drawByKeyboard(page, 'Keyboard screen\nBy keyboard.', 'Keyboard screen')
+  await expect(status(page)).toHaveText(/^Round 1 of Mockup \d+ has 3 variants\.$/, RUN)
+
+  // Another round with no pick sends focus to the group; the pick is one Tab and Space away.
+  await tabTo(page, note)
+  await page.keyboard.type('Put the note under the number.')
+  await page.keyboard.press('Tab')
+  await expect(another).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('Pick the variant to change first.')).toBeVisible()
+  await expect(picks).toBeFocused()
+  await page.keyboard.press('Tab')
+  const first = picks.getByRole('radio', { name: 'Single column' })
+  await expect(first).toBeFocused()
   await page.keyboard.press('Space')
-  await expect(status(page)).toHaveText(/^Picked Two columns\./)
+  await expect(status(page)).toHaveText('Picked Single column.')
+  await expect(first).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(note).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(another).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(note).toBeFocused()
+  await expect(another).toBeDisabled()
+  await expect(status(page)).toHaveText(/^Round 2 of Mockup \d+ has 2 variants\.$/, RUN)
+  await expect(note).toBeFocused()
+
+  // Filing ends on the heading, with the task's link and nothing left to settle.
+  const file = page.getByRole('button', { name: 'File in DFT' })
+  await tabTo(page, file)
+  await page.keyboard.press('Enter')
+  await expect(status(page)).toHaveText(/^Filed DFT-\d+ from Mockup \d+\.$/)
+  await expect(page.getByRole('heading', { level: 1, name: 'Keyboard screen' })).toBeFocused()
+  await expect(file).toHaveCount(0)
+  await tabTo(page, page.getByRole('link', { name: /^DFT-\d+$/ }))
 })
