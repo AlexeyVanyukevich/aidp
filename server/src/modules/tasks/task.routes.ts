@@ -172,7 +172,8 @@ export function registerTasks(instance: FastifyInstance): void {
     '/api/tasks/:id/actions/allow-files',
     { schema: { params: TaskParams, body: AllowFilesBody } },
     async (request) => {
-      await allowFiles(app.db, request.params.id, request.body.files, app.clock())
+      const files = request.body.files
+      await allowFiles(app.db, request.params.id, files, app.clock(), !isHosted(app))
       return view(request)
     },
   )

@@ -17,6 +17,7 @@ export function registerMcp(app: FastifyInstance): void {
       db: app.db,
       clock: app.clock,
       authMode: app.config.authMode,
+      log: app.log,
       ...context,
       ...(await mockupToolsOf(app.db, context).then((tools) =>
         tools === undefined ? {} : { mockupTools: tools },

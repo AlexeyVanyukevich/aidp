@@ -27,7 +27,7 @@ import { statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { directoriesAmong } from './worktree-paths.js'
-import { readMigrationSiblings } from '../projects/migration-siblings.js'
+import { fetchMigrationBase, readMigrationSiblings } from '../projects/migration-siblings.js'
 import { openApproval } from '../approvals/approval.service.js'
 import { REGISTRIES, RUNTIMES, type Lookup } from '../lookup/lookup.js'
 import { lintReply, lintText } from '../specs/spec-lint-text.js'
@@ -91,6 +91,8 @@ export interface ToolContext {
    * the spec run of a task filed from a mockup. See `mockupToolsOf`.
    */
   mockupTools?: 'kits' | 'draw' | 'filed'
+  /** Where a failed fetch of the base branch is reported. */
+  log?: { warn(obj: object, msg: string): void }
 }
 
 /** A context whose run has a task: every tool that reads or writes a task's records takes one. */
@@ -357,8 +359,12 @@ function refusal(error: unknown) {
   )
 }
 
-/** The run's worktree, or null when it has none. Read before any transaction. */
+/**
+ * The run's worktree, or null when it has none or the server cannot read it: a hosted board's runs
+ * work on their runner's machine. Read before any transaction.
+ */
 async function worktreeOf(ctx: TaskContext): Promise<string | null> {
+  if (ctx.authMode === 'hosted') return null
   const row = await ctx.db
     .selectFrom('runs')
     .select('worktree_path')
@@ -422,10 +428,13 @@ async function siblingsOf(
     .where('runs.id', '=', ctx.runId)
     .executeTakeFirst()
   if (where === undefined || path.split(/[\\/]/).includes('..')) return undefined
-  return readMigrationSiblings(
-    { worktreePath: where.worktree_path, repoPath: where.repo_path, baseBranch: where.base_branch },
-    path,
-  )
+  const repository = { repoPath: where.repo_path, baseBranch: where.base_branch }
+  // A hosted board's own clone is fetched first: no worktree is there to hold what was merged.
+  if (ctx.authMode === 'hosted') {
+    const ref = await fetchMigrationBase(repository, ctx.log ?? { warn: () => undefined })
+    return readMigrationSiblings({ ...repository, worktreePath: null, ref }, path)
+  }
+  return readMigrationSiblings({ ...repository, worktreePath: where.worktree_path }, path)
 }
 
 /** The question a help is for, and the phase that asked it. */
