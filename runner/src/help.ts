@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { BoardApi } from './api.js'
+import { isRefusedKey, type BoardApi } from './api.js'
 import type { RunnerConfig } from './config.js'
 import type { HelpWork, IdeasWork, MockupWork, SessionTotals } from './contract.js'
 import type { Git } from './git.js'
@@ -18,7 +18,7 @@ import { newEvent, EventSink } from './sink.js'
 import { PHASES, helpModel, mockupTools } from './phases/agents.js'
 import { mockupPrompt } from './phases/mockup.js'
 import { attr, escape, linkedProjects } from './phases/handoff.js'
-import { runPaths } from './run-steps.js'
+import { runPaths, TakenAwaySink } from './run-steps.js'
 import { runProcess, type ProcessResult, type ProcessTiming } from './phases/process.js'
 import { HELP_SAVED_MARKER, prepareRunDir, writeHelpAgents } from './phases/run-dir.js'
 import { PR_DIFF, PR_TEST_OUTPUT } from './hooks/guard.js'
@@ -358,6 +358,40 @@ export interface HelpDeps {
 }
 
 /**
+ * A help's or ideas run's heartbeat: the board naming it, or refusing the runner's key, stops its
+ * process. `gone` asks again, for an event the board refused.
+ */
+function watchWork(
+  send: () => Promise<{ stop: string[] }>,
+  id: string,
+  controller: AbortController,
+) {
+  let refused = false
+  let named = false
+  const beat = () =>
+    send().then(
+      ({ stop }) => {
+        if (!stop.includes(id)) return
+        named = true
+        controller.abort()
+      },
+      (error: unknown) => {
+        if (!isRefusedKey(error)) return
+        refused = true
+        controller.abort()
+      },
+    )
+  return {
+    beat,
+    refused: () => refused,
+    gone: async () => {
+      if (!refused && !named) await beat()
+      return refused || named
+    },
+  }
+}
+
+/**
  * One help: its own Claude Code session in the asking run's worktree, its own run directory
  * and token, its own heartbeat. The asking run's records are never written; the Help phase is
  * the help's own.
@@ -365,14 +399,8 @@ export interface HelpDeps {
 export async function carryHelp(work: HelpWork, deps: HelpDeps): Promise<void> {
   const { api, config } = deps
   const controller = new AbortController()
-  const heartbeat = setInterval(() => {
-    api
-      .helpHeartbeat(config.runnerId, [work.id])
-      .then(({ stop }) => {
-        if (stop.includes(work.id)) controller.abort()
-      })
-      .catch(() => undefined)
-  }, config.heartbeatMs)
+  const watch = watchWork(() => api.helpHeartbeat(config.runnerId, [work.id]), work.id, controller)
+  const heartbeat = setInterval(() => void watch.beat(), config.heartbeatMs)
   const onRestart = () => controller.abort()
   deps.restart?.addEventListener('abort', onRestart)
   if (deps.restart?.aborted === true) controller.abort()
@@ -412,7 +440,7 @@ export async function carryHelp(work: HelpWork, deps: HelpDeps): Promise<void> {
       writeHelpAgents(runDir, work.mode)
     }
     token = await api.issueHelpToken(work.id)
-    const sink = new EventSink(api, join(runDir, 'events.ndjson'), () => token)
+    const sink = new TakenAwaySink(api, join(runDir, 'events.ndjson'), () => token, watch.gone)
     if (made !== undefined)
       await sink.send([
         newEvent(
@@ -529,6 +557,7 @@ export async function carryHelp(work: HelpWork, deps: HelpDeps): Promise<void> {
     // A help that saved is already succeeded, and one that was stopped is stopped: the board
     // keeps both. Any other end is a failure with its reason. Once the code has moved the guard
     // refuses even the saving call, so a help cut off by a restart never finishes.
+    if (watch.refused()) return
     await api.failHelp(
       work.id,
       deps.restart?.aborted === true
@@ -568,14 +597,8 @@ export async function carryIdeas(work: IdeasWork, deps: HelpDeps): Promise<void>
   const { api, config } = deps
   const runId = work.run.id
   const controller = new AbortController()
-  const heartbeat = setInterval(() => {
-    api
-      .ideasHeartbeat(config.runnerId, [runId])
-      .then(({ stop }) => {
-        if (stop.includes(runId)) controller.abort()
-      })
-      .catch(() => undefined)
-  }, config.heartbeatMs)
+  const watch = watchWork(() => api.ideasHeartbeat(config.runnerId, [runId]), runId, controller)
+  const heartbeat = setInterval(() => void watch.beat(), config.heartbeatMs)
   const onRestart = () => controller.abort()
   deps.restart?.addEventListener('abort', onRestart)
   if (deps.restart?.aborted === true) controller.abort()
@@ -617,7 +640,7 @@ export async function carryIdeas(work: IdeasWork, deps: HelpDeps): Promise<void>
     const { worktree, runDir } = made
     writeHelpAgents(runDir, 'advise')
     token = await api.issueIdeasToken(runId)
-    const sink = new EventSink(api, join(runDir, 'events.ndjson'), () => token)
+    const sink = new TakenAwaySink(api, join(runDir, 'events.ndjson'), () => token, watch.gone)
     const sessionId = randomUUID()
     await sink.send([
       newEvent(
@@ -667,6 +690,7 @@ export async function carryIdeas(work: IdeasWork, deps: HelpDeps): Promise<void>
         : stopped
           ? 'the runner stopped'
           : 'the ideas session ended with an error'
+    if (watch.refused()) return
     await sink.send([
       newEvent(
         { runId, phaseId, agent: phase.agent, type: 'phase_end' },

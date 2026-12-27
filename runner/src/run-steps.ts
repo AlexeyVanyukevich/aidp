@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { BoardApi } from './api.js'
-import type { Checkpoint, PhaseName as AnyPhaseName, Stage, Work } from './contract.js'
+import type { Checkpoint, PhaseName as AnyPhaseName, RunnerEvent, Stage, Work } from './contract.js'
 
 /** The phases a run itself carries: a help runs beside it. */
 type PhaseName = Exclude<AnyPhaseName, 'help'>
@@ -38,7 +38,7 @@ import type { Refusal } from './refusal.js'
 import { refusedReason } from './failure-reason.js'
 import { ApiError } from './api.js'
 import { boardRefusal, type EndFailure, type Failure, type FailureInput } from './failure.js'
-import { newEvent, type EventSink } from './sink.js'
+import { EventSink, newEvent } from './sink.js'
 import { runTestCommand, type TestRun } from './test-command.js'
 import {
   deleteDirectory,
@@ -106,12 +106,40 @@ export interface RunDeps {
   signal: AbortSignal
   /** The daemon is stopping: the run is blocked, to be resumed (slice 2 spec, §8). */
   shutdown?: AbortSignal
+  /** The board refused the runner's key: nothing more is written, and the worktree stays. */
+  refused?: AbortSignal
+  /** Asks the board now whether it still takes the runner's key. */
+  keyRefused?: () => Promise<boolean>
   /** The heartbeat said the run paused. */
   pauseRequested?: () => boolean
   /** The removal log's clock. */
   clock?: () => Date
   /** Waits before a retry; resolves early when `signal` aborts. A real timer when absent. */
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>
+}
+
+/**
+ * A sink for work the board may take away: its run token is refused from that moment, so the events
+ * of work that is `gone` are dropped. A `run_end` is not: its refusal keeps the worktree.
+ */
+export class TakenAwaySink extends EventSink {
+  constructor(
+    api: BoardApi,
+    file: string,
+    token: () => string,
+    private readonly gone: () => Promise<boolean>,
+  ) {
+    super(api, file, token)
+  }
+
+  override async send(events: RunnerEvent[]): Promise<void> {
+    try {
+      await super.send(events)
+    } catch (error) {
+      const refused = error instanceof ApiError && error.status === 401
+      if (!refused || events.some((e) => e.type === 'run_end') || !(await this.gone())) throw error
+    }
+  }
 }
 
 /** The waits before the three in-place retries of a refused process (R3). */
@@ -933,6 +961,17 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
     )
   }
 
+  /** Leaves the run as it stands when the board no longer takes the runner's key. */
+  const leaveIfRefused = async () => {
+    if (await deps.keyRefused?.()) throw new Release()
+  }
+
+  /** Whether the board's refusal of the key is why `error` happened, or has happened by now. */
+  const takenAway = async (error?: unknown): Promise<boolean> => {
+    if (error instanceof ApiError && error.status === 401) await deps.keyRefused?.()
+    return deps.refused?.aborted === true
+  }
+
   /**
    * Carries the run's stages out and settles it: a git or gh step that failed blocks the run
    * where it stands, `End` ends it, `Release` leaves it resumable. A run that ended removes its
@@ -951,6 +990,8 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
       outcome = done.outcome
       extra = done.extra
     } catch (error) {
+      // Whatever it came to: the board has ended the run, and the worktree stays.
+      if (await takenAway(error)) return 'released'
       if (error instanceof Release && !endsFailed) {
         outcome = 'released'
       } else if (endsFailed && (error instanceof GitError || error instanceof StartFailure)) {
@@ -997,6 +1038,7 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
         failure = failureOf({ cause: 'other', reason, detail: { message: reason } })
       }
     }
+    if (await takenAway()) return 'released'
     if (outcome !== 'released') {
       // The board must accept the end before anything is removed: a refused end keeps the
       // worktree, so Resume has something to continue from.
@@ -1018,6 +1060,7 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
           ),
         ])
       } catch (error) {
+        if (await takenAway(error)) return 'released'
         recordLine(removals, {
           action: 'keep',
           caller: 'run_end',
@@ -1053,6 +1096,7 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
     savedAnswerSent,
     keepWords,
     stopIfShuttingDown,
+    leaveIfRefused,
     phaseStep,
     runFailure,
     failureOf,
