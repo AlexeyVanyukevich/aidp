@@ -63,9 +63,11 @@ describe('the hosted stack (AC16)', () => {
     }
   })
 
-  it('hides the runner and MCP routes, keeps Host and trusts no proxy list', () => {
-    expect(caddy).toMatch(/path \/api\/runner\/\* \/mcp\*/)
-    expect(caddy).toMatch(/respond @closed 404/)
+  it('forwards the runner and MCP routes, keeps Host and trusts no proxy list (AC39)', () => {
+    expect(caddy).not.toContain('/api/runner')
+    expect(caddy).not.toContain('/mcp*')
+    expect(caddy).not.toMatch(/^\s*respond\b/m)
+    expect(caddy).toContain('reverse_proxy server:4100')
     expect(caddy).not.toContain('trusted_proxies')
     expect(caddy).not.toMatch(/header_up\s+Host/i)
   })
