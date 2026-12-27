@@ -3,6 +3,7 @@ import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
 import { UnauthorizedError } from '../../shared/errors.js'
 import { hostOs } from '../../shared/platforms.js'
 import { TaskRepository } from '../tasks/task.repository.js'
+import { runnerWait } from '../runners/waiting.js'
 import { isHosted } from '../auth/access.js'
 import { AddMemberBody } from '../auth/auth.schemas.js'
 import { ProjectRepository } from './project.repository.js'
@@ -118,7 +119,10 @@ export function registerProjects(instance: FastifyInstance): void {
         request.actor?.id ?? null,
       )
       reply.status(201)
-      return { ...(await tasks.get(id)), host_os: hostOs(app.platform) }
+      const wait = isHosted(app)
+        ? await runnerWait(app.db, id, request.actor?.id ?? null, app.clock())
+        : null
+      return { ...(await tasks.get(id)), host_os: hostOs(app.platform), runner_wait: wait }
     },
   )
 
