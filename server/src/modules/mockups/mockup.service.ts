@@ -2,8 +2,9 @@ import type { Kysely, Transaction } from 'kysely'
 import type { Database } from '../../db/schema.js'
 import type { Bus } from '../../shared/bus.js'
 import { publish, publishMockupsUpdated } from '../../shared/bus.js'
+import { newToken } from '../../shared/tokens.js'
 import { ConflictError, NotFoundError, ValidationError } from '../../shared/errors.js'
-import type { MockupKit } from '../../shared/vocabulary.js'
+import type { MockupKit, MockupRequest } from '../../shared/vocabulary.js'
 import { NO_REQUESTER, type Requester } from '../auth/requester.js'
 import { TaskRepository } from '../tasks/task.repository.js'
 import {
@@ -556,5 +557,271 @@ export class MockupService {
       .executeTakeFirst()
     if (row === undefined) throw new NotFoundError('No such variant')
     return row
+  }
+}
+
+export interface MockupWork {
+  run: {
+    id: string
+    number: number
+    request: MockupRequest
+    note: string | null
+    worktree_path: string | null
+  }
+  project: {
+    key: string
+    name: string
+    repo_path: string
+    repo_kept: boolean
+    github_repo: string
+    base_branch: string
+  }
+  links: {
+    key: string
+    name: string
+    note: string | null
+    repo_path: string
+    repo_kept: boolean
+    github_repo: string
+    base_branch: string
+  }[]
+  /** A draw run's: the mockup, its round and the variant the round starts from. */
+  draw: {
+    mockup_number: number
+    title: string
+    brief: string
+    kit: MockupKit | null
+    round: number
+    note: string | null
+    base_variant_id: string | null
+  } | null
+}
+
+const TOKEN_LIFETIME_MS = 4 * 3600_000
+
+/**
+ * The runner's side of a mockup request: claimed on its own routes, never by the main claim, so it
+ * takes no spec or delivery slot. Only a `queued` run is claimed; a run is never resumed.
+ */
+export class MockupLane {
+  constructor(
+    private readonly db: Kysely<Database>,
+    private readonly bus: Bus,
+    private readonly clock: () => Date,
+  ) {}
+
+  async claim(runnerId: string, waitMs: number): Promise<MockupWork | null> {
+    const first = await this.tryClaim(runnerId)
+    if (first !== null || waitMs === 0) return first
+    await this.bus.next('run.queued', waitMs)
+    return this.tryClaim(runnerId)
+  }
+
+  private async tryClaim(runnerId: string): Promise<MockupWork | null> {
+    return this.db.transaction().execute(async (trx) => {
+      const run = await trx
+        .selectFrom('runs')
+        .select([
+          'id',
+          'number',
+          'mockup_request',
+          'mockup_note',
+          'mockup_round_id',
+          'worktree_path',
+          'project_id',
+        ])
+        .where('kind', '=', 'mockup')
+        .where('status', '=', 'queued')
+        .orderBy('created_at')
+        .limit(1)
+        .forUpdate()
+        .skipLocked()
+        .executeTakeFirst()
+      if (run === undefined || run.project_id === null || run.mockup_request === null) return null
+      const now = this.clock()
+      await trx
+        .updateTable('runs')
+        .set({
+          status: 'running',
+          runner_id: runnerId,
+          started_at: now,
+          last_heartbeat_at: now,
+          queued_at: null,
+        })
+        .where('id', '=', run.id)
+        .execute()
+      const project = await trx
+        .selectFrom('projects')
+        .select(['key', 'name', 'repo_path', 'repo_kept', 'github_repo', 'base_branch'])
+        .where('id', '=', run.project_id)
+        .executeTakeFirstOrThrow()
+      const links = await trx
+        .selectFrom('project_links')
+        .innerJoin('projects', 'projects.id', 'project_links.linked_project_id')
+        .select([
+          'projects.key',
+          'projects.name',
+          'project_links.note',
+          'projects.repo_path',
+          'projects.repo_kept',
+          'projects.github_repo',
+          'projects.base_branch',
+        ])
+        .where('project_links.project_id', '=', run.project_id)
+        .orderBy('projects.key')
+        .execute()
+      let draw: MockupWork['draw'] = null
+      if (run.mockup_request === 'draw' && run.mockup_round_id !== null) {
+        const round = await trx
+          .selectFrom('mockup_rounds')
+          .innerJoin('mockups', 'mockups.id', 'mockup_rounds.mockup_id')
+          .select([
+            'mockups.number as mockup_number',
+            'mockups.title',
+            'mockups.brief',
+            'mockups.kit',
+            'mockup_rounds.number as round',
+            'mockup_rounds.note',
+            'mockup_rounds.based_on_variant_id',
+          ])
+          .where('mockup_rounds.id', '=', run.mockup_round_id)
+          .executeTakeFirstOrThrow()
+        draw = {
+          mockup_number: round.mockup_number,
+          title: round.title,
+          brief: round.brief,
+          kit: round.kit,
+          round: round.round,
+          note: round.note,
+          base_variant_id: round.based_on_variant_id,
+        }
+      }
+      await publishMockupsUpdated(trx, run.project_id)
+      return {
+        run: {
+          id: run.id,
+          number: run.number,
+          request: run.mockup_request,
+          note: run.mockup_note,
+          worktree_path: run.worktree_path,
+        },
+        project,
+        links,
+        draw,
+      }
+    })
+  }
+
+  async heartbeat(runnerId: string, runIds: string[]): Promise<{ stop: string[] }> {
+    if (runIds.length === 0) return { stop: [] }
+    await this.db
+      .updateTable('runs')
+      .set({ last_heartbeat_at: this.clock() })
+      .where('id', 'in', runIds)
+      .where('kind', '=', 'mockup')
+      .where('runner_id', '=', runnerId)
+      .where('status', '=', 'running')
+      .execute()
+    const rows = await this.db
+      .selectFrom('runs')
+      .select(['id', 'status', 'runner_id'])
+      .where('id', 'in', runIds)
+      .where('kind', '=', 'mockup')
+      .execute()
+    const known = new Map(rows.map((row) => [row.id, row]))
+    return {
+      stop: runIds.filter((id) => {
+        const row = known.get(id)
+        return row === undefined || row.runner_id !== runnerId || row.status !== 'running'
+      }),
+    }
+  }
+
+  async issueToken(runId: string): Promise<{ token: string }> {
+    const run = await this.db
+      .selectFrom('runs')
+      .select('status')
+      .where('id', '=', runId)
+      .where('kind', '=', 'mockup')
+      .executeTakeFirst()
+    if (run?.status !== 'running')
+      throw new ConflictError('Tokens are issued only for a running mockup run')
+    const { token, hash } = newToken()
+    await this.db
+      .insertInto('run_tokens')
+      .values({
+        run_id: runId,
+        token_hash: hash,
+        expires_at: new Date(this.clock().getTime() + TOKEN_LIFETIME_MS),
+      })
+      .execute()
+    return { token }
+  }
+
+  /** The runner's word that the run ended without finishing: failed, with its reason. */
+  async fail(runId: string, reason: string): Promise<void> {
+    await this.db.transaction().execute(async (trx) => {
+      const now = this.clock()
+      const run = await trx
+        .updateTable('runs')
+        .set({ status: 'failed', failure_reason: reason, ended_at: now, queued_at: null })
+        .where('id', '=', runId)
+        .where('kind', '=', 'mockup')
+        .where('status', 'in', ['queued', 'running'])
+        .returning('project_id')
+        .executeTakeFirst()
+      if (run === undefined) return
+      await trx
+        .updateTable('phases')
+        .set({ status: 'failed', interrupted: true, ended_at: now })
+        .where('run_id', '=', runId)
+        .where('status', '=', 'running')
+        .execute()
+      if (run.project_id !== null) await publishMockupsUpdated(trx, run.project_id)
+    })
+  }
+
+  /** A runner that moved to new code gives back a run it claimed: it is queued again. */
+  async release(runId: string, runnerId: string): Promise<void> {
+    await this.db.transaction().execute(async (trx) => {
+      const now = this.clock()
+      const run = await trx
+        .updateTable('runs')
+        .set({
+          status: 'queued',
+          runner_id: null,
+          started_at: null,
+          last_heartbeat_at: null,
+          queued_at: now,
+        })
+        .where('id', '=', runId)
+        .where('kind', '=', 'mockup')
+        .where('status', '=', 'running')
+        .where('runner_id', '=', runnerId)
+        .returning('project_id')
+        .executeTakeFirst()
+      if (run === undefined) return
+      await trx
+        .updateTable('phases')
+        .set({ status: 'failed', interrupted: true, ended_at: now })
+        .where('run_id', '=', runId)
+        .where('status', '=', 'running')
+        .execute()
+      await publish(trx, { topic: 'run.queued', runId })
+      if (run.project_id !== null) await publishMockupsUpdated(trx, run.project_id)
+    })
+  }
+
+  /** Which of these run ids are mockup runs that have ended: their leftovers can be removed. */
+  async ended(runIds: string[]): Promise<string[]> {
+    if (runIds.length === 0) return []
+    const rows = await this.db
+      .selectFrom('runs')
+      .select('id')
+      .where('id', 'in', runIds)
+      .where('kind', '=', 'mockup')
+      .where('status', 'in', ['succeeded', 'failed', 'cancelled'])
+      .execute()
+    return rows.map((row) => row.id)
   }
 }

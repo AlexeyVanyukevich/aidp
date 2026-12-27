@@ -251,3 +251,48 @@ export async function mockupRows(db: Db, projectId: string): Promise<MockupRow[]
     created_at: row.created_at,
   }))
 }
+
+export interface FiledMockup {
+  number: number
+  brief: string
+  kit: MockupKit | null
+  approximates: boolean
+  note: string | null
+  variant: { label: string; html: string; states: string[]; kit_gaps: string[] }
+}
+
+/** What a task filed from a mockup carries into its spec run: the picked variant's page. */
+export async function filedMockup(db: Db, mockupId: string): Promise<FiledMockup | null> {
+  const mockup = await db
+    .selectFrom('mockups')
+    .select(['id', 'number', 'brief', 'kit', 'picked_variant_id'])
+    .where('id', '=', mockupId)
+    .executeTakeFirst()
+  if (mockup === undefined || mockup.picked_variant_id === null) return null
+  const variant = await db
+    .selectFrom('mockup_variants')
+    .select(['label', 'html', 'states', 'kit_gaps', 'approximates'])
+    .where('id', '=', mockup.picked_variant_id)
+    .executeTakeFirst()
+  if (variant === undefined) return null
+  const last = await db
+    .selectFrom('mockup_rounds')
+    .select('note')
+    .where('mockup_id', '=', mockup.id)
+    .orderBy('number', 'desc')
+    .limit(1)
+    .executeTakeFirst()
+  return {
+    number: mockup.number,
+    brief: mockup.brief,
+    kit: mockup.kit,
+    approximates: variant.approximates,
+    note: last?.note ?? null,
+    variant: {
+      label: variant.label,
+      html: variant.html,
+      states: variant.states,
+      kit_gaps: variant.kit_gaps,
+    },
+  }
+}

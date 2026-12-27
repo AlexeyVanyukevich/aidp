@@ -1,10 +1,17 @@
 import { chosenCommand, startCommands } from './chosen-command.js'
+import { filedMockup } from '../mockups/mockup.repository.js'
 import { SpecRepository } from '../specs/spec.repository.js'
 import { parseProjectCommands } from '../specs/project-commands.js'
 import { sql, type Kysely, type Transaction } from 'kysely'
 import type { Database } from '../../db/schema.js'
+import type { MockupKit } from '../../shared/vocabulary.js'
 import type { Bus } from '../../shared/bus.js'
-import { publish, publishIdeasUpdatedForRun, publishSlotChange } from '../../shared/bus.js'
+import {
+  publish,
+  publishIdeasUpdatedForRun,
+  publishMockupsUpdatedForRun,
+  publishSlotChange,
+} from '../../shared/bus.js'
 import { ConflictError, UnauthorizedError, ValidationError } from '../../shared/errors.js'
 import { hashToken, newToken } from '../../shared/tokens.js'
 import {
@@ -61,6 +68,14 @@ export interface RunWork {
     approval_note: string | null
     /** The version's prototype page; null when it has none. */
     prototype: { html: string; states: string[]; kit_gaps: string[] } | null
+  } | null
+  /** The design the task was filed from, for a spec run; null for any other run. */
+  mockup: {
+    number: number
+    kit: MockupKit | null
+    approximates: boolean
+    note: string | null
+    variant: { label: string; html: string; states: string[]; kit_gaps: string[] }
   } | null
   project: {
     key: string
@@ -545,6 +560,7 @@ export class RunnerService {
         'tasks.description_md',
         'tasks.budget_usd',
         'tasks.start',
+        'tasks.mockup_id',
         'projects.key',
         'projects.repo_path',
         'projects.repo_kept',
@@ -629,6 +645,8 @@ export class RunnerService {
       row.kind === 'delivery' && row.spec_id !== null
         ? ((await new SpecRepository(trx).getPrototype(trx, row.spec_id)) ?? null)
         : null
+    const mockup =
+      row.kind === 'spec' && row.mockup_id !== null ? await filedMockup(trx, row.mockup_id) : null
     return {
       id: row.id,
       number: row.run_number,
@@ -674,6 +692,16 @@ export class RunnerService {
         row.isolated === true
           ? { run_image: row.run_image, container_env: row.container_env }
           : null,
+      mockup:
+        mockup === null
+          ? null
+          : {
+              number: mockup.number,
+              kit: mockup.kit,
+              approximates: mockup.approximates,
+              note: mockup.note,
+              variant: mockup.variant,
+            },
       previous_plans: previous,
       plan_answers: answers,
       plan_note: note,
@@ -812,8 +840,15 @@ export class RunnerService {
       }
       if (accepted > 0) {
         // A run with no task belongs to no card: its page reads the project's notice instead.
-        if (context.taskId === null) await publishIdeasUpdatedForRun(trx, context.runId)
-        else
+        if (context.taskId === null) {
+          const own = await trx
+            .selectFrom('runs')
+            .select('kind')
+            .where('id', '=', context.runId)
+            .executeTakeFirst()
+          if (own?.kind === 'mockup') await publishMockupsUpdatedForRun(trx, context.runId)
+          else await publishIdeasUpdatedForRun(trx, context.runId)
+        } else
           await publish(trx, { topic: 'run.event', runId: context.runId, taskId: context.taskId })
       }
       return { accepted }
@@ -928,6 +963,52 @@ export class RunnerService {
       .where('status', '=', 'running')
       .execute()
     await publishIdeasUpdatedForRun(trx, runId)
+  }
+
+  /**
+   * A mockup run ends alone. A `suggested` end succeeds it only when the session saved: kit
+   * suggestions for a kits run, variants for the round of a draw run.
+   */
+  private async endMockupRun(
+    trx: Transaction<Database>,
+    runId: string,
+    effect: Extract<Effect, { kind: 'run_end' }>,
+  ): Promise<void> {
+    const run = await trx
+      .selectFrom('runs')
+      .select(['mockup_request', 'mockup_round_id'])
+      .where('id', '=', runId)
+      .executeTakeFirstOrThrow()
+    const saved =
+      run.mockup_request === 'kits'
+        ? (await trx
+            .selectFrom('kit_suggestions')
+            .select('id')
+            .where('run_id', '=', runId)
+            .limit(1)
+            .executeTakeFirst()) !== undefined
+        : run.mockup_round_id !== null &&
+          (await trx
+            .selectFrom('mockup_variants')
+            .select('id')
+            .where('round_id', '=', run.mockup_round_id)
+            .limit(1)
+            .executeTakeFirst()) !== undefined
+    const succeeded = effect.outcome === 'suggested' && saved
+    const status = effect.outcome === 'cancelled' ? 'cancelled' : succeeded ? 'succeeded' : 'failed'
+    await trx
+      .updateTable('runs')
+      .set({
+        status,
+        ended_at: effect.at,
+        failure_reason: status === 'failed' ? (effect.reason ?? 'the session saved nothing') : null,
+        queued_at: null,
+        worktree_path: effect.worktreePath,
+      })
+      .where('id', '=', runId)
+      .where('status', '=', 'running')
+      .execute()
+    await publishMockupsUpdatedForRun(trx, runId)
   }
 
   /** A spec or delivery run stopped being `running`: its project's waiting claims may take. */
@@ -1137,6 +1218,10 @@ export class RunnerService {
           .executeTakeFirstOrThrow()
         if (kind.kind === 'ideas') {
           await this.endIdeasRun(trx, context.runId, effect)
+          return
+        }
+        if (kind.kind === 'mockup') {
+          await this.endMockupRun(trx, context.runId, effect)
           return
         }
         // Every other kind of run has a card.

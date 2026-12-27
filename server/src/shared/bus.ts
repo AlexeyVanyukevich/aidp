@@ -123,6 +123,19 @@ export async function publishIdeasUpdatedForRun(
   if (run?.project_id != null) await publishIdeasUpdated(db, run.project_id)
 }
 
+/** The same, for a mockup run: the project the run with no task belongs to. */
+export async function publishMockupsUpdatedForRun(
+  db: Kysely<Database> | Transaction<Database>,
+  runId: string,
+): Promise<void> {
+  const run = await db
+    .selectFrom('runs')
+    .select('project_id')
+    .where('id', '=', runId)
+    .executeTakeFirst()
+  if (run?.project_id != null) await publishMockupsUpdated(db, run.project_id)
+}
+
 export interface BusOptions {
   /** The first wait before reconnecting; it doubles on each failure, up to `maxDelayMs`. */
   firstDelayMs?: number

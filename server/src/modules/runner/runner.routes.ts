@@ -4,6 +4,7 @@ import { UnauthorizedError } from '../../shared/errors.js'
 import { bearer, resolveRunToken, sameSecret } from '../../shared/tokens.js'
 import { HelpService } from '../approvals/help.service.js'
 import { IdeaLane } from '../ideas/idea.service.js'
+import { MockupLane } from '../mockups/mockup.service.js'
 import {
   ClaimBody,
   EventsBody,
@@ -32,6 +33,7 @@ export function registerRunner(instance: FastifyInstance): void {
   const service = new RunnerService(app.db, app.bus, app.clock, app.config.resumeAtReset === true)
   const helps = new HelpService(app.db, app.bus, app.clock)
   const ideas = new IdeaLane(app.db, app.bus, app.clock)
+  const mockups = new MockupLane(app.db, app.bus, app.clock)
   app.decorateRequest('runContext', null)
 
   const runnerKey = async (request: FastifyRequest) => {
@@ -155,6 +157,53 @@ export function registerRunner(instance: FastifyInstance): void {
     { preValidation: runnerKey, schema: { params: RunParams, body: HelpReleaseBody } },
     async (request, reply) => {
       await ideas.release(request.params.id, request.body.runner_id)
+      reply.status(204)
+    },
+  )
+
+  app.post(
+    '/api/runner/mockups/claim',
+    { preValidation: runnerKey, schema: { body: ClaimBody } },
+    async (request) => ({
+      mockup: await mockups.claim(
+        request.body.runner_id,
+        request.body.wait_ms ?? app.config.claimWaitMs,
+      ),
+    }),
+  )
+
+  app.post(
+    '/api/runner/mockups/ended',
+    { preValidation: runnerKey, schema: { body: HelpEndedBody } },
+    async (request) => ({ ended: await mockups.ended(request.body.run_ids) }),
+  )
+
+  app.post(
+    '/api/runner/mockups/heartbeat',
+    { preValidation: runnerKey, schema: { body: HeartbeatBody } },
+    async (request) => mockups.heartbeat(request.body.runner_id, request.body.run_ids),
+  )
+
+  app.post(
+    '/api/runner/mockups/:id/tokens',
+    { preValidation: runnerKey, schema: { params: RunParams } },
+    async (request) => mockups.issueToken(request.params.id),
+  )
+
+  app.post(
+    '/api/runner/mockups/:id/fail',
+    { preValidation: runnerKey, schema: { params: RunParams, body: HelpFailBody } },
+    async (request, reply) => {
+      await mockups.fail(request.params.id, request.body.reason)
+      reply.status(204)
+    },
+  )
+
+  app.post(
+    '/api/runner/mockups/:id/release',
+    { preValidation: runnerKey, schema: { params: RunParams, body: HelpReleaseBody } },
+    async (request, reply) => {
+      await mockups.release(request.params.id, request.body.runner_id)
       reply.status(204)
     },
   )

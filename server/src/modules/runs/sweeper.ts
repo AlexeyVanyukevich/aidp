@@ -6,6 +6,7 @@ import {
   publish,
   publishIdeasUpdated,
   publishIdeasUpdatedForRun,
+  publishMockupsUpdated,
   publishSlotChange,
 } from '../../shared/bus.js'
 import { HELP_LOST_AFTER_MS } from '../approvals/help-rules.js'
@@ -154,9 +155,41 @@ export class Sweeper {
     return true
   }
 
+  private async loseMockupRun(
+    trx: Transaction<Database>,
+    runId: string,
+    now: Date,
+  ): Promise<boolean> {
+    const run = await trx
+      .updateTable('runs')
+      .set({
+        status: 'failed',
+        ended_at: now,
+        failure_reason: 'the runner was lost',
+        pending: null,
+        queued_at: null,
+      })
+      .where('id', '=', runId)
+      .where('kind', '=', 'mockup')
+      .where('status', '=', 'running')
+      .where('last_heartbeat_at', '<', new Date(now.getTime() - LOST_AFTER_MS))
+      .returning('project_id')
+      .executeTakeFirst()
+    if (run === undefined) return false
+    await trx
+      .updateTable('phases')
+      .set({ status: 'failed', interrupted: true, ended_at: now })
+      .where('run_id', '=', runId)
+      .where('status', '=', 'running')
+      .execute()
+    if (run.project_id !== null) await publishMockupsUpdated(trx, run.project_id)
+    return true
+  }
+
   private async lose(runId: string, now: Date): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
       if (await this.loseIdeasRun(trx, runId, now)) return
+      if (await this.loseMockupRun(trx, runId, now)) return
       const run = await trx
         .updateTable('runs')
         .set({ status: 'blocked' })
