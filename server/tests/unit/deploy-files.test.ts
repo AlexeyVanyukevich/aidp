@@ -111,3 +111,60 @@ describe('the documentation (AC17)', () => {
     expect(env).toMatch(new RegExp(`^${name}=`, 'm'))
   })
 })
+
+describe('the documentation of a hosted board’s runner (AC41)', () => {
+  // Wrapping is the formatter's, so a sentence is matched across line breaks.
+  const text = (path: string) => read(path).replace(/\s+/g, ' ')
+  const readme = text('README.md')
+  const architecture = text('docs/architecture.md')
+
+  it.each(['./run runner', 'Runners page', 'BOARD_URL', 'RUNNER_KEY'])(
+    'the README names %s',
+    (phrase) => {
+      expect(readme).toContain(phrase)
+    },
+  )
+
+  it('says RUNNER_KEY is a registered runner’s key on a hosted board', () => {
+    expect(text('.env.example').replaceAll('# ', '')).toContain("a registered runner's key")
+  })
+
+  // `./run` keeps a name's first value in `.env`, so a line set here would beat the pasted one.
+  it('.env.example sets no BOARD_URL above the two pasted lines', () => {
+    expect(read('.env.example')).not.toMatch(/^BOARD_URL=/m)
+  })
+
+  it.each([
+    'The stack has no runner',
+    'None of it is built yet',
+    'The web edition spends API keys only',
+    'A hosted board gets them through the owner',
+    'carries a task through its plan and no further',
+    'answers `404` for `/api/runner/*`',
+    "AIDP-308 | The owner's runner serving a hosted board | backlog",
+  ])('neither document still says "%s"', (phrase) => {
+    expect(`${readme} ${architecture}`.replace(/ +\|/g, ' |')).not.toContain(phrase)
+  })
+
+  it.each([
+    "## A hosted board's runners",
+    '**Registration.**',
+    '**Routing.**',
+    '**Removing a runner or a member.**',
+    "**The runner's home.**",
+    '**What crosses the network.**',
+    'agent messages, tool targets and test output',
+    'variable values, git credentials or the Claude login',
+    'neither offers nor holds a claude.ai login',
+    "carries only its owner's runs",
+    'terms are to be checked before the hosted board is offered to anyone else',
+    'register a runner only for projects whose members you trust',
+    '**The checks a hosted board skips.**',
+    'the list it checks against is old',
+    'forwards `/api/runner/*` and `/mcp*`',
+    "a registered runner's own key",
+    'fetches the base branch first',
+  ])('the architecture states "%s"', (phrase) => {
+    expect(architecture).toContain(phrase)
+  })
+})

@@ -85,9 +85,15 @@ recorded board, a port holder of a recorded part's port counted as that part's; 
 ends the rest otherwise (`kill <pids>`, or `taskkill /T /F /PID <pid> …` on Windows); and "Free
 port <port>" for a port whose holder the OS does not name.
 
+**The runner alone.** `./run runner [--bg]` starts only the runner part, from the environment and
+`.env`, for a board hosted elsewhere: no database, server, web app or Docker, and no migration. It
+never writes a `RUNNER_KEY`: a blank one ends the command, naming it. It refuses while a runner it
+recorded is still up.
+
 **Stopping**, by `./run stop` and at the end of a foreground `dev`, takes the runner, then the
 server, then the web app, and ends only a part its record still names, so a reused pid is never
-ended. The runner is asked first: `./run` writes `<BOARD_HOME>/runner.stop` and waits up to 30 s,
+ended. The runner is asked first: `./run` writes `runner.stop` into the runner's home (see "A
+hosted board's runners") and waits up to 30 s,
 looking every 200 ms (every second on Windows, where each look starts PowerShell), while the
 runner is still the part: its group is alive on macOS and Ubuntu; on Windows its pid is still
 `node.exe` started within 2 s of the record. A runner that exits gets nothing more. One still
@@ -3285,7 +3291,12 @@ new name must sort after, and does not tell the builder to ask. `request_approva
 as `after`; no request is opened and the run does not pause. The server reads the siblings
 (worktree directory, then `git ls-tree` of `origin/<base>` in the project's `repo_path`) before
 the transaction opens. The guard learns the base from `base-branch.txt` in the run directory,
-which the runner writes on every start and resume. Nothing is fetched: when `origin/<base>`
+which the runner writes on every start and resume. A `hosted` server reads no worktree and, before a
+`migration` request's check, fetches the base branch first, into `refs/aidp/migration-base/<base>`
+in its clone (`--refmap=`, so `origin/<base>` is not written; 20 s): it checks that ref, the one of
+its last successful fetch when this one fails, or `origin/<base>` when there has been none, and a
+path whose name is in that list is a change, not a new migration. In `local` mode nothing is
+fetched: when `origin/<base>`
 cannot be read, only the worktree's directory is compared, and when that directory does not
 exist, only `origin/<base>`. A migration path the owner already allowed is not checked again,
 and changing an existing migration has no order check. The order is not checked again before
@@ -3643,8 +3654,10 @@ route while a provider is configured, so the gate shows the provider buttons.
 runs as a non-root user with `git`. `deploy/docker-compose.yml` runs `db` (PostgreSQL 16, a named
 volume, no published port), `server` (`hosted`, `HOST=0.0.0.0`, `TRUST_PROXY=true`, `BOARD_HOME`
 on a named volume) and `proxy` (Caddy, the only service that publishes 80 and 443). The
-`deploy/Caddyfile` answers `404` for `/api/runner/*` and `/mcp*`, keeps `Host`, and sets no
-trusted proxy list, so Caddy replaces any `X-Forwarded-For` a client sent. The stack has no runner.
+`deploy/Caddyfile` forwards `/api/runner/*` and `/mcp*` with every other path, keeps `Host`, and
+sets no trusted proxy list, so Caddy replaces any `X-Forwarded-For` a client sent. The stack runs
+no runner of its own: each user registers theirs (see "A hosted board's runners"), and `RUNNER_KEY`
+is not asked for.
 
 **Passwords and sessions.** Passwords are salted `scrypt` hashes (`node:crypto`), compared in
 constant time, at least 12 characters. In `hosted` mode `POST /api/auth/sign-in` (`email`,
@@ -3728,12 +3741,88 @@ journeys); its teardown drops that database. Each worker's stack, and the hosted
 (`tests/ui/fake-github.ts`) that its server and runner are pointed at; they are spawned with no `BOARD_GITHUB_TOKEN`
 and no git or `gh` configuration (`isolated` in `tests/ui/stack-support.ts`).
 
+## A hosted board's runners
+
+A hosted board's work is carried by its users' own machines. `local` mode has one shared
+`RUNNER_KEY` and none of what follows, except the runner's run reads, its home and `./run runner`.
+
+**Registration.** Tables `runners` (owner, name, the SHA-256 of the key, whether it serves all
+projects, created, last seen, removed) and `runner_projects` (migration `034_runners.ts`). A
+signed-in user manages only their own runners: `GET`, `POST`, `PATCH` and `DELETE /api/runners`
+(`local` mode answers `404` to all four). `POST` answers the 32-byte key once. A name is 1 to 60
+characters and unique, ignoring case, among the user's current runners; the projects are all, or a
+non-empty list of the user's own. Another user's runner is `404`. The web app's Runners page
+(`/runners`, linked from the header on a hosted board only) lists them with their status, projects
+and unfinished runs, adds, edits and removes them, shows a new key once with the `BOARD_URL` and
+`RUNNER_KEY` lines, and warns: a runner runs the served projects' setup and test commands, which any
+member can change, so register a runner only for projects whose members you trust.
+
+**Keys.** Every runner route takes only a registered, unremoved runner's key; a hosted server starts
+without `RUNNER_KEY` and accepts a set one nowhere. The shared, a removed and an unknown key get the
+same `401`, whose `details` is `{ "runner_keys": "registered" }`. The runner's identity is its
+registration (a request's `runner_id` is ignored), and each accepted request records when it was
+seen. A runner is connected while that is at most 90 seconds old.
+
+**Routing.** Work no runner holds (a never-started spec, delivery, title or rephrase run, an ideas or
+mockup run, a help that makes a checkout of its own) is claimed only by a runner of the run's starter,
+while the starter is a member of the project and the runner serves it; the oldest such work first,
+so work a runner may not take holds back nothing newer. Held work (a resume, a cleanup, a question's
+help, a decision help that reads a paused run's worktree) goes to the holder alone, whoever pressed
+the button and whatever its project list now says. A run with no starter, or started by the built-in
+user, is claimed by none. A claim locks the runner's row and its owner's memberships, so a removal
+during a waiting claim hands it nothing. Heartbeats, `ended` lists, tokens, `fail` and `release` act
+only on what the calling runner claimed. The runner reads runs and events from
+`/api/runner/runs/:id` and `/events` with its key, in both modes; a hosted board answers only for
+runs it holds and the earlier runs of a send-back chain of one. No hosted claim answer carries a
+path of the server's machine, the project's GitHub token, `SECRETS_KEY` or `RUNNER_KEY`.
+
+**Removing a runner or a member.** Removing a runner ends, in one transaction, every unfinished run
+it holds, every running help, ideas run and mockup run it carries and every help that needs one of those runs'
+worktrees. Removing a member ends every unfinished run of that project they started and the helps on
+them, and `project:hand-over` does the same to a previous owner who is not the built-in user,
+printing the count. A spec or delivery run ends failed with the cause `runner_removed` or
+`member_removed`; the other kinds and the helps end failed with the same sentence. Their questions
+and approvals are withdrawn, their run tokens refused, their cleanups dropped, and each card moves
+where Cancel would put it. Queued work that never started stays queued for the owner's other
+runners. The next heartbeat names the ended work in `cancel` or `stop`. Both dialogs first read how
+many runs will fail; the member one reads `GET /api/projects/:key/members/:userId/unfinished-runs`
+(the project's owner only).
+
+**A refused key.** Only the `401` with that detail is read as one. A refused claim is logged once
+for all the claim loops, again only after an accepted claim, and the runner retries. A refused
+heartbeat stops that work's processes, setup and test commands included; no branch is pushed, no
+pull request opened and the run's worktree stays on disk. A decision help, an ideas run and a mockup
+run still remove their own checkout and run directory.
+
+**The runner's home.** For a `BOARD_URL` that is not loopback, with `BOARD_HOME` unset, it is
+`~/.aidp/boards/<host>` (`<host>-<port>` with a port), else as before; `runnerHome` in `platform`
+computes it for the runner, `./run stop` and `runner/bin/board-cli.mjs`. The server's home does not
+depend on `BOARD_URL`. `<home>/board.json` records which board the home serves, and the daemon
+refuses to start on another's, or on an unrecorded home that already holds `runs`, `worktrees` or
+`repos` when the board is elsewhere. It also refuses a plain-http `BOARD_URL` that is not loopback.
+A project or link with no path is cloned to `<home>/repos/<KEY>`.
+
+**Waiting.** A card's queued work that no connected runner may take carries `runner_wait`, and the
+open card says whose runner it waits for; `task.updated` follows a runner that connects, changes or
+is removed, and each sweep publishes it while such work waits.
+
+**What crosses the network.** To the board: events with agent messages, tool targets and test
+output, reports, specs and plans. From it: task text, specs, project settings, commands, variable
+names and answers. Never: worktrees, `.env` files, variable values, git credentials or the Claude
+login.
+
+**The checks a hosted board skips.** The server reads no run worktree: `save_spec` adds no
+cited-places block, and a plan, an out-of-plan request and Allow files refuse no entry for naming a
+directory without `/`. A migration's order is checked against the base branch as the server fetches
+it at the request (see "Migration approval"); when that fetch fails, the list it checks against is
+old.
+
 ## Agents on a hosted board
 
 This section records decisions of AIDP-258 about how agents run when the board is offered as a
-website. None of it is built yet: it is not built, and `## Users and sign-in` and the rest of this
-document describe what the board does today. Each sibling task listed in the table at the end
-updates this section to what it built when it ships.
+website. The sibling tasks marked done in the table at the end are built; the rest is a decision
+only, and `## Users and sign-in` and the rest of this document describe what the board does today.
+Each sibling task updates this section to what it built when it ships.
 
 **Editions.** The web edition is the board reached as a website. It needs no Claude Code on any
 machine, and its agents run through API requests, with the board's MCP server as their tools. The
@@ -3741,14 +3830,19 @@ local install keeps `claude -p`, the worktree, the guard, the event hooks and th
 tests, as `## A delivery run` describes. The board tells the two apart by a capability list that
 AIDP-307 specifies.
 
-**Account.** The web edition spends API keys only, each user's own (AIDP-303, AIDP-309). A hosted
-board offers no claude.ai login and no subscription rate limits: the Agent SDK's documentation, as
+**Account.** The web edition's own agents are to spend API keys, each user's own (AIDP-303,
+AIDP-309). The hosted board neither offers nor holds a claude.ai login, and offers no subscription
+rate limits: the Agent SDK's documentation, as
 the task quotes it, says third-party products may not offer them without Anthropic's approval. The
 local install will not rely on the CLI's own login: how Claude signs in is a setting of each
 project. AIDP-385 adds the setting, with a Claude subscription's token from `claude setup-token` or
 the machine's login to choose from, and AIDP-303 adds API keys to it. The board never falls back
 from the chosen approach to another. A task or a run overriding its project's choice is AIDP-386's.
 That a local install may also choose an API key for a process is decided under keys below.
+A registered runner spends its machine's own Claude Code login, which never
+reaches the board, and it carries only its owner's runs, plus helps, resumes and cleanups on
+worktrees it holds. Anthropic's current terms are to be checked before the hosted board is offered
+to anyone else.
 
 **Where agents run.** The server-side runner calls the Claude API directly (AIDP-306), with the
 board's MCP server as the agent's tools (AIDP-305). The Agent SDK on a server and Anthropic's
@@ -3784,9 +3878,10 @@ reaches GitHub's API with the project's saved token (see "GitHub"), for pull req
 code through it is not built. Without a checkout the web edition's agents cannot run a command, run
 a test, edit a file or commit.
 
-**Build and Verify.** They stay on the local install. A hosted board gets them through the owner's
-own runner connecting to it (AIDP-308). A hosted sandbox (AIDP-310) is not chosen. A web edition
-with no connected runner carries a task through its plan and no further.
+**Build and Verify.** They run on a user's own machine. A hosted board gets every run kind,
+Build and Verify included, through a runner that user registered (see "A hosted board's runners");
+with none connected, queued work waits and the card says so. A hosted sandbox (AIDP-310) is not
+chosen.
 
 | Task     | Title                                     | State at writing | Takes as given                                                                                                                  |
 | -------- | ----------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -3795,7 +3890,7 @@ with no connected runner carries a task through its plan and no further.
 | AIDP-305 | MCP reachable by API requests             | backlog          | where agents run, hooks, code access                                                                                            |
 | AIDP-306 | A runner that calls the Claude API        | backlog          | where agents run, keys, hooks, code access                                                                                      |
 | AIDP-307 | Edition and capability list               | backlog          | editions, Build and Verify                                                                                                      |
-| AIDP-308 | The owner's runner serving a hosted board | backlog          | editions, Build and Verify                                                                                                      |
+| AIDP-308 | The owner's runner serving a hosted board | done             | editions, Build and Verify                                                                                                      |
 | AIDP-309 | Users, sessions and project membership    | done             | account, keys                                                                                                                   |
 | AIDP-310 | Hosted sandbox for Build and Verify       | backlog          | editions, Build and Verify (a sandbox is not chosen)                                                                            |
 | AIDP-385 | How Claude signs in, per project          | backlog          | account                                                                                                                         |
@@ -3813,8 +3908,8 @@ it), so the journey scans what is around it and the page's own accessibility is 
 
 New migrations, and changes to migrations from the base branch, need the owner's approval. A new
 migration whose name sorts at or before a sibling's, in the worktree or on `origin/<base>` as last
-fetched, is refused by the guard and by the `migration` request, never put to the owner; see
-"Migration approval".
+fetched, is refused by the guard and by the `migration` request, never put to the owner; a hosted
+board's server fetches the base branch first and reads no worktree; see "Migration approval".
 
 The owner's approval of a migration covers its content as well as its path: the guard, the files
 gate and the Bash hook allow only the text the owner reviewed at that path, in the worktree and
@@ -3823,7 +3918,7 @@ see "Migration approval".
 
 In `local` mode (the default) there is no sign-in: the server binds 127.0.0.1 (`HOST` changes it only on a hosted board behind https), answers only to `ALLOWED_HOSTS`, and refuses writes
 from a foreign `Origin`. In `hosted` mode every `/api/` route also needs a session (see "Users and
-sign-in"), sign-in is through a provider when one is set, failed sign-ins are limited per address, and behind an https `PUBLIC_URL` cookies are `Secure` and responses carry the security headers. The runner authenticates with `RUNNER_KEY`; each `claude` process gets
+sign-in"), sign-in is through a provider when one is set, failed sign-ins are limited per address, and behind an https `PUBLIC_URL` cookies are `Secure` and responses carry the security headers. A local board's runner authenticates with `RUNNER_KEY`, a hosted board's with a registered runner's own key; each `claude` process gets
 a run token limited to its run, retired five minutes after the process exits. The runner's own
 events use a separate run token, issued when it takes up the run, that lasts 12 hours; a single
 carry longer than that has its events refused. Runner credentials
