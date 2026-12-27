@@ -16,7 +16,7 @@ import {
 import { api, ApiError } from '../api'
 import { useAnnouncer } from '../announce'
 import { FailureLine, failureAnnouncement } from './FailureLine'
-import { waitingLine } from './waiting'
+import { waitingAnnouncement, WaitingLines, waitingLines } from './waiting'
 import { columns, LABELS, stepPatch } from '../board/columns'
 import { isConflict } from '../errors'
 import { Loaded } from '../Loaded'
@@ -106,17 +106,18 @@ export function CardDrawer() {
     seenProposals.current = new Set(proposals.data.map((p) => p.id))
     if (fresh.length > 0) setMessage(fresh.map((p) => `New proposal: ${p.title}.`).join(' '))
   }, [proposals.data, setMessage])
-  // The waiting line is announced when it appears or changes while the card is open.
-  const waitingText = waitingLine(task.data?.waiting_for ?? null)
-  const seenWaiting = useRef<{ text: string | null } | undefined>(undefined)
+  // A waiting line is announced when it appears or changes while the card is open.
+  const lines = waitingLines(task.data?.waiting_for ?? null, task.data?.runner_wait ?? null)
+  const seenWaiting = useRef<string[] | undefined>(undefined)
   useEffect(() => {
     if (task.data === undefined) return
     const before = seenWaiting.current
-    seenWaiting.current = { text: waitingText }
-    if (before !== undefined && waitingText !== null && before.text !== waitingText) {
-      setMessage(waitingText)
-    }
-  }, [task.data, waitingText, setMessage])
+    seenWaiting.current = lines
+    if (before === undefined) return
+    const text = waitingAnnouncement(before, lines)
+    // Emptied first: a line that went and came back reads the same as the one still in the region.
+    if (text !== null) announceAgain(text)
+  }, [task.data, lines, announceAgain])
   const helps = useQuery({
     queryKey: ['helps', taskId],
     queryFn: () => api.helps(taskId),
@@ -503,7 +504,7 @@ export function CardDrawer() {
               <p className="state-line" ref={stateLine} tabIndex={-1}>
                 {t.key} · {LABELS[t.state]}
               </p>
-              {waitingText !== null && <p className="waiting-line">{waitingText}</p>}
+              <WaitingLines lines={lines} />
               {t.state === 'blocked' && t.block !== null && (
                 <div className="block-reason">
                   <p>{blockText(t.block)}</p>

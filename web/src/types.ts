@@ -120,7 +120,14 @@ export interface TaskView {
   rephrase: RephraseView | null
   /** What holds this task's queued spec or delivery run back; null when nothing does. */
   waiting_for: WaitingFor | null
+  /** Why its queued work waits for a runner, on a hosted board; absent or null when it does not. */
+  runner_wait?: RunnerWait | null
 }
+/** `email` is null when the work, or the runner, is the viewer's own. */
+export type RunnerWait =
+  | { reason: 'none_connected'; email: string | null }
+  | { reason: 'holder_offline'; email: string | null; name: string }
+  | { reason: 'no_starter' }
 /** The tasks a queued run waits for, and whether any one of their runs ending lets it go. */
 export interface WaitingFor {
   keys: string[]
