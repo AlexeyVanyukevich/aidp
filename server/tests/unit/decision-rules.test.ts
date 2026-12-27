@@ -4,6 +4,7 @@ import type { BlockCause, TaskState } from '../../src/shared/vocabulary.js'
 import {
   DECISIONS,
   DECISION_MODES,
+  offered,
   offeredDecisions,
   recommendableActions,
   stands,
@@ -69,7 +70,7 @@ describe('the decision rules, on the shared table', () => {
       expect(stoppedRunActions(facts)).toEqual(['resume', 'cancel'])
     },
   )
-  it('lists the six decisions', () => {
+  it('lists the seven decisions', () => {
     expect(DECISIONS).toEqual([
       'question',
       'spec_review',
@@ -77,6 +78,7 @@ describe('the decision rules, on the shared table', () => {
       'mark_done',
       'proposal',
       'pull_request',
+      'mockup',
     ])
   })
 })
@@ -250,5 +252,62 @@ describe('DECISION_MODES.question', () => {
       'suggest_all',
       'review_plan',
     ])
+  })
+})
+
+describe('the decision mockup (AC26)', () => {
+  const facts = (overrides: Partial<SubjectFacts>): SubjectFacts => ({ ...base, ...overrides })
+  it.each([
+    {
+      name: 'an open mockup with a succeeded round',
+      over: { offeredMockups: ['m1'] },
+      expected: true,
+    },
+    {
+      name: 'a dismissed mockup, or one whose only round is in flight',
+      over: { offeredMockups: [] },
+      expected: false,
+    },
+    {
+      name: 'a project whose newest kits run succeeded with suggestions',
+      over: { kitsRun: 'k1' },
+      expected: true,
+    },
+    { name: 'a project with neither', over: { kitsRun: null }, expected: false },
+  ])('is offered for $name: $expected', ({ over, expected }) => {
+    expect(offered('mockup', facts(over))).toBe(expected)
+  })
+
+  it('offers advise and nothing else', () => {
+    expect([...DECISION_MODES.mockup]).toEqual(['advise'])
+  })
+
+  it.each([
+    {
+      name: 'a mockup that is offered',
+      subject: { mockup_id: 'm1' },
+      over: { offeredMockups: ['m1'] },
+      expected: true,
+    },
+    {
+      name: 'a mockup that is no longer offered',
+      subject: { mockup_id: 'm1' },
+      over: { offeredMockups: ['m2'] },
+      expected: false,
+    },
+    {
+      name: 'the newest kits run',
+      subject: { kits_run: 'k1' },
+      over: { kitsRun: 'k1' },
+      expected: true,
+    },
+    {
+      name: 'an older kits run',
+      subject: { kits_run: 'k1' },
+      over: { kitsRun: 'k2' },
+      expected: false,
+    },
+  ])('stands for $name', ({ subject, over, expected }) => {
+    expect(stands('mockup', subject, facts(over))).toBe(expected)
   })
 })
