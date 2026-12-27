@@ -40,6 +40,7 @@ import { isStartTask } from '../specs/spec.service.js'
 import { acceptedPlanOf, answersOn, planAnswers, planNote } from '../tasks/plan-history.js'
 import { loadPlanHistory, planToKeepFor } from '../tasks/plan-history.queries.js'
 import { foldKey, filterPattern, parseTaskKey } from './board-read.js'
+import { mockupOffered } from '../mockups/mockup.repository.js'
 import { ideasOf, proposalsOf } from '../proposals/proposal.repository.js'
 import { ProposalRefused, ProposalService } from '../proposals/proposal.service.js'
 import {
@@ -710,6 +711,88 @@ async function testOutputOf(ctx: TaskContext, runId: string) {
  * What `get_decision` returns for the help of an idea: the idea, its ideas run, the owner's note
  * and what may be chosen now. There is no task, so no task is named.
  */
+async function mockupDecisionRecord(
+  ctx: ToolContext,
+  head: HelpHead,
+  project: { id: string; key: string; name: string },
+) {
+  const subject = head.subject
+  const common = {
+    decision: head.decision,
+    mode: head.mode,
+    subject,
+    project: { key: project.key, name: project.name },
+  }
+  if (subject !== null && 'kits_run' in subject) {
+    const run = await ctx.db
+      .selectFrom('runs')
+      .select(['number', 'mockup_note'])
+      .where('id', '=', subject.kits_run)
+      .executeTakeFirst()
+    const suggestions = await ctx.db
+      .selectFrom('kit_suggestions')
+      .select([
+        'id',
+        'name',
+        'registry',
+        'source',
+        'version',
+        'deprecated',
+        'deprecation_message',
+        'reason',
+        'adoption_cost',
+      ])
+      .where('run_id', '=', subject.kits_run)
+      .orderBy('position')
+      .execute()
+    return {
+      ...common,
+      kits_run: run === undefined ? null : { number: run.number, note: run.mockup_note },
+      suggestions,
+      offered: await mockupOffered(ctx.db, subject),
+    }
+  }
+  const mockup =
+    subject !== null && 'mockup_id' in subject
+      ? await ctx.db
+          .selectFrom('mockups')
+          .select(['id', 'number', 'title', 'brief', 'kit', 'state', 'picked_variant_id'])
+          .where('id', '=', subject.mockup_id)
+          .executeTakeFirst()
+      : undefined
+  if (mockup === undefined) return { ...common, mockup: null, offered: [] }
+  const latest = await ctx.db
+    .selectFrom('mockup_rounds')
+    .select(['id', 'number', 'note'])
+    .where('mockup_id', '=', mockup.id)
+    .orderBy('number', 'desc')
+    .limit(1)
+    .executeTakeFirst()
+  const variants =
+    latest === undefined
+      ? []
+      : await ctx.db
+          .selectFrom('mockup_variants')
+          .select(['id', 'label', 'html', 'states', 'kit_gaps', 'approximates'])
+          .where('round_id', '=', latest.id)
+          .orderBy('position')
+          .execute()
+  return {
+    ...common,
+    mockup: {
+      number: mockup.number,
+      title: mockup.title,
+      brief: mockup.brief,
+      kit: mockup.kit,
+      state: mockup.state,
+      picked_variant_id: mockup.picked_variant_id,
+    },
+    latest_round: latest === undefined ? null : { number: latest.number, note: latest.note },
+    variants,
+    offered: await mockupOffered(ctx.db, subject as { mockup_id: string }),
+  }
+}
+
 async function ideaDecisionRecord(ctx: ToolContext, head: HelpHead) {
   const project = await ctx.db
     .selectFrom('runs')
@@ -717,6 +800,7 @@ async function ideaDecisionRecord(ctx: ToolContext, head: HelpHead) {
     .select(['projects.id', 'projects.key', 'projects.name'])
     .where('runs.id', '=', ctx.runId)
     .executeTakeFirstOrThrow()
+  if (head.decision === 'mockup') return mockupDecisionRecord(ctx, head, project)
   const subject = head.subject
   const idea =
     subject !== null && 'proposal_id' in subject

@@ -48,7 +48,13 @@ export const sameTitle = (a: string, b: string): boolean =>
 
 /** `Draft n` for a spec run, `Ideas run n` for an ideas run, `Run n` for a delivery run. */
 export const runLabel = (kind: string, number: number): string =>
-  kind === 'spec' ? `Draft ${number}` : kind === 'ideas' ? `Ideas run ${number}` : `Run ${number}`
+  kind === 'spec'
+    ? `Draft ${number}`
+    : kind === 'ideas'
+      ? `Ideas run ${number}`
+      : kind === 'mockup'
+        ? `Mockup run ${number}`
+        : `Run ${number}`
 
 /**
  * The line a filed task ends with. For an ideas run `taskKey` is the project's key: an idea

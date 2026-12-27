@@ -296,3 +296,86 @@ export async function filedMockup(db: Db, mockupId: string): Promise<FiledMockup
     },
   }
 }
+
+/** What a mockup help reads: the mockups and the kits run it may advise on now. */
+export interface MockupHelpFacts {
+  offeredMockups: string[]
+  kitsRun: string | null
+}
+
+/**
+ * The mockups of the project that are open or kept and whose latest round succeeded, and its
+ * newest succeeded kits run with suggestions.
+ */
+export async function mockupHelpFacts(db: Db, projectId: string): Promise<MockupHelpFacts> {
+  const rows = await db
+    .selectFrom('mockups')
+    .select(['id', 'number'])
+    .where('project_id', '=', projectId)
+    .where('state', 'in', ['open', 'kept'])
+    .execute()
+  const offeredMockups: string[] = []
+  for (const row of rows) {
+    const latest = await db
+      .selectFrom('mockup_rounds')
+      .innerJoin('runs', 'runs.id', 'mockup_rounds.run_id')
+      .select('runs.status')
+      .where('mockup_rounds.mockup_id', '=', row.id)
+      .orderBy('mockup_rounds.number', 'desc')
+      .limit(1)
+      .executeTakeFirst()
+    if (latest?.status === 'succeeded') offeredMockups.push(row.id)
+  }
+  const newest = await newestKits(db, projectId)
+  return {
+    offeredMockups,
+    kitsRun: newest !== undefined && newest.suggestions.length > 0 ? newest.run.id : null,
+  }
+}
+
+/**
+ * What a help of the subject may recommend now: for a mockup, the variants of its latest round,
+ * `keep`, `dismiss`, and `file` once it has a pick; for kits, the run's suggestions and `plain`.
+ */
+export async function mockupOffered(
+  db: Db,
+  subject: { mockup_id: string } | { kits_run: string },
+): Promise<string[]> {
+  if ('kits_run' in subject) {
+    const suggestions = await db
+      .selectFrom('kit_suggestions')
+      .select('id')
+      .where('run_id', '=', subject.kits_run)
+      .orderBy('position')
+      .execute()
+    return [...suggestions.map((s) => s.id), 'plain']
+  }
+  const mockup = await db
+    .selectFrom('mockups')
+    .select(['id', 'picked_variant_id'])
+    .where('id', '=', subject.mockup_id)
+    .executeTakeFirst()
+  if (mockup === undefined) return []
+  const latest = await db
+    .selectFrom('mockup_rounds')
+    .select('id')
+    .where('mockup_id', '=', mockup.id)
+    .orderBy('number', 'desc')
+    .limit(1)
+    .executeTakeFirst()
+  const variants =
+    latest === undefined
+      ? []
+      : await db
+          .selectFrom('mockup_variants')
+          .select('id')
+          .where('round_id', '=', latest.id)
+          .orderBy('position')
+          .execute()
+  return [
+    ...variants.map((v) => v.id),
+    'keep',
+    'dismiss',
+    ...(mockup.picked_variant_id === null ? [] : ['file']),
+  ]
+}
