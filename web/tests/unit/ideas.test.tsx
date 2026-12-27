@@ -49,6 +49,12 @@ describe('the ideas notice', () => {
   })
 })
 
+describe('the mockups notice', () => {
+  it('refreshes the project’s mockups queries', () => {
+    expect(keysFor({ topic: 'mockups.updated', key: 'PAY' })).toEqual([['mockups', 'PAY']])
+  })
+})
+
 describe('the card of an idea (AC24)', () => {
   const idea: CardProposal = {
     id: 'p1',

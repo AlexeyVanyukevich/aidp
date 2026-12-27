@@ -710,3 +710,45 @@ export function decisionRenderers(
     ),
   }
 }
+
+/**
+ * What the help of a mockup, or of the kits of a request, produced: its failure, or the one thing
+ * it recommends, under a heading of `level`. `recommended` is already in words.
+ */
+export function MockupHelpPanel({
+  subject,
+  failure,
+  suggestion,
+  level,
+}: {
+  subject: string
+  failure: string | undefined
+  suggestion: { recommended: string; reasoning: string; unsure: string } | undefined
+  level: 3 | 4
+}) {
+  const id = useId()
+  const Heading = `h${level}` as const
+  return (
+    <>
+      {failure !== undefined && (
+        <p className="help-failure">
+          No suggestion for {subject}: {failure}
+        </p>
+      )}
+      {suggestion !== undefined && (
+        <section className="help-result" aria-labelledby={`${id}-help`}>
+          <Heading id={`${id}-help`}>Suggestion for {subject}</Heading>
+          <p>
+            <strong>Suggested:</strong> {suggestion.recommended}
+          </p>
+          <p>
+            <strong>Why:</strong> {suggestion.reasoning}
+          </p>
+          <p>
+            <strong>Unsure about:</strong> {suggestion.unsure}
+          </p>
+        </section>
+      )}
+    </>
+  )
+}

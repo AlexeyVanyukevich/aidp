@@ -112,6 +112,7 @@ export function Board() {
             Settings
           </Link>
           <Link to={`/p/${key}/ideas`}>Suggest ideas</Link>
+          <Link to={`/p/${key}/mockups`}>Mockups</Link>
           <Link to={`/p/${key}/report`}>Report</Link>
         </div>
         <form onSubmit={submit} className="new-task">

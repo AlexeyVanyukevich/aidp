@@ -50,6 +50,112 @@ export interface IdeasView {
   helps: HelpView[]
 }
 
+/** The kit a mockup is drawn in, or the project's default. */
+export type MockupKit =
+  | { kind: 'plain' }
+  | {
+      kind: 'kit'
+      name: string
+      registry: 'npm' | 'pypi' | 'crates' | null
+      source: 'project' | 'linked' | 'suggested'
+      version: string | null
+      deprecated: 'yes' | 'no' | 'not_reported'
+    }
+
+export type MockupState = 'open' | 'kept' | 'dismissed' | 'filed'
+
+/** One mockup run: a kits request or the drawing of a round. */
+export interface MockupRun {
+  id: string
+  number: number
+  status: RunView['status']
+  request: 'kits' | 'draw'
+  note: string | null
+  mockup_number: number | null
+  round: number | null
+  reason: string | null
+  created_at: string
+  ended_at: string | null
+}
+
+export interface KitSuggestion {
+  id: string
+  name: string
+  registry: string | null
+  source: 'project' | 'linked' | 'suggested'
+  version: string | null
+  deprecated: 'yes' | 'no' | 'not_reported'
+  deprecation_message: string | null
+  reason: string
+  adoption_cost: string
+  run_number: number
+}
+
+export interface MockupListEntry {
+  number: number
+  title: string
+  state: MockupState
+  kit: MockupKit | null
+  picked_variant_id: string | null
+  filed_task: string | null
+  latest_round: {
+    number: number
+    status: string | null
+    reason: string | null
+    variants: number
+  } | null
+}
+
+export interface MockupsView {
+  kit: MockupKit | null
+  requests: MockupRun[]
+  suggestions: KitSuggestion[]
+  mockups: MockupListEntry[]
+  helps: HelpView[]
+}
+
+export interface MockupVariant {
+  id: string
+  label: string
+  states: string[]
+  kit_gaps: string[]
+  approximates: boolean
+  characters: number
+}
+
+export interface MockupRound {
+  id: string
+  number: number
+  note: string | null
+  based_on_variant_id: string | null
+  run: { id: string; status: RunView['status']; reason: string | null } | null
+  variants: MockupVariant[]
+}
+
+export interface MockupDetail {
+  id: string
+  number: number
+  title: string
+  brief: string
+  state: MockupState
+  kit: MockupKit | null
+  picked_variant_id: string | null
+  filed_task: string | null
+  rounds: MockupRound[]
+}
+
+/** What the owner chose as the kit of a mockup or of the project. */
+export type KitChoice =
+  { choice: 'plain' } | { choice: 'auto' } | { choice: 'suggestion'; suggestion_id: string }
+
+/** A variant's page. */
+export interface MockupPage {
+  html: string
+  states: string[]
+  kit_gaps: string[]
+  approximates: boolean
+}
+
 /** A spec version's prototype page, with the labels of its states and the parts the kit lacks. */
 export interface PrototypeView {
   html: string
@@ -293,6 +399,42 @@ export const api = {
     request<IdeaView>('POST', `/api/projects/${key}/ideas/${ideaId}/settle`, { variant }),
   askIdeaHelp: (key: string, ideaId: string) =>
     request<HelpView>('POST', `/api/projects/${key}/ideas/${ideaId}/helps`, { mode: 'advise' }),
+  mockups: (key: string) => request<MockupsView>('GET', `/api/projects/${key}/mockups`),
+  mockup: (key: string, number: number) =>
+    request<MockupDetail>('GET', `/api/projects/${key}/mockups/${number}`),
+  mockupPage: (key: string, number: number, variantId: string) =>
+    request<MockupPage>('GET', `/api/projects/${key}/mockups/${number}/variants/${variantId}`),
+  requestKits: (key: string, note: string) =>
+    request<MockupRun>('POST', `/api/projects/${key}/kit-suggestions`, note === '' ? {} : { note }),
+  setMockupKit: (key: string, choice: KitChoice) =>
+    request<{ kit: MockupKit | null }>('PUT', `/api/projects/${key}/mockup-kit`, choice),
+  createMockup: (key: string, brief: string, kit: KitChoice | undefined) =>
+    request<{ mockup: { number: number }; run: MockupRun }>(
+      'POST',
+      `/api/projects/${key}/mockups`,
+      kit === undefined ? { brief } : { brief, kit },
+    ),
+  requestRound: (key: string, number: number, note: string, variantId: string | undefined) =>
+    request<unknown>('POST', `/api/projects/${key}/mockups/${number}/rounds`, {
+      note,
+      ...(variantId === undefined ? {} : { variant_id: variantId }),
+    }),
+  pickVariant: (key: string, number: number, variantId: string) =>
+    request<unknown>('POST', `/api/projects/${key}/mockups/${number}/pick`, {
+      variant_id: variantId,
+    }),
+  settleMockup: (key: string, number: number, outcome: 'keep' | 'dismiss' | 'file') =>
+    request<{ number: number; state: MockupState; task: string | null }>(
+      'POST',
+      `/api/projects/${key}/mockups/${number}/settle`,
+      { outcome },
+    ),
+  askMockupHelp: (key: string, number: number) =>
+    request<HelpView>('POST', `/api/projects/${key}/mockups/${number}/helps`, { mode: 'advise' }),
+  askKitsHelp: (key: string, runNumber: number) =>
+    request<HelpView>('POST', `/api/projects/${key}/kit-suggestions/${runNumber}/helps`, {
+      mode: 'advise',
+    }),
   askProposalHelp: (taskId: string, proposalId: string) =>
     request<HelpView>('POST', `/api/tasks/${taskId}/helps`, {
       decision: 'proposal',

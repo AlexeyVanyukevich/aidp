@@ -6,6 +6,8 @@ import { CardDrawer } from './card/CardDrawer'
 import { useBoardStream } from './stream'
 import { Board } from './routes/Board'
 import { Ideas } from './routes/Ideas'
+import { Mockup } from './routes/Mockup'
+import { Mockups } from './routes/Mockups'
 import { Projects } from './routes/Projects'
 import { Report } from './routes/Report'
 import { Settings } from './routes/Settings'
@@ -25,6 +27,8 @@ export function App({ client }: { client: QueryClient }) {
         <Route path="/" element={<Projects />} />
         <Route path="/p/:key/settings" element={<Settings />} />
         <Route path="/p/:key/ideas" element={<Ideas />} />
+        <Route path="/p/:key/mockups" element={<Mockups />} />
+        <Route path="/p/:key/mockups/:number" element={<Mockup />} />
         <Route path="/p/:key/report" element={<Report />} />
         <Route path="/p/:key" element={<Board />}>
           <Route path=":taskId" element={<CardDrawer />} />
