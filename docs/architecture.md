@@ -734,6 +734,72 @@ with the buttons `File in <KEY>`, `Dismiss` and `Suggest how to settle`.
 `get_phase_record` (the newest 300 entries of the ideas run's phase), the board's reading tools
 and `save_help_result`, and no `get_task` or `get_spec`.
 
+## Mockups
+
+A project's owner asks a session to draw 2 or 3 static variants of a screen, with no task, spec
+or branch, compares them, asks for changes round after round, and keeps, dismisses or files the
+mockup as a task. The Mockups page is `/p/:key/mockups`, reached from the `Mockups` link on the
+board head after `Suggest ideas`; a mockup's page is `/p/:key/mockups/:number`.
+
+**Storage.** Migration 033 adds `mockups` (per project `number` from 1, `title`, `brief`, `kit`,
+`state` of `open`, `kept`, `dismissed` or `filed`, the picked variant, the filed task),
+`mockup_rounds` (per mockup `number`, `note`, the variant it was based on, its run),
+`mockup_variants` (`label`, `html`, `states`, `kit_gaps`, `approximates`) and `kit_suggestions`.
+It adds `projects.mockup_kit` (the default kit; null means the session finds one), `tasks.mockup_id`
+and, on `runs`, `mockup_request` (`kits` or `draw`), `mockup_note` (a kits request's focus note) and
+`mockup_round_id`. Its down step refuses while a mockup or a mockup run exists.
+
+**The run.** A run kind and phase `mockup`, with a project and no task, numbered per project from
+
+1. One mockup run per project is queued or running at a time: another request, simultaneous ones
+   included, is 409 `conflict` with `reason: "in_flight"` and the run's view (the project's row lock
+   and the partial unique index `runs_mockup_in_flight`). The runner carries these runs in its help
+   lane, on its own routes under `/api/runner/mockups/` (`claim`, `heartbeat`, `ended`, `:id/tokens`,
+   `:id/fail`, `:id/release`); the main claim never takes one; a run is never isolated, never resumed,
+   and a lost one is failed once with `the runner was lost`. A run that ends with nothing saved fails
+   with `the session saved nothing`. A mockup run in flight blocks changing its project's repository
+   path. The session is Sonnet at high effort, on a detached checkout with the linked checkouts, with
+   `Read`, `Grep`, `Glob`, `list_projects`, `list_tasks`, `read_task`, `log_step`, `lookup_package` and
+   `lookup_runtime`, and `save_kit_suggestions` (a `kits` run) or `get_mockup` and `save_mockup` (a
+   `draw` run). The lookup tools also reach a help of the decision `mockup` and a spec run of a task
+   with `mockup_id`.
+
+**Routes.** `POST /api/projects/:key/kit-suggestions` (`{ note? }`, at most 1,000 characters) queues
+a kits run. `GET /api/projects/:key/mockups` answers `{ kit, requests, suggestions, mockups, helps }`.
+`POST /api/projects/:key/mockups` (`{ brief, kit? }`, the brief 1 to 4,000 characters) creates a
+mockup with its round 1 and queues a `draw` run; a kit choice is `plain`, `auto` or a `suggestion` of
+the newest succeeded kits run (else 409 `not_offered`). `PUT /api/projects/:key/mockup-kit` stores
+the project's default as a copy. `GET .../mockups/:number` answers the mockup with its rounds and
+variants without their pages, and `GET .../mockups/:number/variants/:variantId` one page.
+`POST .../mockups/:number/rounds` (`{ note, variant_id? }`) draws round n+1 from the picked variant
+(409 `no_pick` when some round has variants and none is picked; with no variant anywhere the round
+redraws from the brief), `.../pick` records a pick, and `.../settle` with `keep`, `dismiss` or `file`
+settles: `file` needs a pick and creates a Backlog task titled with the mockup's title, with `mockup_id`
+set and a provenance line. A settled (`dismissed` or `filed`) mockup is 409 `settled`. Every change
+publishes `mockups.updated` with the project's key; in `hosted` mode only members reach these routes.
+
+**Tools.** `save_kit_suggestions` takes 1 to 5 kits; the server looks each registry up itself and
+stores the latest version and the deprecation, refusing a package that is not found. `save_mockup`
+takes the kit and 2 or 3 variants; every page goes through `checkPrototype`, the kit is compared by
+name, registry and source, a suggested kit is stored as approximated, and a later call of the run
+replaces the round's variants. `get_mockup` gives a draw run its brief, kit, note, earlier rounds and
+base variant, and a spec run of a filed task the picked variant.
+
+**From mockup to spec.** A spec run of a task with `mockup_id` carries `mockup` in its claim; the
+runner writes `mockup.html` in the run directory and the handoff holds a `<mockup>` element with
+the states and kit gaps, never the page. The spec-writer starts the prototype from it.
+
+**Help.** The decision `mockup` has the mode `advise`: it recommends a variant to pick, or `keep`,
+`dismiss` or `file` (only with a pick) for a mockup, and a suggestion or `plain` for kits.
+`POST .../mockups/:number/helps` and `POST .../kit-suggestions/:runNumber/helps` queue it; the
+helper reads the offered variants through `get_decision` and `save_help_result` refuses a
+recommendation not on that list.
+
+**The pages.** A saved page is shown by `PageFrame` (a sandboxed frame under the prototype's
+policy, with a width choice), shared with the spec gate's prototype. A round whose variants
+approximate a kit shows one notice above them. The status region announces what starts and ends,
+and a failed run goes to the problem region, which takes focus.
+
 ## Start the project
 
 For a repository with no code, the owner describes the project on its board and a task, a **Start
