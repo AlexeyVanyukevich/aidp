@@ -34,7 +34,10 @@ const TABLES =
  * Registers the hooks every scenario file needs: its own database, copied from the migrated
  * template the global setup made, and its own board server on that database.
  */
-export function useScenarioBoard(file: string): void {
+export function useScenarioBoard(
+  file: string,
+  options: { authMode?: 'local' | 'hosted' } = {},
+): void {
   let maintenance: Kysely<Database> | undefined
   let name = ''
   let databaseUrl = ''
@@ -62,7 +65,7 @@ export function useScenarioBoard(file: string): void {
         port: 0,
         host: '127.0.0.1',
         allowedHosts: ['127.0.0.1', 'localhost'],
-        authMode: 'local',
+        authMode: options.authMode ?? 'local',
         runnerKey: RUNNER_KEY,
         logLevel: 'silent',
         prPollMs: 180_000,
@@ -205,13 +208,19 @@ export interface RunJson {
   phases: { name: string; status: string; interrupted: boolean }[]
 }
 
+/** The signed-in user a hosted board's `api` calls act as; a local board needs none. */
+export const session = { cookie: '' }
+
 export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
   const response = await fetch(`${base}${path}`, {
     method,
-    headers: body === undefined ? {} : { 'content-type': 'application/json' },
+    headers: {
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      ...(session.cookie === '' ? {} : { cookie: session.cookie }),
+    },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
-  return (await response.json()) as T
+  return (response.status === 204 ? undefined : await response.json()) as T
 }
 
 export const runs = (taskId: string) => api<RunJson[]>('GET', `/api/tasks/${taskId}/runs`)
