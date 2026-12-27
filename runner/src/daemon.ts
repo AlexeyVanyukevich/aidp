@@ -35,7 +35,12 @@ import {
 import { rephraseDescription } from './rephrase.js'
 import { suggestTitle } from './titling.js'
 import { Git } from './git.js'
-import { helpWithOwnClones, ideasWithOwnClones, withOwnClones } from './own-clone.js'
+import {
+  helpWithOwnClones,
+  ideasWithOwnClones,
+  mockupWithOwnClones,
+  withOwnClones,
+} from './own-clone.js'
 import type { CredentialLookup } from './git-token.js'
 import { realKeepAwake, type KeepAwake } from './keep-awake.js'
 import { readLinked } from './linked.js'
@@ -736,7 +741,12 @@ export class Daemon {
           }),
       }),
       this.sideClaims(stop, running, {
-        claim: () => this.api.claimMockups(this.config.runnerId, this.config.claimWaitMs),
+        claim: async () => {
+          const mockup = await this.accepted(
+            this.api.claimMockups(this.config.runnerId, this.config.claimWaitMs),
+          )
+          return mockup === null ? null : mockupWithOwnClones(mockup, this.config.home)
+        },
         release: (work) => this.api.releaseMockup(work.run.id, this.config.runnerId),
         carry: (work) =>
           carryMockup(work, deps).catch((error: unknown) => {

@@ -3,15 +3,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, type BoardApi } from '../../src/api.js'
-import type { HelpWork, IdeasWork, RunnerEvent, Work } from '../../src/contract.js'
+import type { HelpWork, IdeasWork, MockupWork, RunnerEvent, Work } from '../../src/contract.js'
 import { Daemon } from '../../src/daemon.js'
 import type { Phases } from '../../src/delivery.js'
 import { realExec } from '../../src/exec.js'
 import { Git } from '../../src/git.js'
-import { carryHelp, carryIdeas, type HelpDeps } from '../../src/help.js'
+import { carryHelp, carryIdeas, carryMockup, type HelpDeps } from '../../src/help.js'
 import type { ProcessDeps, ProcessInput } from '../../src/phases/process.js'
 import { runPaths } from '../../src/run-steps.js'
-import { RUN, START, checkpoint, harness, resume, withPlan } from '../unit/run-harness.js'
+import { START, checkpoint, harness, resume, withPlan } from '../unit/run-harness.js'
 import { targetRepository, useTestGitIdentity } from './target-repo.js'
 
 /** A help's or ideas run's process: it stays open until it is told to stop. */
@@ -282,7 +282,7 @@ describe('any other 401 (AC48)', () => {
   })
 })
 
-describe('a help and an ideas run whose heartbeat is refused (AC49)', () => {
+describe('a help, an ideas and a mockup run whose heartbeat is refused (AC49)', () => {
   beforeAll(useTestGitIdentity)
 
   const HELP_RUN = '33333333-3333-4333-8333-333333333333'
@@ -331,6 +331,19 @@ describe('a help and an ideas run whose heartbeat is refused (AC49)', () => {
           deps,
         ),
     },
+    {
+      name: 'a mockup run',
+      carry: (repo, deps) =>
+        carryMockup(
+          {
+            run: { id: HELP_RUN, number: 1, request: 'kits', note: null, worktree_path: null },
+            project: { key: 'PAY', name: 'Pay', repo_path: repo, base_branch: 'main' },
+            links: [],
+            draw: null,
+          } satisfies MockupWork,
+          deps,
+        ),
+    },
   ]
 
   it.each(rows)('$name ends its process and removes its checkout', async ({ carry }) => {
@@ -344,6 +357,9 @@ describe('a help and an ideas run whose heartbeat is refused (AC49)', () => {
     const api = {
       helpHeartbeat: refusing,
       ideasHeartbeat: refusing,
+      mockupsHeartbeat: refusing,
+      issueMockupToken: async () => 'token',
+      failMockup: async () => void failed.push('mockup'),
       issueHelpToken: async () => 'token',
       issueIdeasToken: async () => 'token',
       sendEvents: async () => {

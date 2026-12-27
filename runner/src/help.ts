@@ -14,7 +14,7 @@ import {
 } from './linked.js'
 import { diffSections, type DiffSection } from './pr-diff.js'
 import { deleteRunDirectory, removeCheckout, type LogContext } from './worktree-log.js'
-import { newEvent, EventSink } from './sink.js'
+import { newEvent } from './sink.js'
 import { PHASES, helpModel, mockupTools } from './phases/agents.js'
 import { mockupPrompt } from './phases/mockup.js'
 import { attr, escape, linkedProjects } from './phases/handoff.js'
@@ -358,7 +358,7 @@ export interface HelpDeps {
 }
 
 /**
- * A help's or ideas run's heartbeat: the board naming it, or refusing the runner's key, stops its
+ * A help's, ideas run's or mockup run's heartbeat: the board naming it, or refusing the runner's key, stops its
  * process. `gone` asks again, for an event the board refused.
  */
 function watchWork(
@@ -728,14 +728,8 @@ export async function carryMockup(work: MockupWork, deps: HelpDeps): Promise<voi
   const { api, config } = deps
   const runId = work.run.id
   const controller = new AbortController()
-  const heartbeat = setInterval(() => {
-    api
-      .mockupsHeartbeat(config.runnerId, [runId])
-      .then(({ stop }) => {
-        if (stop.includes(runId)) controller.abort()
-      })
-      .catch(() => undefined)
-  }, config.heartbeatMs)
+  const watch = watchWork(() => api.mockupsHeartbeat(config.runnerId, [runId]), runId, controller)
+  const heartbeat = setInterval(() => void watch.beat(), config.heartbeatMs)
   const onRestart = () => controller.abort()
   deps.restart?.addEventListener('abort', onRestart)
   if (deps.restart?.aborted === true) controller.abort()
@@ -777,7 +771,7 @@ export async function carryMockup(work: MockupWork, deps: HelpDeps): Promise<voi
     const { worktree, runDir } = made
     writeHelpAgents(runDir, 'advise')
     token = await api.issueMockupToken(runId)
-    const sink = new EventSink(api, join(runDir, 'events.ndjson'), () => token)
+    const sink = new TakenAwaySink(api, join(runDir, 'events.ndjson'), () => token, watch.gone)
     const sessionId = randomUUID()
     await sink.send([
       newEvent(
@@ -828,6 +822,7 @@ export async function carryMockup(work: MockupWork, deps: HelpDeps): Promise<voi
         : stopped
           ? 'the runner stopped'
           : 'the mockup session ended with an error'
+    if (watch.refused()) return
     await sink.send([
       newEvent(
         { runId, phaseId, agent: phase.agent, type: 'phase_end' },

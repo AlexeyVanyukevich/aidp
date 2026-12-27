@@ -4,7 +4,7 @@
  * after reads a path, `linked.json` and the guard included.
  */
 import { join } from 'node:path'
-import type { Claimed, HelpWork, IdeasWork, LinkedProject, Work } from './contract.js'
+import type { Claimed, HelpWork, IdeasWork, LinkedProject, MockupWork, Work } from './contract.js'
 
 const cloneAt = (home: string, key: string) => join(home, 'repos', key)
 
@@ -57,4 +57,12 @@ export function ideasWithOwnClones(ideas: Claimed<IdeasWork>, home: string): Ide
     project: own(home, ideas.project.key, ideas.project),
     links: ownLinks(home, ideas.links),
   } as IdeasWork
+}
+
+export function mockupWithOwnClones(mockup: Claimed<MockupWork>, home: string): MockupWork {
+  return {
+    ...mockup,
+    project: own(home, mockup.project.key, mockup.project),
+    links: ownLinks(home, mockup.links),
+  } as MockupWork
 }
