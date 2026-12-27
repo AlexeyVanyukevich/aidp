@@ -8,8 +8,15 @@ import {
   openProposalIds,
   proposalsOf,
 } from '../proposals/proposal.repository.js'
+import { mockupHelpFacts, mockupOffered } from '../mockups/mockup.repository.js'
 import type { Bus } from '../../shared/bus.js'
-import { publish, publishIdeasUpdated, publishIdeasUpdatedForRun } from '../../shared/bus.js'
+import {
+  publish,
+  publishIdeasUpdated,
+  publishIdeasUpdatedForRun,
+  publishMockupsUpdated,
+  publishMockupsUpdatedForRun,
+} from '../../shared/bus.js'
 import { ConflictError, NotFoundError, ValidationError } from '../../shared/errors.js'
 import { newToken } from '../../shared/tokens.js'
 import type {
@@ -30,6 +37,7 @@ import {
   recommendableActions,
   specRead,
   ideaFacts,
+  mockupFacts,
   stands,
   subjectOf,
   type CardDecision,
@@ -324,6 +332,15 @@ export async function settleHelps(
   if (await retireHelps(db, helps, facts, now)) await publish(db, { topic: 'help.updated', taskId })
 }
 
+/** The facts of a project's task-less helps: its open ideas, its offered mockups and kits. */
+async function projectFacts(db: Db, projectId: string): Promise<SubjectFacts> {
+  const mockups = await mockupHelpFacts(db, projectId)
+  return {
+    ...mockupFacts(mockups.offeredMockups, mockups.kitsRun),
+    openProposals: await openIdeaIds(db, projectId),
+  }
+}
+
 /**
  * The same for a project's idea helps, called in the transaction of every settle of an idea: a
  * help whose idea is no longer open is stopped, or retired when it had succeeded.
@@ -338,13 +355,16 @@ export async function settleProjectHelps(
     .innerJoin('runs', 'runs.id', 'helps.run_id')
     .select(['helps.id', 'helps.run_id', 'helps.decision', 'helps.subject', 'helps.status'])
     .where('runs.project_id', '=', projectId)
-    .where('helps.decision', '=', 'proposal')
+    .where('helps.decision', 'in', ['proposal', 'mockup'])
     .where('helps.status', 'in', ['queued', 'running', 'succeeded'])
     .where('helps.retired_at', 'is', null)
     .execute()
   if (helps.length === 0) return
-  const facts = ideaFacts(await openIdeaIds(db, projectId))
-  if (await retireHelps(db, helps, facts, now)) await publishIdeasUpdated(db, projectId)
+  const facts = await projectFacts(db, projectId)
+  if (await retireHelps(db, helps, facts, now)) {
+    await publishIdeasUpdated(db, projectId)
+    await publishMockupsUpdated(db, projectId)
+  }
 }
 
 async function retireHelps(
@@ -670,26 +690,31 @@ export class HelpService {
    * succeeded one when the latest is not that. A help that is retired, or whose idea is no
    * longer open, is left out.
    */
-  async forProject(projectId: string, ownProject: string): Promise<HelpView[]> {
+  async forProject(
+    projectId: string,
+    ownProject: string,
+    decision: 'proposal' | 'mockup' = 'proposal',
+  ): Promise<HelpView[]> {
     const all = (await this.db
       .selectFrom('helps')
       .innerJoin('runs', 'runs.id', 'helps.run_id')
       .select([...COLUMNS, 'helps.retired_at'])
       .where('runs.project_id', '=', projectId)
-      .where('helps.decision', '=', 'proposal')
+      .where('helps.decision', '=', decision)
       .where('helps.status', '!=', 'stopped')
       .orderBy('helps.created_at', 'desc')
       .execute()) as (HelpView & { retired_at: Date | null })[]
     if (all.length === 0) return []
-    const facts = ideaFacts(await openIdeaIds(this.db, projectId))
+    const facts = await projectFacts(this.db, projectId)
     const rows = all.filter(
-      (help) => help.retired_at === null && stands('proposal', help.subject as HelpSubject, facts),
+      (help) => help.retired_at === null && stands(decision, help.subject as HelpSubject, facts),
     )
     const keep = new Set<string>()
     const seenLatest = new Set<string>()
     const seenDone = new Set<string>()
     for (const help of rows) {
-      const key = `${(help.subject as { proposal_id?: string } | null)?.proposal_id ?? ''}/${help.mode}`
+      const subject = help.subject as Record<string, string> | null
+      const key = `${subject?.proposal_id ?? subject?.mockup_id ?? subject?.kits_run ?? ''}/${help.mode}`
       if (!seenLatest.has(key)) {
         seenLatest.add(key)
         keep.add(help.id)
@@ -900,6 +925,114 @@ export class HelpService {
     })
   }
 
+  /**
+   * Asks for help with a mockup (`number`) or with the newest kits run (`kits`): the project is
+   * locked, the decision must be offered, and a help run of the project and its help are queued.
+   * A second press while one is in flight answers with it.
+   */
+  async createForMockup(
+    projectId: string,
+    target: { mockupNumber: number } | { kits: number },
+    mode: string,
+    startedBy: string | null = null,
+  ): Promise<HelpView> {
+    const modes: readonly string[] = DECISION_MODES.mockup
+    if (!modes.includes(mode)) throw new ValidationError('Unknown mode', { field: 'mode' })
+    return this.db.transaction().execute(async (trx) => {
+      await trx
+        .selectFrom('projects')
+        .select('id')
+        .where('id', '=', projectId)
+        .forNoKeyUpdate()
+        .execute()
+      const notOffered = () =>
+        new ConflictError('Help with this mockup is not offered now', { reason: 'not_offered' })
+      const facts = await projectFacts(trx, projectId)
+      let subject: { mockup_id: string } | { kits_run: string }
+      if ('mockupNumber' in target) {
+        const mockup = await trx
+          .selectFrom('mockups')
+          .select('id')
+          .where('project_id', '=', projectId)
+          .where('number', '=', target.mockupNumber)
+          .executeTakeFirst()
+        if (mockup === undefined) throw new NotFoundError(`No Mockup ${target.mockupNumber}`)
+        subject = { mockup_id: mockup.id }
+        if (!(facts.offeredMockups ?? []).includes(mockup.id)) throw notOffered()
+      } else {
+        const run = await trx
+          .selectFrom('runs')
+          .select('id')
+          .where('project_id', '=', projectId)
+          .where('kind', '=', 'mockup')
+          .where('mockup_request', '=', 'kits')
+          .where('number', '=', target.kits)
+          .executeTakeFirst()
+        if (run === undefined) throw new NotFoundError(`No kit request ${target.kits}`)
+        subject = { kits_run: run.id }
+        if (facts.kitsRun !== run.id) throw notOffered()
+      }
+      if (!offered('mockup', facts)) throw notOffered()
+      const subjectKey = 'mockup_id' in subject ? 'mockup_id' : 'kits_run'
+      const busy = await trx
+        .selectFrom('helps')
+        .innerJoin('runs', 'runs.id', 'helps.run_id')
+        .select(COLUMNS)
+        .where('runs.project_id', '=', projectId)
+        .where('helps.decision', '=', 'mockup')
+        .where('helps.mode', '=', mode as HelpMode)
+        .where('helps.status', 'in', ['queued', 'running'])
+        .where(
+          sql<boolean>`helps.subject->>${sql.lit(subjectKey)} = ${Object.values(subject)[0] ?? ''}`,
+        )
+        .executeTakeFirst()
+      if (busy !== undefined) return busy as HelpView
+      const last = await trx
+        .selectFrom('runs')
+        .select((eb) => eb.fn.max('number').as('n'))
+        .where('project_id', '=', projectId)
+        .where('kind', '=', 'help')
+        .executeTakeFirst()
+      const run = await trx
+        .insertInto('runs')
+        .values({
+          task_id: null,
+          project_id: projectId,
+          kind: 'help',
+          number: (last?.n ?? 0) + 1,
+          status: 'queued',
+          queued_at: null,
+          started_by: startedBy,
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow()
+      const created = await trx
+        .insertInto('helps')
+        .values({
+          run_id: run.id,
+          approval_id: null,
+          decision: 'mockup',
+          subject: JSON.stringify(subject),
+          question_index: null,
+          mode: mode as HelpMode,
+          status: 'queued',
+          result: null,
+          reason: null,
+          phase_id: null,
+          runner_id: null,
+          started_at: null,
+          ended_at: null,
+          last_heartbeat_at: null,
+          created_at: this.clock(),
+        })
+        .returning(COLUMNS)
+        .executeTakeFirstOrThrow()
+      await publish(trx, { topic: 'help.queued', taskId: null })
+      await publishMockupsUpdated(trx, projectId)
+      return created as HelpView
+    })
+  }
+
   /** Takes the oldest queued help, waiting up to `waitMs` for one. */
   async claim(runnerId: string, waitMs: number): Promise<HelpWork | null> {
     const first = await this.tryClaim(runnerId)
@@ -963,8 +1096,10 @@ export class HelpService {
         ])
         .where('runs.id', '=', help.run_id)
         .executeTakeFirstOrThrow()
-      if (row.task_id === null) await publishIdeasUpdated(trx, row.project_id)
-      else await publish(trx, { topic: 'help.updated', taskId: row.task_id })
+      if (row.task_id === null) {
+        await publishIdeasUpdated(trx, row.project_id)
+        await publishMockupsUpdated(trx, row.project_id)
+      } else await publish(trx, { topic: 'help.updated', taskId: row.task_id })
       // An idea's help has no task: its checkouts are named for its project.
       const taskKey = row.task_id === null ? row.key : `${row.key}-${row.task_number}`
       const ideasRun =
@@ -1357,7 +1492,9 @@ export class HelpService {
         : null
     const facts =
       help.task_id === null
-        ? ideaFacts(projectId === null ? [] : await openIdeaIds(trx, projectId))
+        ? projectId === null
+          ? ideaFacts([])
+          : await projectFacts(trx, projectId)
         : await readSubjectFacts(trx, help.task_id)
     const now = this.clock()
     if (help.subject === null || !stands(help.decision as CardDecision, help.subject, facts)) {
@@ -1396,6 +1533,9 @@ export class HelpService {
         ? await projectKeysOfRun(trx, help.run_id)
         : await projectKeysOf(trx, help.task_id, help.run_id)),
       ...(proposal === undefined ? {} : { offeredVariants: proposal.offered }),
+      ...(mode === 'advise' && ('mockup_id' in subject || 'kits_run' in subject)
+        ? { offeredVariants: await mockupOffered(trx, subject) }
+        : {}),
     })
     if (findings.length > 0)
       return {
@@ -1430,7 +1570,9 @@ export class HelpService {
       .select('task_id')
       .where('id', '=', runId)
       .executeTakeFirstOrThrow()
-    if (run.task_id === null) await publishIdeasUpdatedForRun(trx, runId)
-    else await publish(trx, { topic: 'help.updated', taskId: run.task_id })
+    if (run.task_id === null) {
+      await publishIdeasUpdatedForRun(trx, runId)
+      await publishMockupsUpdatedForRun(trx, runId)
+    } else await publish(trx, { topic: 'help.updated', taskId: run.task_id })
   }
 }

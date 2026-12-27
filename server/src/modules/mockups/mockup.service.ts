@@ -6,6 +6,7 @@ import { newToken } from '../../shared/tokens.js'
 import { ConflictError, NotFoundError, ValidationError } from '../../shared/errors.js'
 import type { MockupKit, MockupRequest } from '../../shared/vocabulary.js'
 import { NO_REQUESTER, type Requester } from '../auth/requester.js'
+import { HelpService, type HelpView } from '../approvals/help.service.js'
 import { TaskRepository } from '../tasks/task.repository.js'
 import {
   mockupRows,
@@ -82,6 +83,7 @@ const tooLong = (field: string, text: string, limit: number) =>
 
 export class MockupService {
   private readonly tasks: TaskRepository
+  private readonly helps: HelpService
 
   constructor(
     private readonly db: Kysely<Database>,
@@ -89,6 +91,7 @@ export class MockupService {
     private readonly clock: () => Date,
   ) {
     this.tasks = new TaskRepository(db)
+    this.helps = new HelpService(db, bus, clock)
   }
 
   private async project(key: string) {
@@ -520,8 +523,30 @@ export class MockupService {
         run_number: newest?.run.number ?? 0,
       })),
       mockups,
-      helps: [],
+      helps: await this.helps.forProject(project.id, project.key, 'mockup'),
     }
+  }
+
+  /** Asks for help with a mockup. */
+  async askHelp(
+    key: string,
+    number: number,
+    mode: string,
+    requester: Requester = NO_REQUESTER,
+  ): Promise<HelpView> {
+    const project = await this.project(key)
+    return this.helps.createForMockup(project.id, { mockupNumber: number }, mode, requester.userId)
+  }
+
+  /** Asks for help with the choice among the suggestions of a kits run. */
+  async askKitsHelp(
+    key: string,
+    runNumber: number,
+    mode: string,
+    requester: Requester = NO_REQUESTER,
+  ): Promise<HelpView> {
+    const project = await this.project(key)
+    return this.helps.createForMockup(project.id, { kits: runNumber }, mode, requester.userId)
   }
 
   async detail(key: string, number: number): Promise<MockupDetail> {

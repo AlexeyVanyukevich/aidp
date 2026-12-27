@@ -49,6 +49,12 @@ const RoundBody = Type.Object(
   { additionalProperties: false },
 )
 
+const HelpBody = Type.Object({ mode: Type.Literal('advise') }, { additionalProperties: false })
+const KitsRunParams = Type.Object({
+  key: Type.String(),
+  runNumber: Type.String({ pattern: '^[1-9][0-9]{0,8}$' }),
+})
+
 const PickBody = Type.Object({ variant_id: Uuid }, { additionalProperties: false })
 
 const SettleBody = Type.Object(
@@ -141,5 +147,33 @@ export function registerMockups(instance: FastifyInstance): void {
         request.body.outcome,
         requesterOf(app, request),
       ),
+  )
+
+  app.post(
+    '/api/projects/:key/mockups/:number/helps',
+    { schema: { params: MockupParams, body: HelpBody } },
+    async (request, reply) => {
+      reply.status(201)
+      return service.askHelp(
+        request.params.key,
+        Number(request.params.number),
+        request.body.mode,
+        requesterOf(app, request),
+      )
+    },
+  )
+
+  app.post(
+    '/api/projects/:key/kit-suggestions/:runNumber/helps',
+    { schema: { params: KitsRunParams, body: HelpBody } },
+    async (request, reply) => {
+      reply.status(201)
+      return service.askKitsHelp(
+        request.params.key,
+        Number(request.params.runNumber),
+        request.body.mode,
+        requesterOf(app, request),
+      )
+    },
   )
 }

@@ -207,6 +207,7 @@ describe('texts', () => {
     const input = { taskKey: 'ASK', kind: 'ideas', proposalKind, runNumber: 1, phase: '' }
     expect(proposedByLine({ ...input, outcome: 'file' })).toBe(text)
     expect(runLabel('ideas', 3)).toBe('Ideas run 3')
+    expect(runLabel('mockup', 4)).toBe('Mockup run 4')
     expect(descriptionLength('x', input)).toBe(`x\n\n${text}`.length)
   })
 
