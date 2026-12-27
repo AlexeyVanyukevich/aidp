@@ -71,14 +71,14 @@ export function Settings() {
 }
 
 /** What the status line says once a member is removed. */
-function removedMessage(email: string, failed: number): string {
+function removedMessage(email: string | null, failed: number): string {
   const runs =
     failed === 0
       ? 'No unfinished runs failed.'
       : failed === 1
         ? '1 unfinished run failed.'
         : `${failed} unfinished runs failed.`
-  return `${email} was removed. ${runs}`
+  return `${email ?? 'The member'} was removed. ${runs}`
 }
 
 /** Members and per-user costs: shown only on a hosted board, where there are users. */
@@ -115,13 +115,13 @@ function Hosted({ projectKey }: { projectKey: string }) {
   })
   const { message, announce } = useAnnouncer()
   const [removing, setRemoving] = useState<Member>()
-  const list = useRef<HTMLUListElement>(null)
+  const membersList = useRef<HTMLUListElement>(null)
   const removed = useRef(false)
   // Once the dialog is gone: until then focus stays inside it.
   useEffect(() => {
     if (removing === undefined && removed.current) {
       removed.current = false
-      list.current?.focus()
+      membersList.current?.focus()
     }
   }, [removing])
   const remove = useMutation({
@@ -146,7 +146,7 @@ function Hosted({ projectKey }: { projectKey: string }) {
             isOwner={list.some((m) => m.user_id === me?.user.id && m.role === 'owner')}
             error={error}
             onAdd={(email) => add.mutate(email)}
-            listRef={list}
+            listRef={membersList}
             onRemove={(member) => {
               remove.reset()
               setRemoving(member)
