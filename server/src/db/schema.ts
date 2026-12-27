@@ -481,6 +481,25 @@ export interface KitSuggestionsTable {
   adoption_cost: string
 }
 
+/** A user's own machine on a hosted board; a removed one keeps its row. */
+export interface RunnersTable {
+  id: Generated<string>
+  owner_id: string
+  name: string
+  /** SHA-256 of the key; the key itself is never stored. */
+  key_hash: string
+  /** Whether it serves every project of its owner; otherwise those in `runner_projects`. */
+  all_projects: boolean
+  created_at: Generated<Date>
+  last_seen_at: NullableTimestamp
+  removed_at: NullableTimestamp
+}
+
+export interface RunnerProjectsTable {
+  runner_id: string
+  project_id: string
+}
+
 export interface Database {
   mockups: MockupsTable
   mockup_rounds: MockupRoundsTable
@@ -508,4 +527,6 @@ export interface Database {
   run_failures: RunFailuresTable
   prices: PricesTable
   pull_results: PullResultsTable
+  runners: RunnersTable
+  runner_projects: RunnerProjectsTable
 }

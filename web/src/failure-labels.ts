@@ -18,5 +18,7 @@ export const FAILURE_LABELS: Record<FailureCause, string> = {
   pr_closed: 'Pull request closed',
   cancelled: 'Cancelled',
   runner_lost: 'Runner lost',
+  runner_removed: 'Runner removed',
+  member_removed: 'Member removed',
   other: 'Other',
 }
