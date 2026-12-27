@@ -3,6 +3,7 @@ body {
 }
 .top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--zl-space-4);
   padding: var(--zl-space-3) var(--zl-space-5);
@@ -41,7 +42,7 @@ body {
 }
 .register {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
   /* A stretched field grows its own label and input rows; a hint that wraps would then push
      the inputs beside it out of line. Each field keeps its height, so inputs align by row. */
   align-items: start;
@@ -51,6 +52,27 @@ body {
 .register > button {
   grid-column: 1 / -1;
   justify-self: start;
+}
+/* A runner's line wraps at any width, a long name included; its edit form takes the whole line. */
+.runners li {
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.runners li > form {
+  inline-size: 100%;
+}
+.register > .runner-actions,
+.register > .runner-projects {
+  grid-column: 1 / -1;
+}
+.runner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zl-space-2);
+}
+.key-lines {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 /* A live region is in the page from the start, so what is written into it is announced. Empty,
    it takes no room. Unlayered, this wins over the kit's layered rules. */
