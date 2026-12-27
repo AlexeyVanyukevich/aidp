@@ -138,6 +138,11 @@ function setUp(options: {
       await new Promise((done) => setTimeout(done, 2))
       return null
     },
+    // Mockup runs share the help lane as well.
+    claimMockups: async () => {
+      await new Promise((done) => setTimeout(done, 2))
+      return null
+    },
     heartbeat: async (_runnerId: string, runIds: string[]) => {
       beats.push({ at: clock().toISOString(), runIds })
       if (options.heartbeatFails === true) throw new Error('fetch failed')
