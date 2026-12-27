@@ -1072,7 +1072,7 @@ documentation is still kept current. To say so:
   request body, names no board fact either; the board does not check that;
 - the pull request's title is the task's title alone and its body starts at the tested section,
   the Verify cuts or the `## Verify report` heading, with no key, run number or spec version, also
-  when a send-back rewrites it. The branch `board/<KEY>-r<run>` keeps its name for every project.
+  when a send-back rewrites it. The local branch `board/<KEY>-r<run>` keeps its name for every project; the name sent to origin gets a numeric suffix when origin has taken it (see A delivery run).
 
 Out of scope: text already in other repositories, a scan of the diff or report by the runner,
 a key in the task's own title, and the generated-by line of a pull request.
@@ -1332,7 +1332,7 @@ zoom.
 ## A delivery run
 
 The runner creates a worktree under `~/.aidp/worktrees/<run>` on `board/<KEY>-r<n>` from
-`origin/<base>`, and a run directory under `~/.aidp/runs/<run>` holding the agents, the
+`origin/<base>`, and the name it sends to origin may carry a suffix, as below. It also makes a run directory under `~/.aidp/runs/<run>` holding the agents, the
 hooks, the MCP configuration, the event buffer and the files Build may change. A run goes through
 stages — `prepare`, `plan`, `build`, `tests`, `verify`, `push`, `pr` — with up to three Build →
 tests → Verify rounds, or four when a failed Verify on attempt 3 judged a Build the runner
@@ -1342,6 +1342,23 @@ already open for the branch. On a runner with neither a GitHub token nor `gh` (s
 `pr_number` or `pr_url`, which the board accepts (a `review` end with one of the two and not the
 other is refused), and the card waits in Review on its pushed branch until the owner attaches a
 pull request opened outside the run, or marks it done. The worktree is removed when the run ends.
+
+**The name sent to origin.** The local branch and the worktree never change name; only the name
+sent to origin, the remote name, can. Before the worktree is made, a run that is not continuing
+lists origin's branches (`git ls-remote --heads origin`, exact names) and takes
+`board/<KEY>-r<n>` when origin lacks it, else the first of `-2`, `-3`, … it lacks. When the name
+differs, the runner sends a `branch_named` tool call whose target names both names, and the server
+saves the remote name in `runs.branch` at once; the claim of a resumed run carries it as
+`remote_branch`, so a Resume uses it for the send, the pull request lookup and the run's end. The
+`push` stage first fetches the remote name: a branch absent from origin, or whose tip is the run's
+own, is sent to as it stands. A tip is the run's own when it equals HEAD, or is an ancestor of HEAD
+that `origin/<base>` does not already hold; any other tip is someone else's, and the runner takes a
+free name as above, so a run blocked at the push on a taken name gets through on Resume. A
+differing name goes out as `<local>:<remote>`; nothing a run that is not continuing sends is
+forced, leased or deletes a branch. A failed listing or fetch blocks the run like any git step. A
+continuing run asks for no name and sends with its lease. When the name has a suffix, the pull
+request body holds one sentence saying the usual name was already taken on origin, with no key,
+run number or spec version.
 
 **The Build context ceiling.** A Build session that has grown long is ended and continued in a
 fresh one, so that every message does not read an ever larger context again. The runner reads
