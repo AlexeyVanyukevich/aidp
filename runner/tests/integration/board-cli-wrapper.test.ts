@@ -10,7 +10,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import { CLI_PATH } from '../../src/self.js'
 
 /** How a stand-in root's `tsx` behaves: a loader that does nothing, one that throws, or none. */
@@ -311,6 +311,8 @@ process.exit(75)
       BOARD_HOME: '',
     }
     const child = spawn(process.execPath, [holder.wrapper, 'daemon'], { stdio: 'ignore', env })
+    // A wrapper that watches the wrong home starts the stand-in again and again: end it.
+    onTestFinished(() => void child.kill('SIGKILL'))
     const ended = new Promise<number | null>((done) => child.on('close', (code) => done(code)))
     await started(holder.count)
     // The old request was removed, or the stand-in would have gone and the loop ended with it.
