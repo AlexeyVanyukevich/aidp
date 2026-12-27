@@ -21,11 +21,11 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  boardHome,
   describeProcess,
   endTree,
   nodeHost,
   portHolders,
+  runnerHome,
   STOP_REQUEST,
   type ProcessHost,
 } from '@board/platform'
@@ -338,7 +338,7 @@ const RUNNER_WAIT_MS = 30_000
 async function endPart(m: Machine, part: Part, record: LiveRecord): Promise<void> {
   const still = () => stillThePart(m, part, record)
   if (part === 'runner') {
-    const home = boardHome(m.env, m.homedir)
+    const home = runnerHome(m.env, m.homedir)
     mkdirSync(home, { recursive: true })
     writeFileSync(join(home, STOP_REQUEST), '')
     if (!(await waitWhile(m, still, RUNNER_WAIT_MS))) return

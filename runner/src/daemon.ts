@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { BoardApi } from './api.js'
+import { claimHome } from './board-home.js'
 import { IsolatedGit, type Mirrored } from './clone.js'
 import { dockerEngine, type ContainerEngine } from './container/engine.js'
 import {
@@ -783,6 +784,8 @@ export async function main(): Promise<void> {
     untestedLine = await checkClaudeVersion(config.claudeBin, {
       allowUntested: config.allowUntested,
     })
+    // Last of the checks, and before the daemon writes anything of its own into the home.
+    claimHome(config.home, config.boardUrl)
   } catch (error) {
     if (!(error instanceof ConfigurationError)) throw error
     console.error(`board-cli: ${error.message}`)

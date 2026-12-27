@@ -11,7 +11,7 @@
 //   the loop with 0; any other exit ends it with that status before the first restart, and after
 //   one is logged and retried every BOARD_CLI_RETRY_SECONDS (10), since a pull caught half done
 //   fails until it finishes. SIGINT, SIGTERM or (on Windows) SIGBREAK writes the stop request,
-//   `<BOARD_HOME>/runner.stop`, which the daemon reads, so it blocks its run and exits; the
+//   `runner.stop` in the runner's home,, which the daemon reads, so it blocks its run and exits; the
 //   daemon is never killed. A request standing when the daemon exits, whoever wrote it, ends
 //   the loop: nothing starts after it, and the request is removed.
 // - Every other command ends with the child's own status.
@@ -63,8 +63,8 @@ async function guard() {
 
 async function daemon() {
   // Here, not at the top: `guard` must reach its own exit 2 whatever fails to load.
-  const { boardHome, STOP_REQUEST } = await import('@board/platform')
-  const request = join(boardHome(process.env, homedir()), STOP_REQUEST)
+  const { runnerHome, STOP_REQUEST } = await import('@board/platform')
+  const request = join(runnerHome(process.env, homedir()), STOP_REQUEST)
   // A request left by a board that stopped before is not this one's.
   rmSync(request, { force: true })
   // Empty, as a blank line in .env leaves it, is the default too.

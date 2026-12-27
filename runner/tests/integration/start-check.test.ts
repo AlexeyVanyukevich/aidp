@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -67,6 +67,97 @@ const ROWS: Row[] = [
 ]
 
 describe('the start check', () => {
+  /** Starts the daemon with `home`, and gives its exit status, or null once it is claiming. */
+  async function starts(home: string, boardUrl: string) {
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      RUNNER_KEY: 'k'.repeat(32),
+      BOARD_URL: boardUrl,
+      BOARD_HOME: home,
+      GH_BIN: FAKE_GH,
+      CLAUDE_BIN: FAKE_CLAUDE,
+    }
+    const windows = process.platform === 'win32'
+    const child = spawn(process.execPath, [CLI_PATH, 'daemon'], {
+      env,
+      detached: !windows,
+      windowsHide: true,
+    })
+    const end = async () => {
+      if (child.exitCode !== null || child.signalCode !== null) return
+      const closed = new Promise((done) => child.on('close', done))
+      if (windows) await endTree(child.pid!, { platform: 'win32', host: nodeHost, graceMs: 0 })
+      else process.kill(-child.pid!, 'SIGKILL')
+      await closed
+    }
+    onTestFinished(end)
+    let stderr = ''
+    child.stderr.on('data', (d: Buffer) => (stderr += d.toString()))
+    const status = await new Promise<number | null>((done) => {
+      child.on('close', (code) => done(code))
+      child.stdout.on('data', (d: Buffer) => {
+        if (d.toString().includes('claiming from')) done(null)
+      })
+    })
+    await end()
+    return { status, lines: stderr.split('\n').filter((l) => l !== '') }
+  }
+
+  // AC16. Port 9 answers nothing: a daemon that starts goes on to claim, and is ended.
+  const HOMES: {
+    name: string
+    recorded?: string
+    holds?: string
+    url: string
+    refused?: RegExp
+    writes?: string
+  }[] = [
+    {
+      name: 'a home that records another board',
+      recorded: 'https://other.example.com',
+      url: 'https://board.example.com',
+      refused: /^board-cli: .*board\.json.*https:\/\/other\.example\.com/,
+    },
+    {
+      name: 'a home with runs and no record, for a board elsewhere',
+      holds: 'runs',
+      url: 'https://board.example.com',
+      refused: /^board-cli: .*runs, worktrees or repos/,
+    },
+    {
+      name: 'an empty home',
+      url: 'https://board.example.com',
+      writes: 'https://board.example.com',
+    },
+    {
+      name: 'a loopback board whose port changed',
+      recorded: 'loopback',
+      holds: 'runs',
+      url: 'http://127.0.0.1:9',
+      writes: 'loopback',
+    },
+  ]
+  it.each(HOMES)(
+    'AC16: $name',
+    async (row) => {
+      const home = mkdtempSync(join(tmpdir(), 'start-check-home-'))
+      onTestFinished(() => rmSync(home, { recursive: true, force: true }))
+      const marker = join(home, 'board.json')
+      if (row.recorded !== undefined) writeFileSync(marker, JSON.stringify({ board: row.recorded }))
+      if (row.holds !== undefined) mkdirSync(join(home, row.holds))
+      const { status, lines } = await starts(home, row.url)
+      if (row.refused !== undefined) {
+        expect(status).toBe(1)
+        expect(lines).toHaveLength(1)
+        expect(lines[0]).toMatch(row.refused)
+        return
+      }
+      expect(status).toBeNull()
+      expect(JSON.parse(readFileSync(marker, 'utf8'))).toEqual({ board: row.writes })
+    },
+    30_000,
+  )
+
   it.each(ROWS)(
     '$name',
     async (row) => {

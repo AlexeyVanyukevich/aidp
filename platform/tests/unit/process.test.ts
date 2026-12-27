@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   boardHome,
+  runnerHome,
   describeProcess,
   endTree,
   isAlive,
@@ -340,5 +341,28 @@ describe('boardHome', () => {
     { env: { BOARD_HOME: '  /srv/board ' }, is: '/srv/board' },
   ])('$env gives $is', ({ env, is }) => {
     expect(boardHome(env, '/home/u').replaceAll('\\', '/')).toBe(is)
+  })
+})
+
+describe('runnerHome', () => {
+  it.each([
+    { url: undefined, set: undefined, is: '/home/u/.aidp' },
+    { url: 'http://127.0.0.1:4100', set: undefined, is: '/home/u/.aidp' },
+    { url: 'http://localhost:9000', set: undefined, is: '/home/u/.aidp' },
+    { url: 'http://[::1]:4100', set: undefined, is: '/home/u/.aidp' },
+    {
+      url: 'https://Board.Example.com/',
+      set: undefined,
+      is: '/home/u/.aidp/boards/board.example.com',
+    },
+    {
+      url: 'https://board.example.com:8443',
+      set: undefined,
+      is: '/home/u/.aidp/boards/board.example.com-8443',
+    },
+    { url: 'https://board.example.com', set: '/elsewhere', is: '/elsewhere' },
+  ])('is $is for BOARD_URL $url and BOARD_HOME $set', ({ url, set, is }) => {
+    const env = { BOARD_URL: url, BOARD_HOME: set }
+    expect(runnerHome(env, '/home/u').replaceAll('\\', '/')).toBe(is)
   })
 })
