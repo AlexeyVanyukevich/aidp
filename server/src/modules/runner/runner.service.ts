@@ -116,6 +116,8 @@ export interface RunWork {
   plan_note: string | null
   /** The plan a Re-run copied into this run; the run starts no planner. */
   kept_plan: { artifact_id: string; from_run: number } | null
+  /** The name the run's branch has on origin when the usual one was taken; null when none. */
+  remote_branch: string | null
   /** A send-back's: the run it continues, and the branch and pull request it works on. */
   continues: {
     run: number
@@ -709,6 +711,7 @@ export class RunnerService {
         kept === undefined || kept.copied_from_run === null
           ? null
           : { artifact_id: kept.id, from_run: kept.copied_from_run },
+      remote_branch: row.continues_run === null ? row.branch : null,
       continues:
         row.continues_run === null || row.branch === null || row.pr_number === null
           ? null
@@ -1191,6 +1194,14 @@ export class RunnerService {
           this.clock(),
           { recordEvent: false },
         )
+        return
+      case 'branch_named':
+        if (context.helpId != null) return
+        await trx
+          .updateTable('runs')
+          .set({ branch: effect.branch })
+          .where('id', '=', context.runId)
+          .execute()
         return
       case 'run_failure': {
         if (context.helpId != null) return

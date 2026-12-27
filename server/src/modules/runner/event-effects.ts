@@ -60,6 +60,8 @@ export type Effect =
     }
   /** A failure that did not end the run: a round that went on, or a block. */
   | { kind: 'run_failure'; eventId: string; failure: FailureRecord; at: Date }
+  /** The name the run's branch has on origin, because the usual one was taken. */
+  | { kind: 'branch_named'; branch: string }
   | {
       kind: 'run_end'
       eventId: string
@@ -323,10 +325,16 @@ export function effectOf(event: RunnerEvent): Effect | undefined {
         contextMd: text(p.context_md),
       }
     }
-    case 'tool_call':
+    case 'tool_call': {
+      if (event.tool === 'branch_named') {
+        const branch = text(p.remote)
+        if (branch === null) bad(event, 'remote is required')
+        return { kind: 'branch_named', branch }
+      }
       return event.tool === 'run_failure'
         ? { kind: 'run_failure', eventId: event.id, failure: failureOf(event, p), at }
         : undefined
+    }
     case 'run_end': {
       const outcome =
         p.outcome === 'review' ||

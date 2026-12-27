@@ -757,6 +757,35 @@ async function queuedCleanup(projectKey = 'PAY', queuedAt = at(1)) {
 const runRow = (id: string) =>
   db().selectFrom('runs').selectAll().where('id', '=', id).executeTakeFirstOrThrow()
 
+describe('a run whose branch name was taken on origin', () => {
+  it('saves the remote name at once, and hands it back on the claim of a resume', async () => {
+    const { runId, token } = await claimed()
+    expect((await runRow(runId)).branch).toBeNull()
+    const sent = await send(token, [
+      event(
+        runId,
+        'tool_call',
+        { remote: 'board/PAY-1-r1-2', default: 'board/PAY-1-r1', reason: 'taken on origin' },
+        { tool: 'branch_named', status: 'ok' },
+      ),
+    ])
+    expect(sent.statusCode).toBe(200)
+    expect(await runRow(runId)).toMatchObject({ status: 'running', branch: 'board/PAY-1-r1-2' })
+
+    await db()
+      .updateTable('runs')
+      .set({ status: 'queued', pending: 'resume', queued_at: at(1) })
+      .where('id', '=', runId)
+      .execute()
+    expect((await claim()).json().work.run.remote_branch).toBe('board/PAY-1-r1-2')
+  })
+
+  it('hands null on the claim of a resume that never renamed', async () => {
+    await queuedResume()
+    expect((await claim()).json().work.run.remote_branch).toBeNull()
+  })
+})
+
 describe('claiming resumes and cleanups', () => {
   it('hands over a resume with its checkpoint, message and allowed files; the card stays Running', async () => {
     const { runId, taskId, phaseId, sessionId } = await queuedResume()
