@@ -795,7 +795,8 @@ the states and kit gaps, never the page. The spec-writer starts the prototype fr
 `dismiss` or `file` (only with a pick) for a mockup, and a suggestion or `plain` for kits.
 `POST .../mockups/:number/helps` and `POST .../kit-suggestions/:runNumber/helps` queue it; the
 helper reads the offered variants through `get_decision` and `save_help_result` refuses a
-recommendation not on that list.
+recommendation not on that list. Asking for another round retires the mockup's advice, and stops a
+help of it still in flight (`settleProjectHelps`).
 
 **The pages.** A saved page is shown by `PageFrame` (a sandboxed frame under the prototype's
 policy, with a width choice), shared with the spec gate's prototype. A round whose variants

@@ -136,3 +136,85 @@ describe('what a mockup helper reads and saves (AC27)', () => {
     expect(ok.isError).toBe(false)
   })
 })
+
+describe('advice when the mockup moves on', () => {
+  /** The advice the Mockups page lists now. */
+  const listed = async (): Promise<(string | undefined)[]> => {
+    const view = await app.inject({ method: 'GET', url: '/api/projects/ASK/mockups' })
+    return (view.json().helps as { result?: { reasoning: string } | null }[]).map(
+      (help) => help.result?.reasoning,
+    )
+  }
+  const pick = (variantId: string) =>
+    app.inject({
+      method: 'POST',
+      url: '/api/projects/ASK/mockups/1/pick',
+      payload: { variant_id: variantId },
+    })
+  const nextRound = () =>
+    app.inject({
+      method: 'POST',
+      url: '/api/projects/ASK/mockups/1/rounds',
+      payload: { note: 'Move the note.' },
+    })
+  const endRound = () =>
+    db()
+      .updateTable('runs')
+      .set({ status: 'succeeded', ended_at: new Date(), queued_at: null })
+      .where('kind', '=', 'mockup')
+      .execute()
+  /** Ends the help with a result, its reasoning the one given. */
+  const answer = (id: string, reasoning: string) =>
+    db()
+      .updateTable('helps')
+      .set({
+        status: 'succeeded',
+        ended_at: new Date(),
+        result: JSON.stringify({ variant: 'keep', reasoning, unsure: 'u' }),
+      })
+      .where('id', '=', id)
+      .execute()
+
+  it('survives a pick, and is gone once another round is asked for', async () => {
+    const { project } = await mockupsProject()
+    const mine = await seedMockup(project.id)
+    await answer((await pressMockup(1)).json().id, 'Round 1 advice')
+    expect((await pick(mine.rounds[0]!.variantIds[0]!)).statusCode).toBe(200)
+    expect(await listed()).toEqual(['Round 1 advice'])
+
+    expect((await nextRound()).statusCode).toBe(201)
+    expect(await listed()).toEqual([])
+    await endRound()
+    expect(await listed()).toEqual([])
+
+    await answer((await pressMockup(1)).json().id, 'Round 2 advice')
+    expect(await listed()).toEqual(['Round 2 advice'])
+  })
+
+  it('leaves the advice on kits and on another mockup', async () => {
+    const { project } = await mockupsProject()
+    await seedKits(project.id, ['a'], 1)
+    const mine = await seedMockup(project.id)
+    await seedMockup(project.id, { number: 2 })
+    await answer((await pressKits(1)).json().id, 'Kits advice')
+    await answer((await pressMockup(2)).json().id, 'Other advice')
+    await answer((await pressMockup(1)).json().id, 'Round 1 advice')
+    await pick(mine.rounds[0]!.variantIds[0]!)
+    expect((await nextRound()).statusCode).toBe(201)
+    expect((await listed()).toSorted()).toEqual(['Kits advice', 'Other advice'])
+  })
+
+  it('stops a help still in flight when another round is asked for', async () => {
+    const { project } = await mockupsProject()
+    const mine = await seedMockup(project.id)
+    const asked = (await pressMockup(1)).json().id
+    await pick(mine.rounds[0]!.variantIds[0]!)
+    await nextRound()
+    await endRound()
+    const help = await db().selectFrom('helps').select(['id', 'status']).executeTakeFirstOrThrow()
+    expect(help).toEqual({ id: asked, status: 'stopped' })
+    const again = await pressMockup(1)
+    expect(again.statusCode).toBe(201)
+    expect(again.json().id).not.toBe(asked)
+  })
+})
