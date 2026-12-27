@@ -223,6 +223,18 @@ async function startStack(cleanup: Cleanup): Promise<void> {
   }
 }
 
+/** The hosted accounts of the runner journeys, each with a project no other journey reads. */
+export interface RunnerAccount {
+  email: string
+  password: string
+  /** The key of their project. */
+  key: string
+}
+
+export const runnerAccounts: Partial<
+  Record<'keeper' | 'waiter' | 'boss' | 'leaver', RunnerAccount>
+> = {}
+
 async function startHosted(cleanup: Cleanup): Promise<void> {
   const root = cleanup.directory('board-ui-hosted-')
   const port = await freePort()
@@ -255,6 +267,12 @@ async function startHosted(cleanup: Cleanup): Promise<void> {
   const third = await addUser('third@example.com')
   // The owner of a project of their own, whose password no other journey changes.
   const owner = await addUser('owner4@example.com')
+  const accounts = {
+    keeper: { ...(await addUser('keeper@example.com')), key: 'RUNX' },
+    waiter: { ...(await addUser('waiter@example.com')), key: 'WAITX' },
+    boss: { ...(await addUser('boss@example.com')), key: 'MEMX' },
+    leaver: { ...(await addUser('leaver@example.com')), key: 'MEMX' },
+  }
   const key = 'HOSTX'
   const ownerKey = 'INVX'
   const ownerRepo = targetRepository(root, 'invite')
@@ -289,6 +307,32 @@ async function startHosted(cleanup: Cleanup): Promise<void> {
       [own.rows[0]!.id, owner.email],
     )
     await db.query('update users set must_change_password = false where email = $1', [owner.email])
+    const projectIds = new Map<string, string>()
+    for (const [name, account] of Object.entries(accounts)) {
+      await db.query('update users set must_change_password = false where email = $1', [
+        account.email,
+      ])
+      let projectId = projectIds.get(account.key)
+      if (projectId === undefined) {
+        const project = await db.query<{ id: string }>(
+          `insert into projects (key, name, repo_path, github_repo, base_branch)
+           values ($1, $2, $3, 'owner/runners', 'main') returning id`,
+          [account.key, `Project ${account.key}`, targetRepository(root, `runners-${account.key}`)],
+        )
+        projectId = project.rows[0]!.id
+        projectIds.set(account.key, projectId)
+        await db.query(
+          `insert into project_test_commands (project_id, name, command, is_default)
+           values ($1, 'tests', 'npm test', true)`,
+          [projectId],
+        )
+      }
+      await db.query(
+        `insert into project_members (project_id, user_id, role)
+         select $1, id, $3 from users where email = $2`,
+        [projectId, account.email, name === 'leaver' ? 'member' : 'owner'],
+      )
+    }
   } finally {
     await db.end()
   }
@@ -301,6 +345,7 @@ async function startHosted(cleanup: Cleanup): Promise<void> {
     throw new Error(`project:hand-over failed:\n${handOver.stdout}\n${handOver.stderr}`)
   cleanup.start('hosted', process.execPath, serverArgs, isolated(root, env))
   await waitForHealth(port)
+  Object.assign(runnerAccounts, accounts)
   published.hosted = {
     baseURL: `http://127.0.0.1:${port}`,
     key,
