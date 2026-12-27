@@ -2361,7 +2361,7 @@ function registerSaveMockup(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     'save_mockup',
     {
-      description: `Save the 2 or 3 variants of this round: each one self-contained static HTML page with inline CSS, no script and no network (images only as data:image/ URLs), at most 60,000 characters, so at most ${MOCKUP_CALL_MAX_CHARACTERS.toLocaleString('en-US')} characters of pages in one call. \`kit\` is the kit you drew in: { name, registry, source, version? } (\`version\` is the one you read in the checkout for source \`project\` or \`linked\`; the board looks up a \`suggested\` kit’s itself), or { plain: true } for plain HTML. \`states\` labels each state a page shows; \`kit_gaps\` names each part the kit lacks. A page the board refuses refuses the whole call, naming the variant and the offence. A later call of this run replaces the round’s variants.`,
+      description: `Save the 2 or 3 variants of this round: each one self-contained static HTML page with inline CSS, no script and no network (images only as data:image/ URLs), at most 60,000 characters, so at most ${MOCKUP_CALL_MAX_CHARACTERS.toLocaleString('en-US')} characters of pages in one call. \`kit\` is the kit you drew in: { name, registry, source, version? } (\`version\` is the one you read in the checkout for source \`project\` or \`linked\`; the board looks up a \`suggested\` kit’s itself), or { plain: true } for plain HTML. \`approximates\` is true when you drew a kit without reading its source, and false when you copied its markup and values from a checkout. \`states\` labels each state a page shows; \`kit_gaps\` names each part the kit lacks. A page the board refuses refuses the whole call, naming the variant and the offence. A later call of this run replaces the round’s variants.`,
       inputSchema: {
         kit: z.union([
           z.object({ plain: z.literal(true) }),
@@ -2434,6 +2434,8 @@ function registerSaveMockup(server: McpServer, ctx: ToolContext): void {
             `This mockup is drawn in ${kept.name}${kept.registry === null ? '' : ` (${kept.registry})`}, source ${kept.source}; ${call.name} differs. Nothing was saved.`,
             true,
           )
+        // Only the session knows whether it read the kit's source; a suggested kit it never did.
+        approximates = call.source === 'suggested' || input.approximates
         let version = call.version ?? null
         let deprecated: 'yes' | 'no' | 'not_reported' = 'not_reported'
         if (call.source === 'suggested') {
@@ -2455,7 +2457,6 @@ function registerSaveMockup(server: McpServer, ctx: ToolContext): void {
               true,
             )
           }
-          approximates = true
         }
         stored =
           kept !== null && kept.kind === 'kit'
