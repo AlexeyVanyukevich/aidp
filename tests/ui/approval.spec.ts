@@ -85,7 +85,9 @@ test('a plan the planner is not sure of waits for approval, and builds once appr
   await expectAccessible(page)
   await note.fill('Keep tests in tests/unit/.')
   await panel.getByRole('button', { name: 'Send answer' }).click()
-  await expect(note).not.toHaveAttribute('aria-invalid', 'true')
+  await expect(
+    card.getByRole('status').filter({ hasText: `${key} answered. The run continues.` }),
+  ).toBeVisible()
   await expect.poll(() => focusedText(page)).toMatch(new RegExp(`^${key} · `))
   await expect(card.getByText(`${key} · Review`)).toBeVisible(RUN)
   await expect(
