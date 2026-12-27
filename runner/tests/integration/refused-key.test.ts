@@ -248,15 +248,29 @@ describe('any other 401 (AC48)', () => {
         return plainRefusal()
       },
     })
-    const claimed = new Daemon(t.h.deps.config, {
+    // The claim loops, where a refused key's line is written, meet the same plain answer.
+    const seen = { main: 0, title: 0, help: 0, ideas: 0 }
+    const claim = async (lane: keyof typeof seen) => {
+      await sleep(2)
+      seen[lane] += 1
+      throw plainRefusal()
+    }
+    const claiming = new Daemon(t.h.deps.config, {
       api: {
-        claim: async () => {
-          throw plainRefusal()
-        },
+        claim: (_id: string, _wait: number, kinds?: readonly string[]) =>
+          claim(kinds?.includes('title') === true ? 'title' : 'main'),
+        claimHelp: () => claim('help'),
+        claimIdeas: () => claim('ideas'),
       } as unknown as BoardApi,
+      git: t.h.deps.git,
       fingerprint: () => 'code',
+      backoffMs: 5,
     })
-    await expect(claimed.runOnce()).rejects.toThrow('401')
+    const stop = new AbortController()
+    const loop = claiming.loop(stop.signal)
+    await until(() => Object.values(seen).every((count) => count >= 2), 'two refusals of each loop')
+    stop.abort()
+    await loop
     const shutdown = new AbortController()
     const run = t.daemon.runOnce(shutdown.signal)
     await until(() => t.held.open && beats >= 3, 'the session and its heartbeats')
