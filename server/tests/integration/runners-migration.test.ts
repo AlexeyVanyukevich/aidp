@@ -1,10 +1,13 @@
+import { readFileSync } from 'node:fs'
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { sql } from 'kysely'
 import { Migrator } from 'kysely/migration'
 import { closeTestDb, createProject, createUser, getTestDb, resetDb } from './helpers.js'
 import { migrations } from '../../src/db/migrations/index.js'
 import { FAILURE_CAUSES } from '../../src/shared/vocabulary.js'
-import { FAILURE_LABELS } from '../../../web/src/failure-labels.js'
+
+// Read as text: the web workspace is outside this one's type check.
+const labels = readFileSync(new URL('../../../web/src/failure-labels.ts', import.meta.url), 'utf8')
 
 beforeEach(resetDb)
 afterAll(closeTestDb)
@@ -58,7 +61,7 @@ describe('034 runners', () => {
   it('names both causes in the board list and the web labels', () => {
     for (const cause of REMOVAL_CAUSES) {
       expect(FAILURE_CAUSES).toContain(cause)
-      expect(Object.keys(FAILURE_LABELS)).toContain(cause)
+      expect(labels).toMatch(new RegExp(`^ {2}${cause}: '.+',`, 'm'))
     }
   })
 })
