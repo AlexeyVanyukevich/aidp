@@ -600,5 +600,26 @@ export function boardHome(env: NodeJS.ProcessEnv, homedir: string): string {
   return env.BOARD_HOME?.trim() || join(homedir, '.aidp')
 }
 
+/** Whether a URL's host name is this machine's own: `localhost`, `127.…` or `::1`. */
+export function isLoopbackHost(hostname: string): boolean {
+  return hostname === 'localhost' || hostname === '[::1]' || /^127(\.\d+){3}$/.test(hostname)
+}
+
+/**
+ * The home a runner serving `BOARD_URL` keeps, so that two boards never share one: `BOARD_HOME`
+ * when set; else `~/.aidp` for a board on this machine, and `~/.aidp/boards/<host>[-<port>]` for
+ * any other. The server's home is `boardHome`, whatever `BOARD_URL` says.
+ */
+export function runnerHome(env: NodeJS.ProcessEnv, homedir: string): string {
+  const home = boardHome(env, homedir)
+  const url = env.BOARD_URL?.trim()
+  if (env.BOARD_HOME?.trim() || !url || !URL.canParse(url)) return home
+  const { hostname, port } = new URL(url)
+  if (isLoopbackHost(hostname)) return home
+  // An IPv6 address's brackets and colons are not a folder name on every OS.
+  const host = hostname.replace(/[[\]]/g, '').replaceAll(':', '_')
+  return join(home, 'boards', port === '' ? host : `${host}-${port}`)
+}
+
 /** The file in the runner's home that asks its daemon to stop (AIDP-265). */
 export const STOP_REQUEST = 'runner.stop'

@@ -1,7 +1,8 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { main, needLocalEnv } from '../../scripts/run.js'
-import { Died, World, type WorldOptions } from './run-world.js'
+import { Died, launcher, record, World, type WorldOptions } from './run-world.js'
 
 const JOURNEYS = 'The browser journeys against the whole product'
 const PLAYWRIGHT = 'npx playwright test --retries=1'
@@ -695,6 +696,23 @@ describe('the checks need Docker only without a test database server', () => {
       env: { TEST_DATABASE_URL: 'postgres://postgres:root@localhost:5432/postgres' },
     })
     expect(w.dockerChecks).toBeGreaterThan(0)
+  })
+})
+
+describe('stop on a hosted board’s runner (AC17)', () => {
+  it('asks it to stop in that board’s own home', async () => {
+    const startedAt = new Date(2026, 11, 8, 15, 0, 0)
+    const w = new World({
+      platform: 'linux',
+      procs: [{ pid: 101, command: launcher('runner'), startedAt }],
+      groups: [101],
+      env: { BOARD_HOME: '', BOARD_URL: 'https://board.example.com' },
+    })
+    mkdirSync(w.runDir, { recursive: true })
+    writeFileSync(join(w.runDir, 'runner.pid'), record(101, startedAt))
+    await main(['stop'], w.machine())
+    expect(existsSync(join(w.dir, '.aidp/boards/board.example.com/runner.stop'))).toBe(true)
+    expect(existsSync(join(w.dir, '.aidp/runner.stop'))).toBe(false)
   })
 })
 

@@ -285,4 +285,40 @@ while (!existsSync(${JSON.stringify(join(root, 'home', 'runner.stop'))})) await 
     expect(result.status).toBe(0)
     expect(count()).toBe(2)
   })
+
+  it('AC17: keeps the stop request of a hosted board in that board’s own home', async () => {
+    const holder = scripted([75], awaitsRequest)
+    const userHome = join(holder.root, 'user')
+    const boardsHome = join(userHome, '.aidp/boards/board.example.com')
+    mkdirSync(boardsHome, { recursive: true })
+    const request = join(boardsHome, 'runner.stop')
+    const other = join(userHome, '.aidp/runner.stop')
+    writeFileSync(request, '')
+    writeFileSync(other, '')
+    writeFileSync(
+      join(holder.root, 'runner/src/cli.ts'),
+      `import { appendFileSync, existsSync } from 'node:fs'
+appendFileSync(${JSON.stringify(join(holder.root, 'calls'))}, 'call\\n')
+while (!existsSync(${JSON.stringify(request)})) await new Promise((done) => setTimeout(done, 50))
+process.exit(75)
+`,
+    )
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      HOME: userHome,
+      USERPROFILE: userHome,
+      BOARD_URL: 'https://board.example.com',
+      BOARD_HOME: '',
+    }
+    const child = spawn(process.execPath, [holder.wrapper, 'daemon'], { stdio: 'ignore', env })
+    const ended = new Promise<number | null>((done) => child.on('close', (code) => done(code)))
+    await started(holder.count)
+    // The old request was removed, or the stand-in would have gone and the loop ended with it.
+    expect(existsSync(request)).toBe(false)
+    writeFileSync(request, '')
+    expect(await ended).toBe(75)
+    expect(holder.count()).toBe(1)
+    expect(existsSync(request)).toBe(false)
+    expect(existsSync(other)).toBe(true)
+  }, 20_000)
 })

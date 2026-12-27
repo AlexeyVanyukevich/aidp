@@ -93,6 +93,36 @@ describe('loadRunnerConfig', () => {
     expect(loadRunnerConfig({ ...BASE, ...extra }).ghBin).toBe(expected)
   })
 
+  it.each([
+    ['loopback', 'http://127.0.0.1:4100', ['.aidp']],
+    ['a hosted board', 'https://board.example.com', ['.aidp', 'boards', 'board.example.com']],
+    [
+      'a hosted board on a port',
+      'https://board.example.com:8443',
+      ['.aidp', 'boards', 'board.example.com-8443'],
+    ],
+  ])('keeps a home of its own for %s (AC15)', (_name, url, parts) => {
+    const loaded = loadRunnerConfig({ ...BASE, BOARD_URL: url })
+    expect(loaded.home).toBe(join(homedir(), ...parts))
+    expect(loadRunnerConfig({ ...BASE, BOARD_URL: url, BOARD_HOME: '/set' }).home).toBe('/set')
+  })
+
+  it.each([
+    ['http://board.example.com', 'refused'],
+    ['http://127.0.0.1:4100', 'loaded'],
+    ['http://localhost:4100', 'loaded'],
+    ['https://board.example.com', 'loaded'],
+  ])('AC18: the board URL %s is %s', (url, expected) => {
+    const load = () => loadRunnerConfig({ ...BASE, BOARD_URL: url })
+    if (expected === 'loaded') expect(load().boardUrl).toBe(url)
+    else {
+      expect(load).toThrow(ConfigurationError)
+      expect(load).toThrow(
+        'Invalid configuration: BOARD_URL must be https unless the board is on this machine',
+      )
+    }
+  })
+
   it('drops a trailing slash from the board URL', () => {
     expect(loadRunnerConfig({ ...BASE, BOARD_URL: 'http://127.0.0.1:4100/' }).boardUrl).toBe(
       'http://127.0.0.1:4100',

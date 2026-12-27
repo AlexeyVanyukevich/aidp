@@ -1,5 +1,5 @@
 import { homedir, hostname } from 'node:os'
-import { boardHome, ConfigurationError } from '@board/platform'
+import { ConfigurationError, isLoopbackHost, runnerHome } from '@board/platform'
 
 export interface RunnerConfig {
   boardUrl: string
@@ -59,18 +59,31 @@ function allowUntested(env: NodeJS.ProcessEnv): boolean {
   throw new ConfigurationError('Invalid configuration: CLAUDE_ALLOW_UNTESTED must be true or false')
 }
 
+/** Plain http would carry the runner's key in the clear to any board but this machine's. */
+function boardUrl(env: NodeJS.ProcessEnv): string {
+  const url = (env.BOARD_URL?.trim() || 'http://127.0.0.1:4100').replace(/\/+$/, '')
+  if (!URL.canParse(url))
+    throw new ConfigurationError('Invalid configuration: BOARD_URL is not a URL')
+  const { protocol, hostname } = new URL(url)
+  if (protocol !== 'https:' && !isLoopbackHost(hostname))
+    throw new ConfigurationError(
+      'Invalid configuration: BOARD_URL must be https unless the board is on this machine',
+    )
+  return url
+}
+
 export function loadRunnerConfig(env: NodeJS.ProcessEnv): RunnerConfig {
   const runnerKey = env.RUNNER_KEY?.trim()
   if (runnerKey === undefined || runnerKey === '')
     throw new ConfigurationError('Invalid configuration: RUNNER_KEY is required')
   return {
-    boardUrl: (env.BOARD_URL?.trim() || 'http://127.0.0.1:4100').replace(/\/+$/, ''),
+    boardUrl: boardUrl(env),
     runnerKey,
     runnerId: env.RUNNER_ID?.trim() || hostname(),
     claudeBin: env.CLAUDE_BIN?.trim() || 'claude',
     ghBin: env.GH_BIN?.trim() || null,
     ...(env.GITHUB_API_URL?.trim() ? { githubApiUrl: env.GITHUB_API_URL.trim() } : {}),
-    home: boardHome(env, homedir()),
+    home: runnerHome(env, homedir()),
     testTimeoutMs: positiveInt(env, 'TEST_TIMEOUT_MS', 1_800_000),
     claimWaitMs: positiveInt(env, 'CLAIM_WAIT_MS', 30_000),
     heartbeatMs: positiveInt(env, 'HEARTBEAT_MS', 30_000),
