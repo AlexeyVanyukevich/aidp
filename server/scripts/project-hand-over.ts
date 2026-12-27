@@ -10,8 +10,9 @@ const databaseUrl = process.env.DATABASE_URL
 if (databaseUrl === undefined) throw new Error('DATABASE_URL is required')
 const db = createDb(databaseUrl)
 try {
-  const keys = await handOver(db, email, rest)
+  const { keys, failed } = await handOver(db, email, rest)
   console.log(`${email} now owns: ${keys.length === 0 ? 'no project' : keys.join(', ')}`)
+  console.log(`Runs of the previous owner failed: ${failed}`)
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error))
   process.exitCode = 1

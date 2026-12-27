@@ -13,6 +13,8 @@ import type { Database } from '../../src/db/schema.js'
 import type { PathRules } from '../../src/modules/projects/repo-path.js'
 import { newToken } from '../../src/shared/tokens.js'
 import { hashPassword } from '../../src/shared/password.js'
+import type { TaskState } from '../../src/shared/vocabulary.js'
+import { seedTask } from './fixtures.js'
 
 /**
  * The suites' default path rules: POSIX rules on every OS, every absolute path a folder whose real
@@ -41,6 +43,8 @@ export async function resetDb(): Promise<void> {
   await sql`truncate table events, phases, artifacts, approval_requests, run_tokens, runs,
     specs, tasks, projects, prices restart identity cascade`.execute(getTestDb())
   await sql`delete from sessions`.execute(getTestDb())
+  // The built-in user outlives a reset, and so would a runner of theirs.
+  await sql`delete from runners`.execute(getTestDb())
   await sql`delete from users where not is_builtin`.execute(getTestDb())
 }
 
@@ -215,4 +219,106 @@ export async function createRunner(
       .values({ runner_id: row.id, project_id: projectId })
       .execute()
   return { id: row.id, key: token, auth: { authorization: `Bearer ${token}` } }
+}
+
+let seededTasks = 0
+
+/**
+ * A run of a new task, or of `taskId`, inserted as it would stand mid-flight. A delivery run gets
+ * an approved spec, which the database requires of it.
+ */
+export async function seedRun(
+  projectId: string,
+  values: {
+    kind: 'spec' | 'delivery' | 'title' | 'help' | 'ideas'
+    started_by: string
+    status: 'queued' | 'running' | 'paused' | 'blocked' | 'succeeded' | 'cancelled' | 'failed'
+    state?: TaskState
+    taskId?: string
+    number?: number
+    runner_id?: string
+    pending?: 'resume' | 'cleanup'
+    continues_run?: number
+    cancel_requested?: boolean
+  },
+): Promise<{ runId: string; taskId: string | null }> {
+  const { state = 'ready', taskId: known, number = 1, ...run } = values
+  const db = getTestDb()
+  let taskId = known ?? null
+  if (taskId === null && run.kind !== 'ideas') {
+    taskId = (await seedTask(db, projectId, { state, number: ++seededTasks })).id
+    if (run.kind === 'delivery')
+      await db
+        .insertInto('specs')
+        .values({ task_id: taskId, version: 1, body_md: 'b', status: 'approved', criteria: null })
+        .execute()
+  }
+  const row = await db
+    .insertInto('runs')
+    .values({
+      ...run,
+      task_id: taskId,
+      ...(run.kind === 'ideas' ? { project_id: projectId } : {}),
+      ...(run.kind === 'delivery' ? { spec_version: 1 } : {}),
+      number,
+      queued_at: run.status === 'queued' || run.pending !== undefined ? new Date() : null,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow()
+  return { runId: row.id, taskId }
+}
+
+/** A help on a run: a question's when it has an approval, else one of the card's decisions. */
+export async function seedHelp(
+  runId: string,
+  values: {
+    status: 'queued' | 'running'
+    runner_id?: string
+    approvalId?: string
+    subject?: object
+  },
+): Promise<string> {
+  const question = values.approvalId !== undefined
+  const row = await getTestDb()
+    .insertInto('helps')
+    .values({
+      run_id: runId,
+      approval_id: values.approvalId ?? null,
+      decision: question ? 'question' : 'stopped_run',
+      subject: values.subject === undefined ? null : JSON.stringify(values.subject),
+      question_index: null,
+      mode: question ? 'suggest' : 'recommend',
+      status: values.status,
+      result: null,
+      reason: null,
+      phase_id: null,
+      runner_id: values.runner_id ?? null,
+      started_at: null,
+      ended_at: null,
+      last_heartbeat_at: null,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow()
+  return row.id
+}
+
+export async function seedApproval(runId: string): Promise<string> {
+  const row = await getTestDb()
+    .insertInto('approval_requests')
+    .values({
+      run_id: runId,
+      phase_id: null,
+      kind: 'question',
+      question: 'q',
+      options: '[]',
+      recommendation: null,
+      context_md: null,
+      status: 'open',
+      answer: null,
+      checkpoint: null,
+      answered_at: null,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow()
+  return row.id
 }

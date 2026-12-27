@@ -172,11 +172,28 @@ export function registerProjects(instance: FastifyInstance): void {
     },
   )
 
+  app.get(
+    '/api/projects/:key/members/:userId/unfinished-runs',
+    { schema: { params: MemberParams } },
+    async (request) =>
+      service.unfinishedRuns(
+        app.db,
+        request.params.key,
+        actorOf(request).id,
+        request.params.userId,
+      ),
+  )
+
   app.delete(
     '/api/projects/:key/members/:userId',
     { schema: { params: MemberParams } },
     async (request, reply) => {
-      await service.removeMember(request.params.key, actorOf(request).id, request.params.userId)
+      await service.removeMember(
+        request.params.key,
+        actorOf(request).id,
+        request.params.userId,
+        isHosted(app) ? { db: app.db, now: app.clock() } : undefined,
+      )
       reply.status(204)
     },
   )

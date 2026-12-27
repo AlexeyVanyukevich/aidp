@@ -1,3 +1,4 @@
+import { endWork } from '../runners/endings.js'
 import { randomBytes } from 'node:crypto'
 import type { Kysely } from 'kysely'
 import type { Database } from '../../db/schema.js'
@@ -76,7 +77,8 @@ export async function handOver(
   db: Kysely<Database>,
   email: string,
   keys: string[] = [],
-): Promise<string[]> {
+  clock: () => Date = () => new Date(),
+): Promise<{ keys: string[]; failed: number }> {
   const clean = cleanEmail(email)
   const user = await db
     .selectFrom('users')
@@ -85,6 +87,7 @@ export async function handOver(
     .executeTakeFirst()
   if (user === undefined) throw new NotFoundError(`No account for ${clean}`)
   return db.transaction().execute(async (trx) => {
+    let failed = 0
     let projects: { id: string; key: string }[]
     if (keys.length > 0) {
       projects = await trx
@@ -105,6 +108,15 @@ export async function handOver(
         .execute()
     }
     for (const project of projects) {
+      const previous = await trx
+        .selectFrom('project_members')
+        .innerJoin('users', 'users.id', 'project_members.user_id')
+        .select('users.id')
+        .where('project_members.project_id', '=', project.id)
+        .where('project_members.role', '=', 'owner')
+        .where('users.id', '!=', user.id)
+        .where('users.is_builtin', '=', false)
+        .execute()
       await trx
         .deleteFrom('project_members')
         .where('project_id', '=', project.id)
@@ -114,7 +126,9 @@ export async function handOver(
         .insertInto('project_members')
         .values({ project_id: project.id, user_id: user.id, role: 'owner' })
         .execute()
+      for (const owner of previous)
+        failed += await endWork(trx, { projectId: project.id, userId: owner.id }, clock())
     }
-    return projects.map((project) => project.key)
+    return { keys: projects.map((project) => project.key), failed }
   })
 }

@@ -11,6 +11,7 @@ import {
   createUser,
   getTestDb,
   resetDb,
+  seedRun,
   signIn,
 } from './helpers.js'
 
@@ -62,12 +63,38 @@ describe('the operator functions (AC19)', () => {
     for (const project of [one, two]) await addMember(project.id, builtin)
     await db().updateTable('project_members').set({ role: 'owner' }).execute()
 
-    expect(await handOver(db(), 'ann@example.com', ['ONE'])).toEqual(['ONE'])
+    expect(await handOver(db(), 'ann@example.com', ['ONE'])).toEqual({ keys: ['ONE'], failed: 0 })
     expect(await owners('ONE')).toEqual([{ user_id: added.id, role: 'owner' }])
     expect(await owners('TWO')).toEqual([{ user_id: builtin, role: 'owner' }])
 
-    expect(await handOver(db(), 'ann@example.com')).toEqual(['TWO'])
+    expect(await handOver(db(), 'ann@example.com')).toEqual({ keys: ['TWO'], failed: 0 })
     expect(await owners('TWO')).toEqual([{ user_id: added.id, role: 'owner' }])
+  })
+
+  it.each([
+    { from: 'a user', failed: 1, status: 'failed' },
+    { from: 'the built-in owner', failed: 0, status: 'queued' },
+  ])('fails $failed of the previous owner’s runs when it takes over from $from', async (row) => {
+    const next = await createUser('next@example.com')
+    const previous =
+      row.from === 'a user' ? (await createUser('old@example.com')).id : await builtinUserId()
+    const project = await createProject('PAY', previous)
+    const { runId } = await seedRun(project, {
+      kind: 'delivery',
+      started_by: previous,
+      status: 'queued',
+    })
+
+    expect(await handOver(db(), next.email, ['PAY'])).toEqual({
+      keys: ['PAY'],
+      failed: row.failed,
+    })
+    const run = await db()
+      .selectFrom('runs')
+      .select('status')
+      .where('id', '=', runId)
+      .executeTakeFirstOrThrow()
+    expect(run.status).toBe(row.status)
   })
 
   it('refuses an unknown account or project', async () => {

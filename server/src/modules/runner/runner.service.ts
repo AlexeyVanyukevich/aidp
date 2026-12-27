@@ -26,6 +26,7 @@ import { openApproval } from '../approvals/approval.service.js'
 import { planAnswers, planNote, previousPlans } from '../tasks/plan-history.js'
 import { loadPlanHistory } from '../tasks/plan-history.queries.js'
 import { claimableRun, lockClaimant } from '../runners/eligibility.js'
+import { REMOVAL_CAUSES } from '../runners/endings.js'
 import { moveFacts, moveTask } from '../tasks/task.moves.js'
 import {
   endRunWithFailure,
@@ -757,6 +758,17 @@ export class RunnerService {
       .where('id', 'in', runIds)
       .execute()
     const mine = (row: (typeof rows)[number]) => row.runner_id === runnerId
+    // A run a removal ended is still the runner's: it learns of it here.
+    const removed = new Set(
+      (
+        await this.db
+          .selectFrom('run_failures')
+          .select('run_id')
+          .where('run_id', 'in', runIds)
+          .where('cause', 'in', REMOVAL_CAUSES)
+          .execute()
+      ).map((row) => row.run_id),
+    )
     return {
       cancel: rows
         .filter(
@@ -765,6 +777,7 @@ export class RunnerService {
             !mine(row) ||
             row.status === 'blocked' ||
             row.status === 'cancelled' ||
+            removed.has(row.id) ||
             // A title or rephrase run is never paused or blocked: once it is not running (the
             // sweeper may have failed it), its process is stopped.
             ((row.kind === 'title' || row.kind === 'rephrase') && row.status !== 'running'),
