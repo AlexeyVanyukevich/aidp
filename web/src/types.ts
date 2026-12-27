@@ -586,3 +586,17 @@ export interface ProjectReport {
   failures: { cause: FailureCause; count: number }[]
   cancelled: number
 }
+
+/** What a user says of a runner of their own: its name and the projects it serves. */
+export interface RunnerInput {
+  name: string
+  projects: 'all' | string[]
+}
+
+export interface RunnerView extends RunnerInput {
+  id: string
+  connected: boolean
+  last_seen_at: string | null
+  /** The unfinished runs it holds, which removing it would fail. */
+  unfinished_runs: number
+}

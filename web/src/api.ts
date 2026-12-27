@@ -16,6 +16,8 @@ import type {
   ProjectWithLinks,
   Platform,
   RunView,
+  RunnerInput,
+  RunnerView,
   SpecView,
   StartView,
   TestCommand,
@@ -262,6 +264,13 @@ export const api = {
       `/api/projects/${key}/report${query === '' ? '' : `?${query}`}`,
     )
   },
+  runners: () => request<RunnerView[]>('GET', '/api/runners'),
+  /** Answers the key this once. */
+  addRunner: (input: RunnerInput) =>
+    request<{ runner: RunnerView; key: string }>('POST', '/api/runners', input),
+  updateRunner: (id: string, input: RunnerInput) =>
+    request<RunnerView>('PATCH', `/api/runners/${id}`, input),
+  removeRunner: (id: string) => request<void>('DELETE', `/api/runners/${id}`),
   projects: () => request<ProjectWithLinks[]>('GET', '/api/projects'),
   createProject: (
     input: Omit<ProjectView, 'id' | 'repo_path' | 'repo_kept'> & { repo_path?: string },
