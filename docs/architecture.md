@@ -781,8 +781,10 @@ publishes `mockups.updated` with the project's key; in `hosted` mode only member
 stores the latest version and the deprecation, refusing a package that is not found. `save_mockup`
 takes the kit and 2 or 3 variants; every page goes through `checkPrototype`, the kit is compared by
 name, registry and source, a suggested kit is stored as approximated, and a later call of the run
-replaces the round's variants. `get_mockup` gives a draw run its brief, kit, note, earlier rounds and
-base variant, and a spec run of a filed task the picked variant.
+replaces the round's variants. One call holds at most 180,000 characters of pages, 3 variants of
+60,000 (`MOCKUP_CALL_MAX_CHARACTERS`); the server's 5 MiB body limit admits that. `get_mockup` gives
+a draw run its brief, kit, note, earlier rounds and base variant, and a spec run of a filed task the
+picked variant.
 
 **From mockup to spec.** A spec run of a task with `mockup_id` carries `mockup` in its claim; the
 runner writes `mockup.html` in the run directory and the handoff holds a `<mockup>` element with
