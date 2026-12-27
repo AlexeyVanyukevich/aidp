@@ -83,7 +83,7 @@ async function running(overrides: { projectId: string; number: number } | undefi
 }
 
 describe('the run_failures table', () => {
-  it('AC1: lists the 17 causes and stores a known one but not another', async () => {
+  it('AC1: lists the 19 causes and stores a known one but not another', async () => {
     expect([...FAILURE_CAUSES]).toEqual([
       'phase_failed',
       'verify_failed',
@@ -101,6 +101,8 @@ describe('the run_failures table', () => {
       'pr_closed',
       'cancelled',
       'runner_lost',
+      'runner_removed',
+      'member_removed',
       'other',
     ])
     const { runId } = await seedQueuedRun(db())
