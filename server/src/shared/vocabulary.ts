@@ -271,6 +271,8 @@ export const FAILURE_CAUSES = [
   'pr_closed',
   'cancelled',
   'runner_lost',
+  'runner_removed',
+  'member_removed',
   'other',
 ] as const
 export type FailureCause = (typeof FAILURE_CAUSES)[number]
