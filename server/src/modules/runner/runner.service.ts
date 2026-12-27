@@ -25,6 +25,7 @@ import { allowedFiles, approvedMigrations, type Answer } from '../approvals/appr
 import { openApproval } from '../approvals/approval.service.js'
 import { planAnswers, planNote, previousPlans } from '../tasks/plan-history.js'
 import { loadPlanHistory } from '../tasks/plan-history.queries.js'
+import { claimableRun, lockClaimant } from '../runners/eligibility.js'
 import { moveFacts, moveTask } from '../tasks/task.moves.js'
 import {
   endRunWithFailure,
@@ -207,6 +208,8 @@ export class RunnerService {
     runnerId: string,
     waitMs: number,
     kinds: readonly RunKind[] = UNNAMED_KINDS,
+    /** A hosted board's: `runnerId` is a registered runner, handed only what it may take. */
+    registered = false,
   ): Promise<Work | null> {
     // Subscribed before the first attempt, so a message sent between it and the wait is kept.
     let woken = false
@@ -217,7 +220,7 @@ export class RunnerService {
       wake?.()
     })
     try {
-      const first = await this.tryClaim(runnerId, kinds)
+      const first = await this.tryClaim(runnerId, kinds, registered)
       if (first !== null || waitMs === 0) return first
       if (!woken) {
         let timer: NodeJS.Timeout | undefined
@@ -227,7 +230,7 @@ export class RunnerService {
         })
         clearTimeout(timer)
       }
-      return await this.tryClaim(runnerId, kinds)
+      return await this.tryClaim(runnerId, kinds, registered)
     } finally {
       unsubscribe()
     }
@@ -247,12 +250,19 @@ export class RunnerService {
    * so a collision only makes two projects' claims wait on each other. No `projects` row is
    * locked.
    */
-  private async tryClaim(runnerId: string, kinds: readonly RunKind[]): Promise<Work | null> {
+  private async tryClaim(
+    runnerId: string,
+    kinds: readonly RunKind[],
+    registered: boolean,
+  ): Promise<Work | null> {
     for (let attempt = 0; attempt < 20; attempt++) {
       const outcome = await this.db.transaction().execute(async (trx) => {
+        const claimant = registered ? await lockClaimant(trx, runnerId) : undefined
+        if (claimant === null) return 'none' as const
         const run = await trx
           .selectFrom('runs')
           .select(['id', 'task_id', 'kind', 'pending', 'resume_message', 'isolated'])
+          .$if(claimant !== undefined, (query) => query.where(claimableRun(claimant!)))
           .where('queued_at', 'is not', null)
           // A run with no task (an ideas run) is claimed on its own routes, never here.
           .where('task_id', 'is not', null)
