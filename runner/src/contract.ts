@@ -277,6 +277,11 @@ export interface RunWork {
   /** The plan a Re-run copied into this run: no planner starts. Absent from an older board. */
   kept_plan?: { artifact_id: string; from_run: number } | null
   /**
+   * The name the run's branch has on origin when the usual one was taken; null when none was
+   * saved, and absent from an older board. A continuing run has none.
+   */
+  remote_branch?: string | null
+  /**
    * A send-back's: the run it continues and the branch and pull request it works on, and the
    * runs whose work is on the branch, nearest first. Absent or null for any other run.
    */

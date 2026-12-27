@@ -363,6 +363,21 @@ describe('effectOf', () => {
     ).toThrow(/failure.cause/)
   })
 
+  it('reads a branch_named event into the remote name, and refuses one with no name', () => {
+    expect(
+      effectOf(
+        event(
+          'tool_call',
+          { remote: 'board/PAY-1-r1-2', default: 'board/PAY-1-r1', reason: 'taken on origin' },
+          { tool: 'branch_named', phase_id: null },
+        ),
+      ),
+    ).toEqual({ kind: 'branch_named', branch: 'board/PAY-1-r1-2' })
+    expect(() =>
+      effectOf(event('tool_call', { default: 'board/PAY-1-r1' }, { tool: 'branch_named' })),
+    ).toThrow(/remote/)
+  })
+
   it('reads a title run’s end with a suggestion', () => {
     expect(effectOf(event('run_end', { outcome: 'suggested' }, { phase_id: null }))).toMatchObject({
       kind: 'run_end',
