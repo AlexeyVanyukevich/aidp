@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { main, needLocalEnv } from '../../scripts/run.js'
-import { Died, launcher, record, World, type WorldOptions } from './run-world.js'
+import { Died, launcher, record, World, type Proc, type WorldOptions } from './run-world.js'
 
 const JOURNEYS = 'The browser journeys against the whole product'
 const PLAYWRIGHT = 'npx playwright test --retries=1'
@@ -716,6 +716,77 @@ describe('stop on a hosted board’s runner (AC17)', () => {
   })
 })
 
+describe('./run runner (AC19)', () => {
+  const KEY = 'k'.repeat(64)
+
+  /** A world whose spawned part lives, leads a group and says it is claiming. */
+  async function runner(argv: string[], env: NodeJS.ProcessEnv, procs: Proc[] = []) {
+    const w = new World({
+      platform: 'linux',
+      env,
+      procs,
+      groups: procs.map((p) => p.pid),
+      tick: (world) => {
+        if (!argv.includes('--bg')) world.signals.emit('SIGINT')
+      },
+    })
+    const before = `RUNNER_KEY=${env.RUNNER_KEY ?? ''}\n`
+    writeFileSync(w.envFile, before)
+    if (procs.length > 0) {
+      mkdirSync(w.runDir, { recursive: true })
+      writeFileSync(join(w.runDir, 'runner.pid'), record(101, w.start))
+    }
+    const spawned: string[] = []
+    const machine = w.machine({
+      spawnPart: (part, logFile) => {
+        spawned.push(part)
+        w.procs.set(201, { pid: 201, command: launcher(part), startedAt: w.now() })
+        w.groups.add(201)
+        appendFileSync(logFile, 'board-cli: runner x claiming from https://board.example.com\n')
+        return 201
+      },
+    })
+    let code: number | undefined
+    let died: Died | undefined
+    try {
+      code = await main(argv, machine)
+    } catch (error) {
+      if (!(error instanceof Died)) throw error
+      died = error
+    }
+    return { w, before, code, died, spawned }
+  }
+
+  it.each([
+    { argv: ['runner', '--bg'], code: 0, alive: true },
+    { argv: ['runner'], code: 130, alive: false },
+  ])('$argv starts the runner part alone', async ({ argv, code, alive }) => {
+    const ran = await runner(argv, { RUNNER_KEY: KEY })
+    expect(ran.died).toBeUndefined()
+    expect(ran.spawned).toEqual(['runner'])
+    expect(ran.code).toBe(code)
+    expect(ran.w.commands).toEqual([])
+    expect(ran.w.dockerChecks).toBe(0)
+    expect(ran.w.procs.has(201)).toBe(alive)
+  })
+
+  it('refuses a blank key, naming it, and writes none', async () => {
+    const { w, before, died, spawned } = await runner(['runner'], { RUNNER_KEY: '' })
+    expect(died?.message).toContain('RUNNER_KEY')
+    expect(spawned).toEqual([])
+    expect(readFileSync(w.envFile, 'utf8')).toBe(before)
+  })
+
+  it('refuses beside a runner already running', async () => {
+    const startedAt = new Date(2026, 11, 8, 15, 0, 0)
+    const { died, spawned } = await runner(['runner'], { RUNNER_KEY: KEY }, [
+      { pid: 101, command: launcher('runner'), startedAt },
+    ])
+    expect(died).toMatchObject({ message: 'A runner is already running here.' })
+    expect(spawned).toEqual([])
+  })
+})
+
 describe('the usage list', () => {
   it.each([[[]], [['-h']], [['--help']]])('%j prints it and gives 0', async (argv) => {
     const { w, code } = await scenario(argv)
@@ -724,6 +795,7 @@ describe('the usage list', () => {
     expect(text).toMatch(/^\.\/run <scenario>\n\n/)
     for (const name of [
       'dev',
+      'runner',
       'stop',
       'test',
       'test:ui',
