@@ -179,6 +179,12 @@ export interface Script {
   afterCeiling?: 'cancel' | 'shutdown' | 'pause'
   /** Every rollover the phase calls make is refused as a gone session, in turn. */
   rolloverGone?: boolean
+  /** The branch names origin already holds. */
+  taken?: string[]
+  /** Origin's branch of the remote name is someone else's, whatever the name. */
+  theirs?: boolean
+  /** Origin's branch listing, or its fetch in the push stage, fails with a GitError. */
+  originFails?: 'list' | 'fetch'
   /** The commits that arrived on the base after the tests, as the push stage lists them. */
   untested?: { sha: string; subject: string }[]
 }
@@ -199,6 +205,8 @@ export function harness(script: Script) {
   /** The body of each pull request created. */
   const prBodies: string[] = []
   const prTitles: string[] = []
+  /** The head branch each pull request lookup and creation used. */
+  const prBranches: string[] = []
   let diffCalls = 0
   /** Where each push and pull request was made. */
   const writes: string[] = []
@@ -249,6 +257,7 @@ export function harness(script: Script) {
     retire: async () => undefined,
     sendEvents: async (_t: string, events: RunnerEvent[]) => {
       for (const e of events) if (e.tool === 'files_gate') order.push('gate')
+      for (const e of events) if (e.tool === 'branch_named') order.push('branch_named')
       if (script.refuse !== undefined && events.some((e) => e.type === 'approval_requested'))
         throw script.refuse
       if (script.runEndFails !== undefined && events.some((e) => e.type === 'run_end'))
@@ -471,8 +480,14 @@ export function harness(script: Script) {
     },
   }
 
+  const freeOf = (name: string) => {
+    const there = script.taken ?? []
+    if (!there.includes(name)) return name
+    for (let n = 2; ; n++) if (!there.includes(`${name}-${n}`)) return `${name}-${n}`
+  }
   const git = {
     prepareWorktree: async (_r: string, _b: string, branch: string, dir: string) => {
+      order.push('worktree')
       gitCalls.push(`worktree ${branch}`)
       if (script.worktreeFiles !== undefined) {
         mkdirSync(dir, { recursive: true })
@@ -542,6 +557,28 @@ export function harness(script: Script) {
     deleteBranch: async () => {
       gitCalls.push('delete branch')
     },
+    freeBranchName: async (_repo: string, name: string) => {
+      order.push('origin names')
+      if (script.originFails === 'list')
+        throw new GitError('git -C /repo ls-remote --heads origin', 'fatal: no network')
+      return freeOf(name)
+    },
+    resolveRemoteName: async (_repo: string, _dir: string, local: string, remote: string) => {
+      order.push('origin check')
+      if (script.originFails === 'fetch')
+        throw new GitError(`git -C /repo fetch origin ${remote}`, 'fatal: no network')
+      const there = (script.taken ?? []).includes(remote)
+      if (!there || script.theirs !== true) return { name: remote, changed: false }
+      return { name: freeOf(local), changed: true }
+    },
+    pushTo: async (dir: string, local: string, remote: string) => {
+      order.push('push')
+      if (local === remote) return git.push(dir, local)
+      writes.push(`push in ${dir}`)
+      const what = script.push?.[pushes++] ?? 'ok'
+      if (what === 'fails') throw new GitError(`git push -u origin ${local}:${remote}`, 'rejected')
+      gitCalls.push(`push ${local}:${remote}`)
+    },
     push: async (dir: string, branch: string) => {
       writes.push(`push in ${dir}`)
       const what = script.push?.[pushes++] ?? 'ok'
@@ -549,7 +586,8 @@ export function harness(script: Script) {
       gitCalls.push(`push ${branch}`)
     },
     opensPullRequests: async () => script.noGh !== true,
-    findPr: async () => {
+    findPr: async (_dir: string, pr: { branch: string }) => {
+      prBranches.push(`find ${pr.branch}`)
       gitCalls.push('find pr')
       return script.prOpen === true
         ? { number: 5, url: 'https://github.com/owner/pay/pull/5' }
@@ -557,8 +595,9 @@ export function harness(script: Script) {
     },
     createPr: async (
       dir: string,
-      pr: { githubRepo: string; base: string; title: string; body: string },
+      pr: { githubRepo: string; base: string; branch: string; title: string; body: string },
     ) => {
+      prBranches.push(`create ${pr.branch}`)
       prBodies.push(pr.body)
       prTitles.push(pr.title)
       writes.push(`create pr in ${dir} for ${pr.githubRepo} on ${pr.base}`)
@@ -699,6 +738,7 @@ export function harness(script: Script) {
     gitCalls,
     prBodies,
     prTitles,
+    prBranches,
     writes,
     handoffs,
     baseCommits,
