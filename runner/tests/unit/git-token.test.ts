@@ -2,7 +2,12 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { loadRunnerConfig } from '../../src/config.js'
 import { Daemon } from '../../src/daemon.js'
-import { gitCredentialLookup, githubSource, type CredentialRun } from '../../src/git-token.js'
+import {
+  gitAccountLookup,
+  gitCredentialLookup,
+  githubSource,
+  type CredentialRun,
+} from '../../src/git-token.js'
 
 const PARENT = {
   PATH: '/usr/bin',
@@ -124,6 +129,51 @@ describe('the runner’s way to GitHub', () => {
       run: () => Promise.reject(new Error('timed out')),
     })
     expect(await credential('o')).toBeNull()
+  })
+
+  it.each([
+    { name: 'under the owner', held: { acme: 'pw', '': 'other' }, answer: 'pw' },
+    { name: 'only without a username', held: { '': 'other' }, answer: null },
+  ])('asks for the account check once, under the owner only: $name', async ({ held, answer }) => {
+    const asked: Asked[] = []
+    const lookupRun: CredentialRun = async (args, options) => {
+      asked.push({ args, ...options })
+      const password = (held as Record<string, string>)[
+        /^username=(.*)$/m.exec(options.input)?.[1] ?? ''
+      ]
+      return password === undefined
+        ? { code: 128, stdout: '' }
+        : { code: 0, stdout: `password=${password}\n` }
+    }
+    expect(await gitAccountLookup({ env: PARENT, run: lookupRun })('acme')).toBe(answer)
+    expect(asked).toHaveLength(1)
+    const [call] = asked
+    expect(call?.input).toBe('protocol=https\nhost=github.com\nusername=acme\n\n')
+    expect(call?.args).toEqual([
+      '-c',
+      'core.askPass=',
+      '-c',
+      'credential.interactive=false',
+      'credential',
+      'fill',
+    ])
+    expect(call?.timeoutMs).toBe(10_000)
+    expect(call?.env).toMatchObject({ GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' })
+    for (const name of ['GIT_ASKPASS', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE', 'RUNNER_KEY'])
+      expect(call?.env).not.toHaveProperty(name)
+  })
+
+  it('takes an account check that timed out as no account', async () => {
+    let calls = 0
+    const account = gitAccountLookup({
+      env: PARENT,
+      run: () => {
+        calls++
+        return Promise.reject(new Error('timed out'))
+      },
+    })
+    expect(await account('acme')).toBeNull()
+    expect(calls).toBe(1)
   })
 
   it('is what a daemon uses when a test injects its environment and lookup', async () => {
