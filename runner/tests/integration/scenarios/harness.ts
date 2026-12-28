@@ -171,7 +171,11 @@ export function isolatedEnv(): NodeJS.ProcessEnv {
 }
 
 /** What an in-process daemon is given in place of this machine's environment and git credential. */
-const noCredential = () => ({ env: isolatedEnv(), credential: async () => null })
+const noCredential = () => ({
+  env: isolatedEnv(),
+  credential: async () => null,
+  account: async () => null,
+})
 
 export const SPEC = `## Requirements
 1. R1 – Retries back off

@@ -1,9 +1,16 @@
 import { mkdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { absolutePath, canonicalPath, foldsCase, type PathDisk } from '@board/platform'
 import type { Exec } from './exec.js'
 import { createGithubApi, type GithubApiOptions } from './github-api.js'
-import { gitCredentialLookup, githubSource, type CredentialLookup } from './git-token.js'
+import { githubRemote, NO_PROMPT, type GithubRemote } from './git-remote.js'
+import {
+  gitAccountLookup,
+  gitCredentialLookup,
+  githubSource,
+  type CredentialLookup,
+} from './git-token.js'
 
 export class GitError extends Error {
   constructor(
@@ -27,6 +34,8 @@ export interface GithubAccess extends GithubApiOptions {
   /** Where `BOARD_GITHUB_TOKEN` is read. */
   env?: NodeJS.ProcessEnv
   credential?: CredentialLookup
+  /** Whether git holds an account under a repository's owner, for push and fetch. */
+  account?: CredentialLookup
 }
 
 export class Git {
@@ -55,12 +64,14 @@ export class Git {
     this.access = access
     this.env = access.env ?? process.env
     this.credential = access.credential ?? gitCredentialLookup({ env: this.env })
+    this.account = access.account ?? gitAccountLookup({ env: this.env })
     this.github = createGithubApi(access)
   }
 
   private readonly access: GithubAccess
   private readonly env: NodeJS.ProcessEnv
   private readonly credential: CredentialLookup
+  private readonly account: CredentialLookup
   private readonly github: ReturnType<typeof createGithubApi>
 
   /** What a second `Git`, sharing this one's repository queues, is made from. */
@@ -101,11 +112,8 @@ export class Git {
       const there = await this.exec('git', ['-C', repo, 'rev-parse', '--git-dir'], {})
       if (there.code === 0) return
       mkdirSync(dirname(repo), { recursive: true })
-      const result = await this.exec(
-        'git',
-        ['clone', '--no-checkout', '--', `${this.cloneBase}/${name}.git`, repo],
-        {},
-      )
+      const url = `${this.cloneBase}/${name}.git`
+      const result = await this.reach(['clone', '--no-checkout', '--', url, repo], url)
       if (result.code !== 0)
         throw new GitError('git clone', (result.stderr || result.stdout).trim())
     })
@@ -171,10 +179,78 @@ export class Git {
     return result.stdout
   }
 
+  /** What a local git read answers, or null when it fails or has nothing to say. */
+  private async answer(args: string[], cwd?: string): Promise<string | null> {
+    try {
+      const result = await this.exec('git', args, cwd === undefined ? {} : { cwd })
+      return result.code === 0 ? result.stdout.trim() : null
+    } catch {
+      return null
+    }
+  }
+
+  /** The github.com repository a command against origin will reach, after git's `insteadOf`. */
+  private async target(args: string[], cloneUrl?: string): Promise<GithubRemote | null> {
+    const url =
+      cloneUrl === undefined
+        ? await this.answer([
+            ...args.slice(0, 2),
+            'remote',
+            'get-url',
+            ...(args[2] === 'push' ? ['--push'] : []),
+            'origin',
+          ])
+        : // Outside any repository: a clone reads no checkout's own configuration.
+          await this.answer(['ls-remote', '--get-url', cloneUrl], tmpdir())
+    return url === null ? null : githubRemote(url)
+  }
+
+  /**
+   * The setting that names the account a command against `remote` signs in with: the repository
+   * owner's when git holds one and neither the URL nor git's configuration names a user.
+   */
+  private async accountFor(
+    remote: GithubRemote,
+    args: string[],
+    cloneUrl?: string,
+  ): Promise<{ given: string[] }> {
+    if (remote.user !== '') return { given: [] }
+    const read = ['config', '--get-urlmatch', 'credential.username', remote.url]
+    const configured =
+      cloneUrl === undefined
+        ? await this.answer([...args.slice(0, 2), ...read])
+        : await this.answer(read, tmpdir())
+    if (configured !== null) return { given: [] }
+    const held = await this.account(remote.owner).catch(() => null)
+    if (held === null) return { given: [] }
+    const setting = `credential.https://github.com.username=${remote.owner}`
+    return { given: ['-c', setting] }
+  }
+
+  /**
+   * Runs a git command that reaches origin (`-C <dir> <subcommand> …`, or a clone of `cloneUrl`):
+   * without a prompt, and under the owner's account when git holds one.
+   */
+  protected async reach(args: string[], cloneUrl?: string): ReturnType<Exec> {
+    const remote = await this.target(args, cloneUrl)
+    const account = remote === null ? null : await this.accountFor(remote, args, cloneUrl)
+    return this.exec('git', [...NO_PROMPT, ...(account?.given ?? []), ...args], {
+      unattended: true,
+    })
+  }
+
+  /** `reach`, whose failure is a `GitError` naming the command without the runner's settings. */
+  protected async reached(args: string[], cloneUrl?: string): Promise<string> {
+    const result = await this.reach(args, cloneUrl)
+    if (result.code !== 0)
+      throw new GitError(`git ${args.join(' ')}`, (result.stderr || result.stdout).trim())
+    return result.stdout
+  }
+
   /** Fetches the base a run starts from; an origin without it is told in the board's words. */
   protected async fetchRequired(repo: string, base: string): Promise<void> {
     const command = `git -C ${repo} fetch origin ${base}`
-    const result = await this.exec('git', ['-C', repo, 'fetch', 'origin', base], {})
+    const result = await this.reach(['-C', repo, 'fetch', 'origin', base])
     if (result.code === 0) return
     const output = (result.stderr || result.stdout).trim()
     if (/couldn't find remote ref/i.test(output))
@@ -194,7 +270,7 @@ export class Git {
   startRepository(repo: string, base: string): Promise<void> {
     return this.exclusive(repo, async () => {
       const branches = async () =>
-        (await this.run('git', ['-C', repo, 'ls-remote', '--heads', 'origin']))
+        (await this.reached(['-C', repo, 'ls-remote', '--heads', 'origin']))
           .split('\n')
           .flatMap((line) => line.split('\trefs/heads/')[1] ?? [])
       const there = await branches()
@@ -216,7 +292,7 @@ export class Git {
         ])
       ).trim()
       try {
-        await this.run('git', ['-C', repo, 'push', 'origin', `${commit}:refs/heads/${base}`])
+        await this.reached(['-C', repo, 'push', 'origin', `${commit}:refs/heads/${base}`])
       } catch (error) {
         // Someone pushed the base meanwhile: the run goes on from theirs.
         if (!(await branches()).includes(base)) throw error
@@ -239,7 +315,7 @@ export class Git {
    */
   prepareContinuingWorktree(repo: string, branch: string, dir: string): Promise<string> {
     return this.exclusive(repo, async () => {
-      await this.run('git', ['-C', repo, 'fetch', 'origin', branch])
+      await this.reached(['-C', repo, 'fetch', 'origin', branch])
       await this.prune(repo)
       const head = (await this.run('git', ['-C', repo, 'rev-parse', `origin/${branch}`])).trim()
       await this.run('git', ['-C', repo, 'worktree', 'add', '-B', branch, dir, `origin/${branch}`])
@@ -280,7 +356,7 @@ export class Git {
    */
   fetchBranch(repo: string, branch: string): Promise<'fetched' | 'missing'> {
     return this.exclusive(repo, async () => {
-      const result = await this.exec('git', ['-C', repo, 'fetch', 'origin', branch], {})
+      const result = await this.reach(['-C', repo, 'fetch', 'origin', branch])
       if (result.code === 0) return 'fetched' as const
       const output = (result.stderr || result.stdout).trim()
       if (/couldn't find remote ref/i.test(output)) return 'missing' as const
@@ -596,13 +672,13 @@ export class Git {
   }
 
   async push(dir: string, branch: string): Promise<void> {
-    await this.run('git', ['-C', dir, 'push', '-u', 'origin', branch])
+    await this.reached(['-C', dir, 'push', '-u', 'origin', branch])
   }
 
   /** A push of the local branch to a remote name: the plain push when they match, never forced. */
   async pushTo(dir: string, local: string, remote: string): Promise<void> {
     if (remote === local) return this.push(dir, local)
-    await this.run('git', ['-C', dir, 'push', '-u', 'origin', `${local}:${remote}`])
+    await this.reached(['-C', dir, 'push', '-u', 'origin', `${local}:${remote}`])
   }
 
   /**
@@ -611,7 +687,7 @@ export class Git {
    */
   async freeBranchName(repo: string, name: string): Promise<string> {
     const there = new Set(
-      (await this.run('git', ['-C', repo, 'ls-remote', '--heads', 'origin']))
+      (await this.reached(['-C', repo, 'ls-remote', '--heads', 'origin']))
         .split('\n')
         .flatMap((line) => line.split('\trefs/heads/')[1] ?? []),
     )
@@ -654,7 +730,7 @@ export class Git {
 
   /** A continuing run's push: forced only if the remote branch is still at `expected`. */
   async pushLeased(dir: string, branch: string, expected: string): Promise<void> {
-    await this.run('git', [
+    await this.reached([
       '-C',
       dir,
       'push',

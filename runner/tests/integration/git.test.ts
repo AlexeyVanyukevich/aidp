@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -8,9 +9,11 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { type Exec, realExec } from '../../src/exec.js'
 import { Git, GitError } from '../../src/git.js'
 import { diffSections } from '../../src/pr-diff.js'
@@ -555,6 +558,231 @@ describe('Git', () => {
   })
 })
 
+describe('commands against origin, over real git', () => {
+  let saved: NodeJS.ProcessEnv
+  let root: string
+  let globalConfig: string
+
+  beforeEach(() => {
+    saved = { ...process.env }
+    root = mkdtempSync(join(tmpdir(), 'origin-'))
+    globalConfig = join(root, 'gitconfig')
+    writeFileSync(globalConfig, '')
+    delete process.env.GIT_TERMINAL_PROMPT
+    delete process.env.GCM_INTERACTIVE
+    Object.assign(process.env, { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: globalConfig })
+  })
+  afterEach(() => {
+    for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
+    Object.assign(process.env, saved)
+  })
+
+  const setGlobal = (key: string, value: string) =>
+    git(['config', '--file', globalConfig, key, value])
+  const slashed = (path: string) => path.replaceAll('\\', '/')
+  /** The subcommand and what follows it: the `-c` settings and `-C <dir>` taken off. */
+  const subcommand = (args: string[]) => {
+    let rest = args
+    while (rest[0] === '-c' || rest[0] === '-C') rest = rest.slice(2)
+    return rest
+  }
+  /** Runs git for real, but records and answers the commands that would reach origin. */
+  const offline = (cwd?: string) => {
+    const remote: string[][] = []
+    const exec: Exec = async (cmd, args, options = {}) => {
+      const [name, ...rest] = subcommand(args)
+      if (
+        name === 'clone' ||
+        (['fetch', 'push', 'ls-remote'].includes(name ?? '') && rest.includes('origin'))
+      ) {
+        remote.push(args)
+        return { code: 0, stdout: '', stderr: '' }
+      }
+      const where = options.cwd ?? cwd
+      return realExec(cmd, args, { ...options, ...(where === undefined ? {} : { cwd: where }) })
+    }
+    return { remote, exec }
+  }
+  /** The account a recorded command names, by its subcommand. */
+  const users = (remote: string[][]) =>
+    remote.map((args) => [
+      subcommand(args)[0],
+      args.find((a) => a.startsWith('credential.https://github.com.username='))?.split('=')[1] ??
+        null,
+    ])
+
+  it('AC1: never prompts, and leaves no askpass program to run', async () => {
+    const server = createServer((_request, response) => {
+      response.writeHead(401, { 'WWW-Authenticate': 'Basic realm="x"' }).end()
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const { repo } = targetRepository()
+      const { port } = server.address() as AddressInfo
+      git(['remote', 'set-url', 'origin', `http://127.0.0.1:${port}/thing.git`], repo)
+      const marker = slashed(join(root, 'marker'))
+      const seen = slashed(join(root, 'seen'))
+      const askpass = slashed(join(root, 'askpass.sh'))
+      writeFileSync(askpass, `#!/bin/sh\necho asked >> "${marker}"\necho x\n`)
+      chmodSync(askpass, 0o755)
+      setGlobal('core.askPass', askpass)
+      setGlobal(
+        'credential.helper',
+        `!f() { echo "$GIT_TERMINAL_PROMPT $GCM_INTERACTIVE" >> "${seen}"; }; f`,
+      )
+      Object.assign(process.env, {
+        GIT_ASKPASS: askpass,
+        SSH_ASKPASS: askpass,
+        NO_PROXY: '127.0.0.1',
+      })
+      const subject = new Git(realExec, FAKE_GH)
+
+      for (const step of [
+        () => subject.fetchBranch(repo, 'main'),
+        () => subject.freeBranchName(repo, 'main'),
+        () => subject.push(repo, 'main'),
+      ])
+        await expect(step()).rejects.toBeInstanceOf(GitError)
+
+      expect(existsSync(marker)).toBe(false)
+      const lines = readFileSync(seen, 'utf8').trim().split('\n')
+      expect(new Set(lines)).toEqual(new Set(['0 never']))
+    } finally {
+      server.closeAllConnections()
+      server.close()
+    }
+  })
+
+  interface Row {
+    name: string
+    url?: string
+    pushUrl?: string
+    repoConfig?: [string, string]
+    globalConfig?: [string, string]
+    holds?: string[]
+    /** The owners the lookup is asked for, and the account of the fetch, listing and push. */
+    asked: string[]
+    fetch: string | null
+    push: string | null
+  }
+  const acme: Pick<Row, 'asked' | 'fetch' | 'push'> = {
+    asked: ['acme', 'acme', 'acme'],
+    fetch: 'acme',
+    push: 'acme',
+  }
+  const untouched: Pick<Row, 'asked' | 'fetch' | 'push'> = { asked: [], fetch: null, push: null }
+  const ROWS: Row[] = [
+    { name: 'the owner’s account is held', ...acme },
+    { name: 'none is held', holds: [], ...acme, fetch: null, push: null },
+    {
+      name: 'the repository names a user for github.com',
+      repoConfig: ['credential.https://github.com.username', 'set'],
+      ...untouched,
+    },
+    {
+      name: 'the global config names a user for github.com',
+      globalConfig: ['credential.https://github.com.username', 'set'],
+      ...untouched,
+    },
+    {
+      name: 'the repository names a user for every host',
+      repoConfig: ['credential.username', 'set'],
+      ...untouched,
+    },
+    {
+      name: 'the global config names a user for every host',
+      globalConfig: ['credential.username', 'set'],
+      ...untouched,
+    },
+    { name: 'the URL names a user', url: 'https://other@github.com/acme/thing.git', ...untouched },
+    { name: 'an SSH remote', url: 'git@github.com:acme/thing.git', ...untouched },
+    { name: 'another host', url: 'https://example.com/acme/thing.git', ...untouched },
+    {
+      name: 'an insteadOf that leads to github.com',
+      url: 'gh:acme/thing.git',
+      repoConfig: ['url.https://github.com/.insteadOf', 'gh:'],
+      ...acme,
+    },
+    {
+      name: 'a push URL of another owner',
+      pushUrl: 'https://github.com/other/thing.git',
+      holds: ['acme', 'other'],
+      asked: ['acme', 'acme', 'other'],
+      fetch: 'acme',
+      push: 'other',
+    },
+  ]
+
+  it.each(ROWS)('AC4: $name', async (row) => {
+    const { repo } = targetRepository()
+    git(['remote', 'set-url', 'origin', row.url ?? 'https://github.com/acme/thing.git'], repo)
+    if (row.pushUrl !== undefined) git(['remote', 'set-url', '--push', 'origin', row.pushUrl], repo)
+    if (row.repoConfig !== undefined) git(['config', ...row.repoConfig], repo)
+    if (row.globalConfig !== undefined) setGlobal(...row.globalConfig)
+    const holds = row.holds ?? ['acme']
+    const asked: string[] = []
+    const { remote, exec } = offline()
+    const subject = new Git(exec, FAKE_GH, undefined, undefined, {
+      account: async (owner) => {
+        asked.push(owner)
+        return holds.includes(owner) ? 'pw' : null
+      },
+    })
+
+    await subject.fetchBranch(repo, 'main')
+    await subject.freeBranchName(repo, 'b')
+    await subject.push(repo, 'main')
+
+    expect(asked).toEqual(row.asked)
+    expect(users(remote)).toEqual([
+      ['fetch', row.fetch],
+      ['ls-remote', row.fetch],
+      ['push', row.push],
+    ])
+  })
+
+  it('AC4: by default asks git under the owner’s name only', async () => {
+    const { repo } = targetRepository()
+    git(['remote', 'set-url', 'origin', 'https://github.com/acme/thing.git'], repo)
+    const requests = slashed(join(root, 'requests'))
+    // Holds a password for a request without a username only.
+    setGlobal(
+      'credential.helper',
+      `!f() { test "$1" = get || return 0; in=$(cat); printf '%s\\n---\\n' "$in" >> "${requests}"; case "$in" in *username=*) ;; *) echo username=someone; echo password=other ;; esac; }; f`,
+    )
+    const { remote, exec } = offline()
+
+    await new Git(exec, FAKE_GH).fetchBranch(repo, 'main')
+
+    const asked = readFileSync(requests, 'utf8').split('---\n').filter(Boolean)
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toContain('username=acme')
+    expect(users(remote)).toEqual([['fetch', null]])
+  })
+
+  it.each([
+    { name: 'a name set in the current directory’s repository', global: false, user: 'acme' },
+    { name: 'a name set in the global config', global: true, user: null },
+  ])('a clone not yet made: $name', async ({ global, user }) => {
+    const { repo: here } = targetRepository()
+    const key = 'credential.https://github.com.username'
+    if (global) setGlobal(key, 'set')
+    else git(['config', key, 'set'], here)
+    const { remote, exec } = offline(here)
+    const subject = new Git(exec, FAKE_GH, undefined, 'https://github.com', {
+      account: async () => 'pw',
+    })
+
+    await subject.ensureClone({
+      repo_path: join(root, 'kept'),
+      repo_kept: true,
+      github_repo: 'acme/thing',
+    })
+
+    expect(users(remote)).toEqual([['clone', user]])
+  })
+})
+
 describe('a free name on origin for the run’s branch', () => {
   const DEFAULT = 'board/PAY-1-r1'
   const spied = () => {
@@ -628,7 +856,7 @@ describe('a free name on origin for the run’s branch', () => {
     expect(tip(remote, `${DEFAULT}-2`)).toBe(git(['rev-parse', 'HEAD'], worktree).trim())
     expect(git(['rev-parse', '--abbrev-ref', 'HEAD'], worktree).trim()).toBe(DEFAULT)
     const pushes = calls.filter((c) => c.includes('push'))
-    expect(pushes.map((c) => c.slice(3).join(' '))).toEqual([
+    expect(pushes.map((c) => c.slice(c.indexOf('push')).join(' '))).toEqual([
       `push -u origin ${DEFAULT}:${DEFAULT}-2`,
     ])
   })
@@ -655,7 +883,9 @@ describe('a free name on origin for the run’s branch', () => {
     await subject.pushTo(worktree, DEFAULT, resolved.name)
 
     expect(tip(remote, DEFAULT)).toBe(git(['rev-parse', 'HEAD'], worktree).trim())
-    const pushes = calls.filter((c) => c.includes('push')).map((c) => c.slice(3).join(' '))
+    const pushes = calls
+      .filter((c) => c.includes('push'))
+      .map((c) => c.slice(c.indexOf('push')).join(' '))
     expect(pushes).toEqual([`push -u origin ${DEFAULT}`])
   })
 

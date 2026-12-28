@@ -90,15 +90,11 @@ export class IsolatedGit extends Git {
         return
       }
       mkdirSync(dirname(mirror), { recursive: true })
-      await this.run('git', [
-        'clone',
-        '--no-checkout',
-        '-c',
-        'core.autocrlf=false',
-        '--',
-        this.urlOf(name),
-        mirror,
-      ])
+      const url = this.urlOf(name)
+      await this.reached(
+        ['clone', '--no-checkout', '-c', 'core.autocrlf=false', '--', url, mirror],
+        url,
+      )
     })
   }
 
@@ -158,8 +154,8 @@ export class IsolatedGit extends Git {
     return this.exclusive(mirror, async () => {
       // Every branch first, so the clone's base is GitHub's; then the continued one by name,
       // which fails when GitHub no longer has it.
-      await this.run('git', ['-C', mirror, 'fetch', 'origin'])
-      await this.run('git', ['-C', mirror, 'fetch', 'origin', branch])
+      await this.reached(['-C', mirror, 'fetch', 'origin'])
+      await this.reached(['-C', mirror, 'fetch', 'origin', branch])
       await this.clone(repo, dir, ['-b', branch, `origin/${branch}`])
       return this.head(dir)
     })
