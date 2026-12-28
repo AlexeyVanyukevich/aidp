@@ -1520,7 +1520,19 @@ entry, after the owner sentence and before the table; the PR tab shows a `neutra
 text `withdrawn` and the same words as a paragraph and a list above the table. A report with
 `pass`, `owner` and `withdrawn` verdicts and no `fail` opens the pull request.
 
-**A project's repository path.** `repo_path` is accepted when it is absolute by the rules of the
+**A project's repository path, per machine.** A path is a fact about one machine. The server
+names its machine with `MACHINE_ID` (`Config.machineId`: the trimmed value, else the host name),
+and table `project_paths` (`project_id`, `machine_id`, `repo_path`; primary key (`project_id`,
+`machine_id`), unique (`machine_id`, `repo_path`)) holds at most one row per project and machine;
+`projects` has no path column. Every project the server returns carries `repo_path` and
+`repo_kept` worked out for its own machine: the machine's row and `repo_kept: false`, or, with no
+row, the board's clone `<home>/repos/<KEY>` exactly as `RepoKeeper.folder` returns it (not resolved)
+and `repo_kept: true`. Two machines sharing one database set different `MACHINE_ID`s, and a machine
+with no row for a project needs no path typed to start working on it: its runner makes its own
+clone. Migration 035 wrote one row, for the machine that ran it, for each project that kept its own
+clone.
+
+A `repo_path` is accepted when it is absolute by the rules of the
 OS the server runs on (a drive or UNC path, with `\` or `/`, on Windows; a path from `/`
 elsewhere), and stored as the folder's real path from Node's native `realpath`: long names instead
 of 8.3 short ones, the case the disk holds, symlinks resolved, no trailing separator
@@ -1528,15 +1540,19 @@ of 8.3 short ones, the case the disk holds, symlinks resolved, no trailing separ
 their own). Each refusal is a `400 validation_error` on `repo_path` with a `details.reason`:
 `not_absolute`; `taken`, with `details.key` naming the project that has it; `not_a_directory`;
 `not_git`. Paths are compared as folders, case-insensitively when the server runs on Windows or
-macOS: a new path against each stored path's real path where that still resolves on this machine,
-and against its text where it does not (a project stored before paths were canonical, or one whose
-clone is gone), and this comes before `not_a_directory`, so such a path is still `taken`. A unique
-violation on `repo_path` after the check, a race lost to another request, answers the same `taken`.
+macOS: a new path against each other project's view on this machine (its row, or its kept folder when it
+has none), each through its real path where that still resolves and its text where it does not
+(one whose clone is gone), and this comes before `not_a_directory`, so such a path is still `taken`.
+Rows of other machines are not compared. A unique violation on (`machine_id`, `repo_path`) after the
+check, a race lost to another request, answers the same `taken`.
 At registration a remote not pointing at `github_repo` is refused on `github_repo`, with reason
 `remote_mismatch`. Two paths inside one repository are not told apart (AIDP-272).
 
-`PATCH /api/projects/:key` takes `repo_path` too. In one transaction holding the project's row
-`FOR UPDATE`, a path that is the same folder as the stored one changes nothing; any other is
+`PATCH /api/projects/:key` takes `repo_path` too, and acts on the answering server's machine only:
+a path string inserts or replaces this machine's row, `null` deletes it (after making sure the
+board's clone exists), and other machines' rows are never read or changed. In one transaction
+holding the project's row `FOR UPDATE`, a path that is the same folder as this machine's current
+one changes nothing; any other is
 refused, before anything is written, with `409 conflict`, `details.reason` `run_in_flight` and
 `details.task` (the first task's key, by number) while the project has a run queued, running,
 paused or blocked of any kind, a run whose cleanup the runner has not claimed (`pending
@@ -1573,8 +1589,8 @@ whose clone the board keeps: the server makes `<home>/repos/<KEY>` (`<home>` is 
 `~/.aidp`; `server/src/modules/projects/repo-keeper.ts`, injectable as `AppDeps.keeper`) with
 `git clone --no-checkout <GIT_CLONE_BASE>/<github_repo>.git` (`GIT_CLONE_BASE` defaults to
 `https://github.com`, and both the server and the runner read it; the clone is bounded by 300 s),
-and stores the folder's real path in `repo_path` and `repo_kept: true` (`projects.repo_kept`, false
-for a project with its own path). The path, git and remote checks of a given path do not run. A
+and writes no `project_paths` row: the project's path on every machine without a row is that
+machine's `<home>/repos/<KEY>`, so a kept clone's path is worked out and never stored. The path, git and remote checks of a given path do not run. A
 failed or timed-out clone is `400 validation_error` on `github_repo`, reason `clone_failed`, with
 `details.output` (the last 2,000 characters of git's output); nothing is stored and the partly made
 folder is removed. A folder already at `<home>/repos/<KEY>` is reused when it is a git repository
@@ -1592,9 +1608,9 @@ is gone is cloned again first. An origin without the base is `400` on `base_bran
 `base_missing`; any other failed fetch or worktree is `400` on the request's field (`command`,
 `setup_command`, `repo_path`), reason `fetch_failed`, with `details.output`.
 
-`PATCH` with `repo_path: null` switches a project to its kept clone, as above, under the same
-in-flight refusal as any path change; a path string on a kept project switches it to that path
-(`repo_kept` false). The kept clone's own path, given while kept, changes nothing. The board never
+`PATCH` with `repo_path: null` switches this machine to the kept clone, as above, under the same
+in-flight refusal as any path change (any run of the project on any machine counts); a path string
+on a kept project switches this machine to that path (`repo_kept` false). The kept clone's own path, given while kept, changes nothing. The board never
 deletes a clone: switching away leaves the folder, and switching back reuses it.
 
 The Projects page offers the choice as a `RadioGroup` named "Where the repository lives" ("A clone
@@ -1607,7 +1623,12 @@ where `keptSwitchProblem` also words `setup_command`, `test_command` and `no_she
 the kept clone.
 
 The claim's work carries `repo_kept` for the project and each link, and a decision help's work
-carries `github_repo` and `repo_kept`; absent means false. Before the first git step on a kept
+carries `github_repo` and `repo_kept`; absent means false. Every claim answer (start, resume,
+decision help, ideas, mockup) gives the row of the server's machine as `repo_path` with `repo_kept:
+false` for the project and each link, and with no row `repo_path: null` with `repo_kept: true`,
+where the runner puts its own clone `<its home>/repos/<KEY>`. A cleanup claim carries only the
+project's `repo_path` (the row's path or null); a question help carries no path. The runner of a
+machine never touches a folder named in another machine's row. Before the first git step on a kept
 project's `repo_path` in a delivery or spec run (start and resume), a title or rephrase run, a
 linked checkout and a decision help, the runner's `Git.ensureClone` makes the folder with
 `git clone --no-checkout <GIT_CLONE_BASE>/<github_repo>.git` when it is not a git repository,
@@ -3675,7 +3696,7 @@ app reads that marker once, removes it with `history.replaceState`, and counts t
 arrived, so focus moves to its `h1`. Failed password sign-ins (`400` or `401`) are limited per
 address, 10 in 15 minutes, to `429 rate_limited` with `Retry-After`, apart from the invitation
 accept limit; the two callbacks share one further limit, each failure redirect counting one. In
-`hosted` mode `repo_path` is refused (`400`, `not_allowed_hosted`) and the Projects page offers no
+`hosted` mode `repo_path` is refused (`400`, `not_allowed_hosted`), every claim path stays null even when a row exists for the server's machine, and the Projects page offers no
 repository-path choice. A restricted session (`must_change_password`) answers `401` on every
 route while a provider is configured, so the gate shows the provider buttons.
 
