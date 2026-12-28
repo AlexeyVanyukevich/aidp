@@ -48,6 +48,8 @@ export async function resetDb(): Promise<void> {
   // The built-in user outlives a reset, and so would a runner of theirs.
   await sql`delete from runners`.execute(getTestDb())
   await sql`delete from users where not is_builtin`.execute(getTestDb())
+  // No table references it, so the truncate's cascade does not reach it.
+  await sql`delete from runner_sightings`.execute(getTestDb())
 }
 
 /** A name that never resolves: a test that reaches GitHub injects its own `githubFetch`. */

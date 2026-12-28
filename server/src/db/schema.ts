@@ -505,6 +505,12 @@ export interface RunnerProjectsTable {
   project_id: string
 }
 
+/** When a local board last heard from a runner, by the name the runner gives itself. */
+export interface RunnerSightingsTable {
+  runner_id: string
+  last_seen_at: Date
+}
+
 export interface Database {
   mockups: MockupsTable
   mockup_rounds: MockupRoundsTable
@@ -535,4 +541,5 @@ export interface Database {
   pull_results: PullResultsTable
   runners: RunnersTable
   runner_projects: RunnerProjectsTable
+  runner_sightings: RunnerSightingsTable
 }
