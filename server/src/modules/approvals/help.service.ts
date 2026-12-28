@@ -1,4 +1,5 @@
 import { sql, type Kysely, type Transaction } from 'kysely'
+import { claimPaths } from '../projects/project.repository.js'
 import { claimableHelp, lockClaimant } from '../runners/eligibility.js'
 import type { Database } from '../../db/schema.js'
 import { lockProjectOfTask } from '../projects/project.repository.js'
@@ -189,7 +190,7 @@ async function projectKeysOfProject(
 
 /** What a decision help carries beyond a question help: the project, the links and the source. */
 export interface DecisionWork {
-  repo_path: string
+  repo_path: string | null
   repo_kept: boolean
   github_repo: string
   base_branch: string
@@ -197,7 +198,7 @@ export interface DecisionWork {
     key: string
     name: string
     note: string
-    repo_path: string
+    repo_path: string | null
     repo_kept: boolean
     github_repo: string
     base_branch: string
@@ -504,6 +505,8 @@ export class HelpService {
     private readonly db: Kysely<Database>,
     private readonly bus: Bus,
     private readonly clock: () => Date,
+    /** The machine the server answers for; a claim cannot be made without it. */
+    private readonly machineId?: string,
   ) {}
 
   /** Records a help for a question of a current request and queues it; nothing else moves. */
@@ -1095,8 +1098,6 @@ export class HelpService {
           'projects.key',
           'projects.name as project_name',
           'projects.id as project_id',
-          'projects.repo_path',
-          'projects.repo_kept',
           'projects.github_repo',
           'projects.base_branch',
         ])
@@ -1135,9 +1136,8 @@ export class HelpService {
           : await this.decisionWork(trx, {
               taskId: row.task_id,
               taskKey,
+              key: row.key,
               projectId: row.project_id,
-              repoPath: row.repo_path,
-              repoKept: row.repo_kept,
               githubRepo: row.github_repo,
               baseBranch: row.base_branch,
               subject: help.subject,
@@ -1179,29 +1179,29 @@ export class HelpService {
     from: {
       taskId: string | null
       taskKey: string
+      key: string
       projectId: string
-      repoPath: string
-      repoKept: boolean
       githubRepo: string
       baseBranch: string
       subject: HelpSubject | null
     },
   ): Promise<DecisionWork> {
-    const links = await trx
+    if (this.machineId === undefined) throw new Error('A decision help is claimed for a machine')
+    const linkRows = await trx
       .selectFrom('project_links')
       .innerJoin('projects', 'projects.id', 'project_links.linked_project_id')
       .select([
         'projects.key',
         'projects.name',
         'project_links.note',
-        'projects.repo_path',
-        'projects.repo_kept',
         'projects.github_repo',
         'projects.base_branch',
       ])
       .where('project_links.project_id', '=', from.projectId)
       .orderBy('projects.key')
       .execute()
+    const own = await claimPaths(trx, this.machineId, [from.key, ...linkRows.map((l) => l.key)])
+    const links = linkRows.map((link) => ({ ...link, ...own(link.key) }))
     let checkout: CheckoutSource = { source: 'base' }
     const subject = from.subject
     if (subject !== null && 'run_id' in subject) {
@@ -1234,8 +1234,7 @@ export class HelpService {
       }
     }
     return {
-      repo_path: from.repoPath,
-      repo_kept: from.repoKept,
+      ...own(from.key),
       github_repo: from.githubRepo,
       base_branch: from.baseBranch,
       links,

@@ -9,7 +9,7 @@ import { HelpActionsService } from '../approvals/help-actions.service.js'
 import { ValidationError } from '../../shared/errors.js'
 import { Uuid } from '../../shared/schemas.js'
 import { CostService } from '../costs/cost.service.js'
-import { ProjectRepository } from '../projects/project.repository.js'
+import { machineOf, ProjectRepository } from '../projects/project.repository.js'
 import { RunRepository } from '../runs/run.repository.js'
 import {
   ACTIONS,
@@ -73,7 +73,7 @@ export function registerTasks(instance: FastifyInstance): void {
   const service = new TaskService(
     app.db,
     new TaskRepository(app.db),
-    new ProjectRepository(app.db),
+    new ProjectRepository(app.db, machineOf(app)),
     new RunRepository(app.db),
     new CostService(app.db),
     app.platform,

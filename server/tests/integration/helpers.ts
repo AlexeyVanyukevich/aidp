@@ -14,7 +14,9 @@ import type { PathRules } from '../../src/modules/projects/repo-path.js'
 import { newToken } from '../../src/shared/tokens.js'
 import { hashPassword } from '../../src/shared/password.js'
 import type { TaskState } from '../../src/shared/vocabulary.js'
-import { seedTask } from './fixtures.js'
+import { seedTask, TEST_MACHINE_ID } from './fixtures.js'
+
+export { TEST_MACHINE_ID }
 
 /**
  * The suites' default path rules: POSIX rules on every OS, every absolute path a folder whose real
@@ -83,6 +85,7 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     authMode: 'local',
     githubApiUrl: FAKE_GITHUB_URL,
     home: join(tmpdir(), 'aidp-test-home'),
+    machineId: TEST_MACHINE_ID,
     cloneBase: 'https://github.com',
     ...overrides,
   }
@@ -153,12 +156,15 @@ export async function createProject(
     .values({
       key,
       name: key,
-      repo_path: repoPath,
       github_repo: `acme/${key.toLowerCase()}`,
       base_branch: 'main',
     })
     .returning('id')
     .executeTakeFirstOrThrow()
+  await getTestDb()
+    .insertInto('project_paths')
+    .values({ project_id: row.id, machine_id: TEST_MACHINE_ID, repo_path: repoPath })
+    .execute()
   await getTestDb()
     .insertInto('project_members')
     .values({ project_id: row.id, user_id: ownerId, role: 'owner' })

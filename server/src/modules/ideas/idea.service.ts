@@ -1,4 +1,5 @@
 import type { Kysely } from 'kysely'
+import { claimPaths } from '../projects/project.repository.js'
 import type { Database } from '../../db/schema.js'
 import type { Bus } from '../../shared/bus.js'
 import { publish, publishIdeasUpdated } from '../../shared/bus.js'
@@ -210,7 +211,7 @@ export interface IdeasWork {
   project: {
     key: string
     name: string
-    repo_path: string
+    repo_path: string | null
     repo_kept: boolean
     github_repo: string
     base_branch: string
@@ -219,7 +220,7 @@ export interface IdeasWork {
     key: string
     name: string
     note: string
-    repo_path: string
+    repo_path: string | null
     repo_kept: boolean
     github_repo: string
     base_branch: string
@@ -238,6 +239,8 @@ export class IdeaLane {
     private readonly db: Kysely<Database>,
     private readonly bus: Bus,
     private readonly clock: () => Date,
+    /** The machine the server answers for: a claim names its paths. */
+    private readonly machineId: string,
   ) {}
 
   /** Takes the oldest queued ideas run, waiting up to `waitMs` for one. */
@@ -278,24 +281,27 @@ export class IdeaLane {
         .execute()
       const project = await trx
         .selectFrom('projects')
-        .select(['key', 'name', 'repo_path', 'repo_kept', 'github_repo', 'base_branch'])
+        .select(['key', 'name', 'github_repo', 'base_branch'])
         .where('id', '=', run.project_id)
         .executeTakeFirstOrThrow()
-      const links = await trx
+      const linkRows = await trx
         .selectFrom('project_links')
         .innerJoin('projects', 'projects.id', 'project_links.linked_project_id')
         .select([
           'projects.key',
           'projects.name',
           'project_links.note',
-          'projects.repo_path',
-          'projects.repo_kept',
           'projects.github_repo',
           'projects.base_branch',
         ])
         .where('project_links.project_id', '=', run.project_id)
         .orderBy('projects.key')
         .execute()
+      const own = await claimPaths(trx, this.machineId, [
+        project.key,
+        ...linkRows.map((l) => l.key),
+      ])
+      const links = linkRows.map((link) => ({ ...link, ...own(link.key) }))
       await publishIdeasUpdated(trx, run.project_id)
       return {
         run: {
@@ -304,7 +310,7 @@ export class IdeaLane {
           note: run.ideas_note,
           worktree_path: run.worktree_path,
         },
-        project,
+        project: { ...project, ...own(project.key) },
         links,
       }
     })

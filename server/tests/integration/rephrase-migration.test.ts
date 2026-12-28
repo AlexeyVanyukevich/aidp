@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { sql } from 'kysely'
 import { Migrator } from 'kysely/migration'
 import { closeTestDb, getTestDb, resetDb } from './helpers.js'
+import { insertRawProject } from './fixtures.js'
 import { migrations } from '../../src/db/migrations/index.js'
 
 beforeEach(resetDb)
@@ -18,12 +19,14 @@ const columns = async () =>
 
 async function task(): Promise<string> {
   const db = getTestDb()
-  const project = await sql<{ id: string }>`
-    insert into projects (key, name, repo_path, github_repo, base_branch)
-    values ('PAY', 'Payments', '/tmp/pay', 'owner/pay', 'main') returning id`.execute(db)
+  const projectId = await insertRawProject(db, {
+    key: 'PAY',
+    githubRepo: 'owner/pay',
+    path: '/tmp/pay',
+  })
   const made = await sql<{ id: string }>`
     insert into tasks (project_id, number, title, state, position, updated_at)
-    values (${project.rows[0]!.id}, 1, 'A', 'backlog', 1, now()) returning id`.execute(db)
+    values (${projectId}, 1, 'A', 'backlog', 1, now()) returning id`.execute(db)
   return made.rows[0]!.id
 }
 

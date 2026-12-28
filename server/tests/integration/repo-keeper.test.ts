@@ -102,7 +102,7 @@ describe('registering a project the board keeps', () => {
     expect(response.statusCode).toBe(201)
     expect(response.json()).toMatchObject({
       repo_kept: true,
-      repo_path: realpathSync.native(keptFolder('PAY')),
+      repo_path: keptFolder('PAY'),
     })
     expect(git(keptFolder('PAY'), 'remote', 'get-url', 'origin').trim()).toBe(
       `${origins}/owner/pay.git`,
@@ -241,7 +241,7 @@ describe('switching where the repository lives', () => {
     expect(response.statusCode).toBe(200)
     expect(response.json()).toMatchObject({
       repo_kept: true,
-      repo_path: realpathSync.native(keptFolder('PAY')),
+      repo_path: keptFolder('PAY'),
     })
   })
 
@@ -256,12 +256,8 @@ describe('switching where the repository lives', () => {
     const response = await patch({ repo_path: null })
     expect(response.statusCode).toBe(409)
     expect(response.json().details).toMatchObject({ reason: 'run_in_flight' })
-    const row = await getTestDb()
-      .selectFrom('projects')
-      .select(['repo_kept', 'repo_path'])
-      .where('key', '=', 'PAY')
-      .executeTakeFirstOrThrow()
-    expect(row).toEqual({ repo_kept: false, repo_path: own() })
+    const rows = await getTestDb().selectFrom('project_paths').select('repo_path').execute()
+    expect(rows).toEqual([{ repo_path: own() }])
   })
 
   it('AC9: a path switches back, the clone stays, and null reuses it', async () => {
@@ -273,7 +269,7 @@ describe('switching where the repository lives', () => {
     expect(existsSync(keptFolder('PAY'))).toBe(true)
     writeFileSync(join(keptFolder('PAY'), '.git', 'marker'), 'kept')
     const back = await patch({ repo_path: null })
-    expect(back.json()).toMatchObject({ repo_kept: true, repo_path: kept })
+    expect(back.json()).toMatchObject({ repo_kept: true, repo_path: keptFolder('PAY') })
     expect(existsSync(join(keptFolder('PAY'), '.git', 'marker'))).toBe(true)
   })
 

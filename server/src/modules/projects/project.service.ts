@@ -206,7 +206,7 @@ export class ProjectService {
     }
     await ending.db.transaction().execute(async (trx) => {
       // Deleted first: the row's lock makes a claim in flight finish before the work is read.
-      if (!(await new ProjectRepository(trx).removeMember(project.id, userId)))
+      if (!(await this.repository.on(trx).removeMember(project.id, userId)))
         throw new NotFoundError('No such member')
       await endWork(trx, { projectId: project.id, userId }, ending.now)
     })
@@ -257,9 +257,10 @@ export class ProjectService {
     // `npm test` is not checked: the repository may not have been set up yet.
     try {
       return await this.repository.insert(
-        { ...omitPath(body), repo_path: repoPath, setup_command: setupCommand },
+        { ...omitPath(body), setup_command: setupCommand },
         'npm test',
         ownerId,
+        repoPath,
       )
     } catch (error) {
       throw await this.lostPathRace(error, repoPath)
@@ -280,7 +281,7 @@ export class ProjectService {
     }
     try {
       return await this.repository.insert(
-        { ...body, repo_path: path, repo_kept: true, setup_command: setupCommand },
+        { ...body, setup_command: setupCommand },
         'npm test',
         ownerId,
       )
@@ -378,12 +379,12 @@ export class ProjectService {
     const keptPath = raw === null ? await this.ensureKept(key, first.github_repo) : undefined
     const result = await this.repository.locked(key, async (trx, project) => {
       const repoPath = keptPath ?? (await this.usablePath(raw as string, key))
-      const same = samePath(
-        storedForm(project.repo_path, this.paths),
-        repoPath,
-        this.paths.platform,
-      )
+      // A switch to the board's clone drops this machine's row, whatever the row says.
+      const same =
+        keptPath === undefined &&
+        samePath(storedForm(project.repo_path, this.paths), repoPath, this.paths.platform)
       const changes: Parameters<ProjectRepository['update']>[1] = {}
+      let wrote = false
       let target: ProjectView = project
       if (!same) {
         const task = await this.repository.inFlight(trx, project)
@@ -397,12 +398,12 @@ export class ProjectService {
         } else {
           await this.checkKeptSwitch(project, keptPath, body.setup_command === undefined)
         }
-        changes.repo_path = repoPath
-        changes.repo_kept = keptPath !== undefined
+        await this.repository.setPath(trx, project.id, keptPath === undefined ? repoPath : null)
+        wrote = true
         target = { ...project, repo_path: repoPath, repo_kept: keptPath !== undefined }
       }
       Object.assign(changes, await this.otherChanges(body, target))
-      if (Object.keys(changes).length === 0) return project
+      if (!wrote && Object.keys(changes).length === 0) return project
       try {
         return await this.repository.update(key, changes, trx)
       } catch (error) {

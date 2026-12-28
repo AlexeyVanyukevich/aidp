@@ -1,3 +1,4 @@
+import { hostname } from 'node:os'
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { sql } from 'kysely'
 import { Migrator } from 'kysely/migration'
@@ -15,19 +16,32 @@ import {
 beforeEach(resetDb)
 afterAll(closeTestDb)
 
-/** Raw, because the column `test_command` exists only in a database migrated below 007. */
+/**
+ * Raw, because `test_command` exists only in a database migrated below 007, and `repo_path` only
+ * in one migrated below 035.
+ */
 async function project() {
   const db = getTestDb()
-  const { rows } = await sql<{
-    n: number
-  }>`select count(*)::int as n from information_schema.columns
-    where table_name = 'projects' and column_name = 'test_command'`.execute(db)
-  const old = rows[0]?.n === 1
+  const has = async (column: string) => {
+    const { rows } = await sql<{
+      n: number
+    }>`select count(*)::int as n from information_schema.columns
+      where table_name = 'projects' and column_name = ${column}`.execute(db)
+    return rows[0]?.n === 1
+  }
+  const old = await has('test_command')
+  const withPath = await has('repo_path')
   const result = await sql<{ id: string }>`
-    insert into projects (key, name, repo_path, github_repo, base_branch ${old ? sql`, test_command` : sql``})
-    values ('PAY', 'Payments', '/tmp/pay', 'owner/pay', 'main' ${old ? sql`, 'npm test'` : sql``})
+    insert into projects (key, name, github_repo, base_branch ${withPath ? sql`, repo_path` : sql``} ${old ? sql`, test_command` : sql``})
+    values ('PAY', 'Payments', 'owner/pay', 'main' ${withPath ? sql`, '/tmp/pay'` : sql``} ${old ? sql`, 'npm test'` : sql``})
     returning id`.execute(db)
-  return result.rows[0]!
+  const row = result.rows[0]!
+  // Undone through 035 and 022, a project needs the row of the machine the migration runs on.
+  if (!withPath) {
+    await sql`insert into project_paths (project_id, machine_id, repo_path)
+      values (${row.id}, ${process.env.MACHINE_ID?.trim() || hostname()}, '/tmp/pay')`.execute(db)
+  }
+  return row
 }
 
 describe('the initial migration', () => {
@@ -141,7 +155,6 @@ describe('the initial migration', () => {
         .values({
           key: 'PAY',
           name: 'P',
-          repo_path: '/tmp/p',
           github_repo: 'o/p',
           base_branch: 'main',
           ...change,

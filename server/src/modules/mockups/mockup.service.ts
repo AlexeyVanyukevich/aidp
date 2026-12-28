@@ -1,4 +1,5 @@
 import type { Kysely, Transaction } from 'kysely'
+import { claimPaths } from '../projects/project.repository.js'
 import type { Database } from '../../db/schema.js'
 import type { Bus } from '../../shared/bus.js'
 import { publish, publishMockupsUpdated } from '../../shared/bus.js'
@@ -601,7 +602,7 @@ export interface MockupWork {
   project: {
     key: string
     name: string
-    repo_path: string
+    repo_path: string | null
     repo_kept: boolean
     github_repo: string
     base_branch: string
@@ -610,7 +611,7 @@ export interface MockupWork {
     key: string
     name: string
     note: string | null
-    repo_path: string
+    repo_path: string | null
     repo_kept: boolean
     github_repo: string
     base_branch: string
@@ -638,6 +639,8 @@ export class MockupLane {
     private readonly db: Kysely<Database>,
     private readonly bus: Bus,
     private readonly clock: () => Date,
+    /** The machine the server answers for: a claim names its paths. */
+    private readonly machineId: string,
   ) {}
 
   async claim(runnerId: string, waitMs: number, registered = false): Promise<MockupWork | null> {
@@ -685,24 +688,27 @@ export class MockupLane {
         .execute()
       const project = await trx
         .selectFrom('projects')
-        .select(['key', 'name', 'repo_path', 'repo_kept', 'github_repo', 'base_branch'])
+        .select(['key', 'name', 'github_repo', 'base_branch'])
         .where('id', '=', run.project_id)
         .executeTakeFirstOrThrow()
-      const links = await trx
+      const linkRows = await trx
         .selectFrom('project_links')
         .innerJoin('projects', 'projects.id', 'project_links.linked_project_id')
         .select([
           'projects.key',
           'projects.name',
           'project_links.note',
-          'projects.repo_path',
-          'projects.repo_kept',
           'projects.github_repo',
           'projects.base_branch',
         ])
         .where('project_links.project_id', '=', run.project_id)
         .orderBy('projects.key')
         .execute()
+      const own = await claimPaths(trx, this.machineId, [
+        project.key,
+        ...linkRows.map((l) => l.key),
+      ])
+      const links = linkRows.map((link) => ({ ...link, ...own(link.key) }))
       let draw: MockupWork['draw'] = null
       if (run.mockup_request === 'draw' && run.mockup_round_id !== null) {
         const round = await trx
@@ -738,7 +744,7 @@ export class MockupLane {
           note: run.mockup_note,
           worktree_path: run.worktree_path,
         },
-        project,
+        project: { ...project, ...own(project.key) },
         links,
         draw,
       }

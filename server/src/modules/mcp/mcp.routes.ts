@@ -3,6 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { resolveRunToken } from '../../shared/tokens.js'
+import { machineOf } from '../projects/project.repository.js'
 import { mockupToolsOf, offersLookup, registerBoardTools } from './board-tools.js'
 
 /**
@@ -17,6 +18,7 @@ export function registerMcp(app: FastifyInstance): void {
       db: app.db,
       clock: app.clock,
       authMode: app.config.authMode,
+      machine: machineOf(app),
       log: app.log,
       ...context,
       ...(await mockupToolsOf(app.db, context).then((tools) =>

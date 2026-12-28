@@ -47,10 +47,16 @@ declare module 'fastify' {
 
 export function registerRunner(instance: FastifyInstance): void {
   const app = instance.withTypeProvider<TypeBoxTypeProvider>()
-  const service = new RunnerService(app.db, app.bus, app.clock, app.config.resumeAtReset === true)
-  const helps = new HelpService(app.db, app.bus, app.clock)
-  const ideas = new IdeaLane(app.db, app.bus, app.clock)
-  const mockups = new MockupLane(app.db, app.bus, app.clock)
+  const service = new RunnerService(
+    app.db,
+    app.bus,
+    app.clock,
+    app.config.machineId,
+    app.config.resumeAtReset === true,
+  )
+  const helps = new HelpService(app.db, app.bus, app.clock, app.config.machineId)
+  const ideas = new IdeaLane(app.db, app.bus, app.clock, app.config.machineId)
+  const mockups = new MockupLane(app.db, app.bus, app.clock, app.config.machineId)
   app.decorateRequest('runContext', null)
   app.decorateRequest('runner', null)
   const hosted = isHosted(app)

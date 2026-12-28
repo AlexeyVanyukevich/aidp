@@ -11,6 +11,7 @@ import {
   TEST_PASSWORD,
   createRunner,
 } from './helpers.js'
+import { setProjectPath } from './fixtures.js'
 import type { RepoKeeper } from '../../src/modules/projects/repo-keeper.js'
 import { addUser } from '../../src/modules/auth/users.service.js'
 
@@ -23,10 +24,12 @@ const sha = (text: string) => createHash('sha256').update(text).digest('hex')
 describe('local mode (AC3, AC4)', () => {
   it('lists a project with no membership row and has no sign-in', async () => {
     const app = await buildTestApp()
-    await getTestDb()
+    const pay = await getTestDb()
       .insertInto('projects')
-      .values({ key: 'PAY', name: 'P', repo_path: '/r/p', github_repo: 'a/p', base_branch: 'main' })
-      .execute()
+      .values({ key: 'PAY', name: 'P', github_repo: 'a/p', base_branch: 'main' })
+      .returning('id')
+      .executeTakeFirstOrThrow()
+    await setProjectPath(getTestDb(), pay.id, '/r/p')
     const list = await app.inject({ method: 'GET', url: '/api/projects' })
     expect(list.statusCode).toBe(200)
     expect(list.json().map((p: { key: string }) => p.key)).toEqual(['PAY'])

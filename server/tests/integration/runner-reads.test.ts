@@ -37,15 +37,16 @@ afterAll(async () => {
 const db = () => getTestDb()
 const ZERO = '00000000-0000-4000-8000-000000000000'
 
-/** A project the server keeps, with a link and a saved token, owned by A. */
+/** Projects the server's machine has paths for, with a link and a saved token, owned by A. */
 async function world() {
   const a = await createUser('a@x.io')
   const p = await createProject('PAY', a.id, join(SERVER_HOME, 'repos', 'PAY'))
   const q = await createProject('SHOP', a.id, join(SERVER_HOME, 'repos', 'SHOP'))
   await db()
     .updateTable('projects')
-    .set({ run_limit: 5, repo_kept: true, github_token_enc: 'saved-token-ciphertext' })
+    .set({ run_limit: 5, github_token_enc: 'saved-token-ciphertext' })
     .execute()
+  // The server's machine has a row for both, which a hosted claim still never names.
   await db()
     .insertInto('project_links')
     .values({ project_id: p, linked_project_id: q, note: 'shared' })
