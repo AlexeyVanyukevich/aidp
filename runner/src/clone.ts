@@ -59,6 +59,9 @@ export class IsolatedGit extends Git {
     this.queues = parts.queues
   }
 
+  /** A run's clone and its mirror are the runner's own: an account is named for the machine. */
+  protected override readonly namesGlobally = true
+
   private of(repo: string): Mirrored {
     const all = [this.run_.project, ...this.run_.links]
     const found = all.find((p) => p.repo_path === repo)
