@@ -9,6 +9,7 @@ import { MockupLane } from '../mockups/mockup.service.js'
 import { isHosted } from '../auth/access.js'
 import { authenticateRunner, type RunnerIdentity } from '../runners/key-auth.js'
 import { requireHeldHelp, requireHeldRun, requireReadableRun } from '../runners/eligibility.js'
+import { recordSighting } from '../runners/sightings.js'
 import { RunRepository } from '../runs/run.repository.js'
 import { RunService } from '../runs/run.service.js'
 import {
@@ -73,6 +74,15 @@ export function registerRunner(instance: FastifyInstance): void {
   const runToken = async (request: FastifyRequest) => {
     request.runContext = await resolveRunToken(app.db, request.headers.authorization, app.clock())
   }
+  /**
+   * A local board has no registration to mark, so it records each claim and heartbeat by the name
+   * sent, as the request arrives: a waiting claim is sighted before it waits.
+   */
+  const sighted = async (request: FastifyRequest) => {
+    if (hosted) return
+    const { runner_id: runnerId } = request.body as { runner_id: string }
+    await recordSighting(app.db, runnerId, app.clock())
+  }
   /** A hosted runner is who its key says, whatever the body names; a local one names itself. */
   const identity = (request: FastifyRequest, named: string) => request.runner?.id ?? named
   /** The registered runner its answers are limited to; a local board limits none. */
@@ -102,7 +112,7 @@ export function registerRunner(instance: FastifyInstance): void {
 
   app.post(
     '/api/runner/claim',
-    { preValidation: runnerKey, schema: { body: ClaimBody } },
+    { preValidation: runnerKey, preHandler: sighted, schema: { body: ClaimBody } },
     async (request) => ({
       work: forRunner(
         await service.claim(
@@ -117,14 +127,14 @@ export function registerRunner(instance: FastifyInstance): void {
 
   app.post(
     '/api/runner/heartbeat',
-    { preValidation: runnerKey, schema: { body: HeartbeatBody } },
+    { preValidation: runnerKey, preHandler: sighted, schema: { body: HeartbeatBody } },
     async (request) =>
       service.heartbeat(identity(request, request.body.runner_id), request.body.run_ids),
   )
 
   app.post(
     '/api/runner/helps/claim',
-    { preValidation: runnerKey, schema: { body: ClaimBody } },
+    { preValidation: runnerKey, preHandler: sighted, schema: { body: ClaimBody } },
     async (request) => ({
       help: forRunner(
         await helps.claim(
@@ -146,7 +156,7 @@ export function registerRunner(instance: FastifyInstance): void {
 
   app.post(
     '/api/runner/helps/heartbeat',
-    { preValidation: runnerKey, schema: { body: HelpHeartbeatBody } },
+    { preValidation: runnerKey, preHandler: sighted, schema: { body: HelpHeartbeatBody } },
     async (request) =>
       helps.heartbeat(identity(request, request.body.runner_id), request.body.help_ids),
   )
@@ -182,7 +192,7 @@ export function registerRunner(instance: FastifyInstance): void {
 
   app.post(
     '/api/runner/ideas/claim',
-    { preValidation: runnerKey, schema: { body: ClaimBody } },
+    { preValidation: runnerKey, preHandler: sighted, schema: { body: ClaimBody } },
     async (request) => ({
       ideas: forRunner(
         await ideas.claim(
@@ -204,7 +214,7 @@ export function registerRunner(instance: FastifyInstance): void {
 
   app.post(
     '/api/runner/ideas/heartbeat',
-    { preValidation: runnerKey, schema: { body: HeartbeatBody } },
+    { preValidation: runnerKey, preHandler: sighted, schema: { body: HeartbeatBody } },
     async (request) =>
       ideas.heartbeat(identity(request, request.body.runner_id), request.body.run_ids),
   )
@@ -240,7 +250,7 @@ export function registerRunner(instance: FastifyInstance): void {
 
   app.post(
     '/api/runner/mockups/claim',
-    { preValidation: runnerKey, schema: { body: ClaimBody } },
+    { preValidation: runnerKey, preHandler: sighted, schema: { body: ClaimBody } },
     async (request) => ({
       mockup: forRunner(
         await mockups.claim(
@@ -262,7 +272,7 @@ export function registerRunner(instance: FastifyInstance): void {
 
   app.post(
     '/api/runner/mockups/heartbeat',
-    { preValidation: runnerKey, schema: { body: HeartbeatBody } },
+    { preValidation: runnerKey, preHandler: sighted, schema: { body: HeartbeatBody } },
     async (request) =>
       mockups.heartbeat(identity(request, request.body.runner_id), request.body.run_ids),
   )

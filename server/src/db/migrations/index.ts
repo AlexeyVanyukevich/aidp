@@ -34,6 +34,7 @@ import * as projectRuns from './032_project_runs.js'
 import * as mockups from './033_mockups.js'
 import * as runners from './034_runners.js'
 import * as projectPaths from './035_project_paths.js'
+import * as runnerSightings from './036_runner_sightings.js'
 
 /**
  * Listed rather than discovered from disk: a file provider imports at runtime, which fails
@@ -76,4 +77,5 @@ export const migrations: Record<string, Migration> = {
   '033_mockups': mockups,
   '034_runners': runners,
   '035_project_paths': projectPaths,
+  '036_runner_sightings': runnerSightings,
 }
