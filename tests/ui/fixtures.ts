@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { endTree, nodeHost } from '@board/platform'
@@ -230,7 +230,7 @@ async function startStack(cleanup: Cleanup): Promise<void> {
     attachPath,
     databaseUrl,
     githubURL,
-    keptHome: realpathSync.native(serverHome),
+    keptHome: serverHome,
   }
 }
 
