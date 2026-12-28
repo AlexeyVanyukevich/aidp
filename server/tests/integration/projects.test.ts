@@ -6,9 +6,10 @@ import {
   closeTestDb,
   getTestDb,
   resetDb,
+  TEST_MACHINE_ID,
   TEST_RUNNER_KEY,
 } from './helpers.js'
-import { seedProject, seedQueuedRun, seedTask } from './fixtures.js'
+import { seedProject, seedQueuedRun, seedTask, setProjectPath } from './fixtures.js'
 import { queueDeliveryRun } from '../../src/modules/specs/spec.service.js'
 import type { PathRules } from '../../src/modules/projects/repo-path.js'
 import type { RepoInspector } from '../../src/modules/projects/repo-inspector.js'
@@ -498,20 +499,20 @@ describe('test commands', () => {
 
 describe('the project_links table', () => {
   const db = () => getTestDb()
-  const make = async (key: string) =>
-    (
-      await db()
-        .insertInto('projects')
-        .values({
-          key,
-          name: key,
-          repo_path: `/tmp/${key}`,
-          github_repo: `owner/${key.toLowerCase()}`,
-          base_branch: 'main',
-        })
-        .returning('id')
-        .executeTakeFirstOrThrow()
-    ).id
+  const make = async (key: string) => {
+    const { id } = await db()
+      .insertInto('projects')
+      .values({
+        key,
+        name: key,
+        github_repo: `owner/${key.toLowerCase()}`,
+        base_branch: 'main',
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow()
+    await setProjectPath(db(), id, `/tmp/${key}`)
+    return id
+  }
   const link = (from: string, to: string) =>
     db().insertInto('project_links').values({ project_id: from, linked_project_id: to, note: 'n' })
 
@@ -819,9 +820,11 @@ describe('a change of repo_path', () => {
   const stored = async () =>
     (
       await getTestDb()
-        .selectFrom('projects')
-        .select('repo_path')
-        .where('key', '=', 'PAY')
+        .selectFrom('project_paths')
+        .innerJoin('projects', 'projects.id', 'project_paths.project_id')
+        .select('project_paths.repo_path')
+        .where('projects.key', '=', 'PAY')
+        .where('project_paths.machine_id', '=', TEST_MACHINE_ID)
         .executeTakeFirstOrThrow()
     ).repo_path
   const auth = { authorization: `Bearer ${TEST_RUNNER_KEY}` }

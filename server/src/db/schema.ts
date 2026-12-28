@@ -42,8 +42,6 @@ export interface ProjectsTable {
   id: Generated<string>
   key: string
   name: string
-  repo_path: string
-  repo_kept: Generated<boolean>
   github_repo: string
   /** The project's GitHub token, encrypted; never read into a view. */
   github_token_enc: Generated<string | null>
@@ -349,6 +347,13 @@ export interface PricesTable {
   cache_write_5m: ColumnType<string, number | string | undefined, number | string>
 }
 
+/** A project's repository path on one machine; a machine with no row uses the board's clone. */
+export interface ProjectPathsTable {
+  project_id: string
+  machine_id: string
+  repo_path: string
+}
+
 export interface ProjectLinksTable {
   project_id: string
   linked_project_id: string
@@ -512,6 +517,7 @@ export interface Database {
   user_identities: UserIdentitiesTable
   projects: ProjectsTable
   project_links: ProjectLinksTable
+  project_paths: ProjectPathsTable
   project_test_commands: ProjectTestCommandsTable
   tasks: TasksTable
   specs: SpecsTable

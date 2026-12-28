@@ -6,7 +6,7 @@ import { TaskRepository } from '../tasks/task.repository.js'
 import { runnerWait } from '../runners/waiting.js'
 import { isHosted } from '../auth/access.js'
 import { AddMemberBody } from '../auth/auth.schemas.js'
-import { ProjectRepository } from './project.repository.js'
+import { machineOf, ProjectRepository } from './project.repository.js'
 import { ProjectService } from './project.service.js'
 import { StartService } from './start.service.js'
 import {
@@ -26,7 +26,7 @@ import {
 export function registerProjects(instance: FastifyInstance): void {
   const app = instance.withTypeProvider<TypeBoxTypeProvider>()
   const service = new ProjectService(
-    new ProjectRepository(app.db),
+    new ProjectRepository(app.db, machineOf(app)),
     app.repoInspector,
     app.repoKeeper,
     app.paths,
@@ -98,7 +98,7 @@ export function registerProjects(instance: FastifyInstance): void {
   const tasks = new TaskRepository(app.db)
   const start = new StartService(
     app.db,
-    new ProjectRepository(app.db),
+    new ProjectRepository(app.db, machineOf(app)),
     tasks,
     app.repoKeeper,
     app.startReads,

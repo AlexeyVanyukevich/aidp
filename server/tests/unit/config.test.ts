@@ -1,4 +1,4 @@
-import { homedir } from 'node:os'
+import { homedir, hostname } from 'node:os'
 import { boardHome } from '@board/platform'
 import { describe, expect, it } from 'vitest'
 import { loadConfig } from '../../src/config.js'
@@ -26,6 +26,7 @@ describe('loadConfig', () => {
       githubApiUrl: 'https://api.github.com',
       authMode: 'local',
       home: boardHome({}, homedir()),
+      machineId: hostname(),
       cloneBase: 'https://github.com',
     })
   })
@@ -38,6 +39,16 @@ describe('loadConfig', () => {
       expect(loadConfig({ ...env, BOARD_HOME: '/set' }).home).toBe('/set')
     },
   )
+
+  const MACHINES: { name: string; env: Record<string, string>; expected: () => string }[] = [
+    { name: 'unset', env: {}, expected: () => hostname() },
+    { name: 'blank', env: { MACHINE_ID: '   ' }, expected: () => hostname() },
+    { name: 'padded', env: { MACHINE_ID: '  box-a ' }, expected: () => 'box-a' },
+    { name: 'plain', env: { MACHINE_ID: 'box-b' }, expected: () => 'box-b' },
+  ]
+  it.each(MACHINES)('AC1: names the machine when MACHINE_ID is $name', ({ env, expected }) => {
+    expect(loadConfig({ ...BASE, ...env }).machineId).toBe(expected())
+  })
 
   it('takes a 32-byte SECRETS_KEY, and starts without one', () => {
     const key = Buffer.alloc(32, 7)

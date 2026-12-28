@@ -82,9 +82,9 @@ describe('a change of repo_path and a run being made', () => {
         .forUpdate()
         .execute()
       await trx
-        .updateTable('projects')
+        .updateTable('project_paths')
         .set({ repo_path: '/repos/moved' })
-        .where('id', '=', projectId)
+        .where('project_id', '=', projectId)
         .execute()
     })
     await change.started

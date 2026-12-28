@@ -2,6 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { sql } from 'kysely'
 import { Migrator } from 'kysely/migration'
 import { closeTestDb, getTestDb, resetDb } from './helpers.js'
+import { migrationMachine } from './fixtures.js'
 import { migrations } from '../../src/db/migrations/index.js'
 
 beforeEach(resetDb)
@@ -13,8 +14,13 @@ const migrator = () =>
 async function project(): Promise<{ projectId: string; taskId: string }> {
   const db = getTestDb()
   const p = await sql<{ id: string }>`
-    insert into projects (key, name, repo_path, github_repo, base_branch)
-    values ('ASK', 'Ask', '/tmp/ask', 'owner/ask', 'main') returning id`.execute(db)
+    with p as (
+      insert into projects (key, name, github_repo, base_branch)
+      values ('ASK', 'Ask', 'owner/ask', 'main') returning id),
+    r as (
+      insert into project_paths (project_id, machine_id, repo_path)
+      select id, ${migrationMachine()}, '/tmp/ask' from p)
+    select id from p`.execute(db)
   const projectId = p.rows[0]!.id
   const t = await sql<{ id: string }>`
     insert into tasks (project_id, number, title, state, position, updated_at)

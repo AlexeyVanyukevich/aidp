@@ -25,6 +25,7 @@ import {
   signIn,
   TEST_RUNNER_KEY,
 } from './helpers.js'
+import { setProjectPath } from './fixtures.js'
 import type { TaskState } from '../../src/shared/vocabulary.js'
 
 const ENV = {
@@ -122,10 +123,11 @@ async function project(
     .updateTable('projects')
     .set({
       setup_command: 'npm ci',
-      ...(overrides.kept === undefined ? {} : { github_repo: overrides.kept, repo_kept: true }),
+      ...(overrides.kept === undefined ? {} : { github_repo: overrides.kept }),
     })
     .where('id', '=', id)
     .execute()
+  if (overrides.kept !== undefined) await setProjectPath(getTestDb(), id, null)
   await getTestDb()
     .insertInto('project_test_commands')
     .values({ project_id: id, name: 'tests', command: 'npm test', is_default: true })

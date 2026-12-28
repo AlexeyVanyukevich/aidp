@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { sql } from 'kysely'
 import { Migrator } from 'kysely/migration'
 import { closeTestDb, getTestDb, resetDb } from './helpers.js'
+import { insertRawProject } from './fixtures.js'
 import { migrations } from '../../src/db/migrations/index.js'
 
 beforeEach(resetDb)
@@ -11,10 +12,7 @@ const migrator = () =>
   new Migrator({ db: getTestDb(), provider: { getMigrations: async () => migrations } })
 
 async function project(): Promise<string> {
-  const row = await sql<{ id: string }>`
-    insert into projects (key, name, repo_path, github_repo, base_branch)
-    values ('PAY', 'Payments', '/tmp/pay', 'owner/pay', 'main') returning id`.execute(getTestDb())
-  return row.rows[0]!.id
+  return insertRawProject(getTestDb(), { key: 'PAY', githubRepo: 'owner/pay', path: '/tmp/pay' })
 }
 
 describe('032 project runs', () => {

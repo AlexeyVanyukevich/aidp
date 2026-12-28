@@ -2,6 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { sql } from 'kysely'
 import { Migrator } from 'kysely/migration'
 import { closeTestDb, getTestDb, resetDb } from './helpers.js'
+import { migrationMachine } from './fixtures.js'
 import { migrations } from '../../src/db/migrations/index.js'
 
 beforeEach(resetDb)
@@ -21,8 +22,13 @@ interface Ids {
 async function fixture(): Promise<Ids> {
   const db = getTestDb()
   const project = await sql<{ id: string }>`
-    insert into projects (key, name, repo_path, github_repo, base_branch)
-    values ('PAY', 'Payments', '/tmp/pay', 'owner/pay', 'main') returning id`.execute(db)
+    with p as (
+      insert into projects (key, name, github_repo, base_branch)
+      values ('PAY', 'Payments', 'owner/pay', 'main') returning id),
+    r as (
+      insert into project_paths (project_id, machine_id, repo_path)
+      select id, ${migrationMachine()}, '/tmp/pay' from p)
+    select id from p`.execute(db)
   const projectId = project.rows[0]!.id
   const task = await sql<{ id: string }>`
     insert into tasks (project_id, number, title, state, position, updated_at)

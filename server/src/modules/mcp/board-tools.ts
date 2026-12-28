@@ -27,6 +27,7 @@ import { statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { directoriesAmong } from './worktree-paths.js'
+import { ProjectRepository, type MachinePaths } from '../projects/project.repository.js'
 import { fetchMigrationBase, readMigrationSiblings } from '../projects/migration-siblings.js'
 import { openApproval } from '../approvals/approval.service.js'
 import { REGISTRIES, RUNTIMES, type Lookup } from '../lookup/lookup.js'
@@ -91,6 +92,8 @@ export interface ToolContext {
    * the spec run of a task filed from a mockup. See `mockupToolsOf`.
    */
   mockupTools?: 'kits' | 'draw' | 'filed'
+  /** The machine the server answers for; without it a migration's siblings are not read. */
+  machine?: MachinePaths
   /** Where a failed fetch of the base branch is reported. */
   log?: { warn(obj: object, msg: string): void }
 }
@@ -420,15 +423,18 @@ async function siblingsOf(
 ): Promise<MigrationSiblings | undefined> {
   const path = files?.[0]
   if (kind !== 'migration' || files?.length !== 1 || path === undefined) return undefined
+  if (ctx.machine === undefined) return undefined
   const where = await ctx.db
     .selectFrom('runs')
     .innerJoin('tasks', 'tasks.id', 'runs.task_id')
     .innerJoin('projects', 'projects.id', 'tasks.project_id')
-    .select(['runs.worktree_path', 'projects.repo_path', 'projects.base_branch'])
+    .select(['runs.worktree_path', 'projects.key', 'projects.base_branch'])
     .where('runs.id', '=', ctx.runId)
     .executeTakeFirst()
   if (where === undefined || path.split(/[\\/]/).includes('..')) return undefined
-  const repository = { repoPath: where.repo_path, baseBranch: where.base_branch }
+  const project = await new ProjectRepository(ctx.db, ctx.machine).byKey(where.key)
+  if (project === undefined) return undefined
+  const repository = { repoPath: project.repo_path, baseBranch: where.base_branch }
   // A hosted board's own clone is fetched first: no worktree is there to hold what was merged.
   if (ctx.authMode === 'hosted') {
     const ref = await fetchMigrationBase(repository, ctx.log ?? { warn: () => undefined })

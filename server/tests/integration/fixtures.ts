@@ -1,6 +1,68 @@
-import type { Kysely } from 'kysely'
+import { hostname } from 'node:os'
+import { sql, type Kysely } from 'kysely'
 import type { Database } from '../../src/db/schema.js'
 import type { TaskState } from '../../src/shared/vocabulary.js'
+
+/** The machine every test app answers for, unless a test sets its own. */
+export const TEST_MACHINE_ID = 'test-machine'
+
+/** The machine a migration run by a test names its rows for: `MACHINE_ID`, else the host. */
+export const migrationMachine = (): string => process.env.MACHINE_ID?.trim() || hostname()
+
+/**
+ * A raw project on whatever schema the database is at, for a migration test that seeds before
+ * and after a migration: the path goes in `projects.repo_path` below 035, and in `project_paths`
+ * for the machine the migration runs on from it.
+ */
+export async function insertRawProject(
+  db: Kysely<Database>,
+  project: { key: string; githubRepo: string; path: string },
+): Promise<string> {
+  const { rows: columns } = await sql<{ n: number }>`select count(*)::int as n
+    from information_schema.columns where table_name = 'projects' and column_name = 'repo_path'`.execute(
+    db,
+  )
+  if (columns[0]?.n === 1) {
+    const { rows } = await sql<{ id: string }>`
+      insert into projects (key, name, repo_path, github_repo, base_branch)
+      values (${project.key}, ${project.key}, ${project.path}, ${project.githubRepo}, 'main')
+      returning id`.execute(db)
+    return rows[0]!.id
+  }
+  const { rows } = await sql<{ id: string }>`
+    with p as (
+      insert into projects (key, name, github_repo, base_branch)
+      values (${project.key}, ${project.key}, ${project.githubRepo}, 'main') returning id),
+    r as (
+      insert into project_paths (project_id, machine_id, repo_path)
+      select id, ${migrationMachine()}, ${project.path} from p)
+    select id from p`.execute(db)
+  return rows[0]!.id
+}
+
+/** Sets this machine's path for a project, or removes the row with null: the clone is then the board's. */
+export async function setProjectPath(
+  db: Kysely<Database>,
+  projectId: string,
+  repoPath: string | null,
+  machineId: string = TEST_MACHINE_ID,
+): Promise<void> {
+  if (repoPath === null) {
+    await db
+      .deleteFrom('project_paths')
+      .where('project_id', '=', projectId)
+      .where('machine_id', '=', machineId)
+      .execute()
+    return
+  }
+  await db
+    .insertInto('project_paths')
+    .values({ project_id: projectId, machine_id: machineId, repo_path: repoPath })
+    .onConflict((oc) =>
+      oc.columns(['project_id', 'machine_id']).doUpdateSet({ repo_path: repoPath }),
+    )
+    .execute()
+}
 
 /** The smallest spec that lints clean: one requirement, one criterion, no open question. */
 export const GOOD_SPEC = `## Requirements
@@ -19,19 +81,26 @@ export async function seedProject(
     test_command: string
   }> = {},
 ): Promise<{ id: string; key: string }> {
-  const { test_command, ...columns } = overrides
+  const { test_command, repo_path, ...columns } = overrides
   const project = await db
     .insertInto('projects')
     .values({
       key: 'PAY',
       name: 'Payments',
-      repo_path: `/repos/${overrides.key ?? 'PAY'}`,
       github_repo: 'owner/pay',
       base_branch: 'main',
       ...columns,
     })
     .returning(['id', 'key'])
     .executeTakeFirstOrThrow()
+  await db
+    .insertInto('project_paths')
+    .values({
+      project_id: project.id,
+      machine_id: TEST_MACHINE_ID,
+      repo_path: repo_path ?? `/repos/${project.key}`,
+    })
+    .execute()
   await db
     .insertInto('project_test_commands')
     .values({

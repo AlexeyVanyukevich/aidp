@@ -1,6 +1,13 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
-import { buildTestApp, closeTestDb, getTestDb, resetDb, TEST_RUNNER_KEY } from './helpers.js'
+import {
+  buildTestApp,
+  closeTestDb,
+  getTestDb,
+  resetDb,
+  TEST_MACHINE_ID,
+  TEST_RUNNER_KEY,
+} from './helpers.js'
 import {
   GOOD_SPEC,
   seedProject,
@@ -1827,10 +1834,10 @@ describe('the links a claim carries', () => {
   it('R8: says which clones the board keeps, for the project and for a link', async () => {
     const { projectId } = await seedQueuedRun(db())
     await linkTo(projectId)
-    await db().updateTable('projects').set({ repo_kept: true }).execute()
+    await db().deleteFrom('project_paths').execute()
     const { run } = (await claim()).json().work
-    expect(run.project.repo_kept).toBe(true)
-    expect(run.links).toEqual([{ ...ZLC, repo_kept: true }])
+    expect(run.project).toMatchObject({ repo_path: null, repo_kept: true })
+    expect(run.links).toEqual([{ ...ZLC, repo_path: null, repo_kept: true }])
   })
 
   it('hands an empty list when the project links to nothing', async () => {
@@ -1959,7 +1966,7 @@ describe('the title lane', () => {
 })
 
 describe('one run at a time in a project', () => {
-  const service = () => new RunnerService(db(), app.bus, () => now)
+  const service = () => new RunnerService(db(), app.bus, () => now, TEST_MACHINE_ID)
   const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
   const MAIN = ['spec', 'delivery'] as const
   const tokenOf = async (runId: string) =>
@@ -2334,7 +2341,7 @@ async function limited(limit: number, running: Mode[], queued: Mode[]) {
 }
 
 describe('a project’s run limit', () => {
-  const service = () => new RunnerService(db(), app.bus, () => now)
+  const service = () => new RunnerService(db(), app.bus, () => now, TEST_MACHINE_ID)
   const MAIN = ['spec', 'delivery'] as const
   const many = <T>(count: number, value: T): T[] => Array.from({ length: count }, () => value)
 

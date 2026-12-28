@@ -1,6 +1,7 @@
 import { chosenCommand, startCommands } from './chosen-command.js'
 import { filedMockup } from '../mockups/mockup.repository.js'
 import { SpecRepository } from '../specs/spec.repository.js'
+import { claimPaths } from '../projects/project.repository.js'
 import { parseProjectCommands } from '../specs/project-commands.js'
 import { sql, type Kysely, type Transaction } from 'kysely'
 import type { Database } from '../../db/schema.js'
@@ -81,7 +82,8 @@ export interface RunWork {
   } | null
   project: {
     key: string
-    repo_path: string
+    /** This machine's path; null with no row, and the runner then makes its own clone. */
+    repo_path: string | null
     /** The board keeps this clone: the runner makes it again when its folder is gone. */
     repo_kept: boolean
     github_repo: string
@@ -98,7 +100,7 @@ export interface RunWork {
     key: string
     name: string
     note: string
-    repo_path: string
+    repo_path: string | null
     repo_kept: boolean
     github_repo: string
     base_branch: string
@@ -152,7 +154,7 @@ export type Work =
       kind: 'cleanup'
       run: {
         id: string
-        repo_path: string
+        repo_path: string | null
         worktree_path: string | null
         isolated: boolean
         project_key: string
@@ -189,6 +191,8 @@ export class RunnerService {
     private readonly db: Kysely<Database>,
     private readonly bus: Bus,
     private readonly clock: () => Date,
+    /** The machine the server answers for: a claim names its paths. */
+    private readonly machineId: string,
     /** RESUME_AT_RESET: a usage-limit block also says when the board resumes the run. */
     private readonly resumeAtReset = false,
   ) {}
@@ -313,17 +317,18 @@ export class RunnerService {
             .selectFrom('runs')
             .innerJoin('tasks', 'tasks.id', 'runs.task_id')
             .innerJoin('projects', 'projects.id', 'tasks.project_id')
-            .select([
-              'projects.repo_path',
-              'runs.worktree_path',
-              'runs.isolated',
-              'projects.key as project_key',
-            ])
+            .select(['runs.worktree_path', 'runs.isolated', 'projects.key as project_key'])
             .where('runs.id', '=', run.id)
             .executeTakeFirstOrThrow()
+          const own = await claimPaths(trx, this.machineId, [row.project_key])
           return {
             kind: 'cleanup' as const,
-            run: { id: run.id, ...row, isolated: row.isolated === true },
+            run: {
+              id: run.id,
+              repo_path: own(row.project_key).repo_path,
+              ...row,
+              isolated: row.isolated === true,
+            },
           }
         }
 
@@ -575,8 +580,6 @@ export class RunnerService {
         'tasks.start',
         'tasks.mockup_id',
         'projects.key',
-        'projects.repo_path',
-        'projects.repo_kept',
         'projects.github_repo',
         'projects.base_branch',
         'projects.setup_command',
@@ -633,21 +636,21 @@ export class RunnerService {
       }))
       note = planNote(plans, approvals, runId)
     }
-    const links = await trx
+    const linkRows = await trx
       .selectFrom('project_links')
       .innerJoin('projects', 'projects.id', 'project_links.linked_project_id')
       .select([
         'projects.key',
         'projects.name',
         'project_links.note',
-        'projects.repo_path',
-        'projects.repo_kept',
         'projects.github_repo',
         'projects.base_branch',
       ])
       .where('project_links.project_id', '=', row.project_id)
       .orderBy('projects.key')
       .execute()
+    const own = await claimPaths(trx, this.machineId, [row.key, ...linkRows.map((l) => l.key)])
+    const links = linkRows.map((link) => ({ ...link, ...own(link.key) }))
     // A Start task's delivery run takes both commands from the spec version it carries, not
     // from the task or the project.
     const stated =
@@ -689,8 +692,7 @@ export class RunnerService {
             },
       project: {
         key: row.key,
-        repo_path: row.repo_path,
-        repo_kept: row.repo_kept,
+        ...own(row.key),
         github_repo: row.github_repo,
         base_branch: row.base_branch,
         ...(stated === null

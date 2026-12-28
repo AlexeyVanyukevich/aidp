@@ -51,19 +51,72 @@ export interface ProjectWithLinks extends ProjectView {
 }
 
 const COLUMNS = [
-  'id',
-  'key',
-  'name',
-  'repo_path',
-  'repo_kept',
-  'github_repo',
-  'base_branch',
-  'setup_command',
-  'batch_suggest',
-  'run_limit',
-  'run_image',
-  'container_env',
+  'projects.id',
+  'projects.key',
+  'projects.name',
+  'projects.github_repo',
+  'projects.base_branch',
+  'projects.setup_command',
+  'projects.batch_suggest',
+  'projects.run_limit',
+  'projects.run_image',
+  'projects.container_env',
 ] as const
+
+/** The machine a repository answers for, and where it keeps a project's clone. */
+export interface MachinePaths {
+  machineId: string
+  /** The folder of a project's kept clone, as the repository keeper names it. */
+  folder(key: string): string
+}
+
+/** The machine of a server: its id, and its kept clones' folders from the repository keeper. */
+export function machineOf(app: {
+  config: { machineId: string }
+  repoKeeper: { folder(key: string): string }
+}): MachinePaths {
+  return { machineId: app.config.machineId, folder: (key) => app.repoKeeper.folder(key) }
+}
+
+/**
+ * What a claim says of each project's path for one machine: its row's path with `repo_kept`
+ * false, and with no row null with `repo_kept` true, the runner then using its own clone.
+ */
+export async function claimPaths(
+  db: Kysely<Database>,
+  machineId: string,
+  keys: string[],
+): Promise<(key: string) => { repo_path: string | null; repo_kept: boolean }> {
+  const rows =
+    keys.length === 0
+      ? []
+      : await db
+          .selectFrom('project_paths')
+          .innerJoin('projects', 'projects.id', 'project_paths.project_id')
+          .select(['projects.key', 'project_paths.repo_path'])
+          .where('project_paths.machine_id', '=', machineId)
+          .where('projects.key', 'in', keys)
+          .execute()
+  const own = new Map(rows.map((row) => [row.key, row.repo_path]))
+  return (key) => {
+    const path = own.get(key) ?? null
+    return { repo_path: path, repo_kept: path === null }
+  }
+}
+
+type OwnPath = { own_path: string | null }
+
+/** A project as the machine sees it: its row's path, else the kept clone's folder. */
+function viewOf<T extends { key: string } & OwnPath>(
+  machine: MachinePaths,
+  { own_path, ...row }: T,
+): Omit<T, 'own_path'> & { repo_path: string; repo_kept: boolean } {
+  return {
+    ...row,
+    repo_path: own_path ?? machine.folder(row.key),
+    repo_kept: own_path === null,
+  }
+}
 
 const TEST_COMMAND_COLUMNS = ['id', 'name', 'command', 'is_default'] as const
 
@@ -80,13 +133,13 @@ export function isTakenName(error: unknown): boolean {
   )
 }
 
-/** Whether the database refused a path because another project already stores it. */
+/** Whether the database refused a path because another project has it on this machine. */
 export function isTakenPath(error: unknown): boolean {
   return (
     typeof error === 'object' &&
     error !== null &&
     (error as { code?: string }).code === '23505' &&
-    (error as { constraint?: string }).constraint === 'projects_repo_path_key'
+    (error as { constraint?: string }).constraint === 'project_paths_machine_repo_path_key'
   )
 }
 
@@ -112,23 +165,45 @@ export async function lockProjectOfTask(trx: Transaction<Database>, taskId: stri
 }
 
 export class ProjectRepository {
-  constructor(private readonly db: Kysely<Database>) {}
+  constructor(
+    private readonly db: Kysely<Database>,
+    private readonly machine: MachinePaths,
+  ) {}
 
-  list(): Promise<ProjectView[]> {
-    return this.db.selectFrom('projects').select(COLUMNS).orderBy('key').execute()
+  /** Projects with this machine's path, if any, as `own_path`. */
+  /** The same machine's repository on `db`, a transaction's for one. */
+  on(db: Kysely<Database>): ProjectRepository {
+    return new ProjectRepository(db, this.machine)
+  }
+
+  private projects(on: Kysely<Database> = this.db) {
+    return on
+      .selectFrom('projects')
+      .leftJoin('project_paths', (join) =>
+        join
+          .onRef('project_paths.project_id', '=', 'projects.id')
+          .on('project_paths.machine_id', '=', this.machine.machineId),
+      )
+      .select(COLUMNS)
+      .select('project_paths.repo_path as own_path')
+  }
+
+  async list(): Promise<ProjectView[]> {
+    const rows = await this.projects().orderBy('projects.key').execute()
+    return rows.map((row) => viewOf(this.machine, row))
   }
 
   /** Every project with the projects it links to, each ordered by key. */
   async listWithLinks(memberOf?: string): Promise<ProjectWithLinks[]> {
     const mine = memberOf === undefined ? undefined : new Set(await this.memberProjectIds(memberOf))
     const projects = (
-      await this.db
-        .selectFrom('projects')
-        .select(COLUMNS)
-        .select(sql<boolean>`github_token_enc is not null`.as('has_github_token'))
-        .orderBy('key')
+      await this.projects()
+        .select(sql<boolean>`projects.github_token_enc is not null`.as('has_github_token'))
+        .orderBy('projects.key')
         .execute()
-    ).filter((project) => mine?.has(project.id) ?? true)
+    )
+      .map((row) => viewOf(this.machine, row))
+      .filter((project) => mine?.has(project.id) ?? true)
     const rows = (
       await this.db
         .selectFrom('project_links')
@@ -246,8 +321,9 @@ export class ProjectRepository {
       .execute()
   }
 
-  byKey(key: string): Promise<ProjectView | undefined> {
-    return this.db.selectFrom('projects').select(COLUMNS).where('key', '=', key).executeTakeFirst()
+  async byKey(key: string, on: Kysely<Database> = this.db): Promise<ProjectView | undefined> {
+    const row = await this.projects(on).where('projects.key', '=', key).executeTakeFirst()
+    return row === undefined ? undefined : viewOf(this.machine, row)
   }
 
   async keyTaken(key: string): Promise<boolean> {
@@ -259,9 +335,29 @@ export class ProjectRepository {
     return row !== undefined
   }
 
-  /** Every project's key and stored path: the service compares them as paths, not as text. */
-  paths(): Promise<{ key: string; repo_path: string }[]> {
-    return this.db.selectFrom('projects').select(['key', 'repo_path']).orderBy('key').execute()
+  /** Every project's key and path on this machine: the service compares them as paths, not as text. */
+  async paths(): Promise<{ key: string; repo_path: string }[]> {
+    const rows = await this.list()
+    return rows.map(({ key, repo_path }) => ({ key, repo_path }))
+  }
+
+  /** Sets this machine's path for the project, or removes it with null. */
+  async setPath(trx: Kysely<Database>, projectId: string, repoPath: string | null): Promise<void> {
+    if (repoPath === null) {
+      await trx
+        .deleteFrom('project_paths')
+        .where('project_id', '=', projectId)
+        .where('machine_id', '=', this.machine.machineId)
+        .execute()
+      return
+    }
+    await trx
+      .insertInto('project_paths')
+      .values({ project_id: projectId, machine_id: this.machine.machineId, repo_path: repoPath })
+      .onConflict((oc) =>
+        oc.columns(['project_id', 'machine_id']).doUpdateSet({ repo_path: repoPath }),
+      )
+      .execute()
   }
 
   /**
@@ -273,18 +369,15 @@ export class ProjectRepository {
     changes: RunSettings & {
       setup_command?: string | null
       batch_suggest?: BatchSuggest
-      repo_path?: string
-      repo_kept?: boolean
     },
     trx: Kysely<Database> = this.db,
   ): Promise<ProjectView | undefined> {
-    const write = async (on: Kysely<Database>) =>
-      on
-        .updateTable('projects')
-        .set(changes)
-        .where('key', '=', key)
-        .returning(COLUMNS)
-        .executeTakeFirst()
+    const write = async (on: Kysely<Database>) => {
+      if (Object.keys(changes).length > 0) {
+        await on.updateTable('projects').set(changes).where('key', '=', key).execute()
+      }
+      return this.byKey(key, on)
+    }
     if (changes.run_limit === undefined) return write(trx)
     const announced = async (on: Transaction<Database>) => {
       const before = await on
@@ -313,13 +406,11 @@ export class ProjectRepository {
     change: (trx: Transaction<Database>, project: ProjectView) => Promise<T>,
   ): Promise<T | undefined> {
     return this.db.transaction().execute(async (trx) => {
-      const project = await trx
-        .selectFrom('projects')
-        .select(COLUMNS)
-        .where('key', '=', key)
-        .forUpdate()
+      const project = await this.projects(trx)
+        .where('projects.key', '=', key)
+        .modifyEnd(sql`for update of projects`)
         .executeTakeFirst()
-      return project === undefined ? undefined : change(trx, project)
+      return project === undefined ? undefined : change(trx, viewOf(this.machine, project))
     })
   }
 
@@ -385,38 +476,48 @@ export class ProjectRepository {
       : `A help of ${project.key}`
   }
 
-  /** The key of the project that holds a stored path, for a refusal after a lost race. */
+  /** The key of the project with a path on this machine, for a refusal after a lost race. */
   async holderOf(repoPath: string): Promise<string | undefined> {
     const row = await this.db
-      .selectFrom('projects')
-      .select('key')
-      .where('repo_path', '=', repoPath)
+      .selectFrom('project_paths')
+      .innerJoin('projects', 'projects.id', 'project_paths.project_id')
+      .select('projects.key')
+      .where('project_paths.machine_id', '=', this.machine.machineId)
+      .where('project_paths.repo_path', '=', repoPath)
       .executeTakeFirst()
     return row?.key
   }
 
-  /** The project and its first default command, in one transaction. */
+  /**
+   * The project and its first default command, in one transaction; with `repoPath`, this
+   * machine's row for it.
+   */
   insert(
-    input: Omit<ProjectView, 'id' | 'batch_suggest' | 'repo_kept' | keyof RunSettings> & {
-      repo_kept?: boolean
-    },
+    input: Omit<
+      ProjectView,
+      'id' | 'batch_suggest' | 'repo_path' | 'repo_kept' | keyof RunSettings
+    >,
     command: string,
     ownerId: string,
+    repoPath?: string,
   ): Promise<ProjectView> {
     return this.db.transaction().execute(async (trx) => {
-      const project = await trx
+      const { id } = await trx
         .insertInto('projects')
         .values(input)
-        .returning(COLUMNS)
+        .returning('id')
         .executeTakeFirstOrThrow()
+      if (repoPath !== undefined) await this.setPath(trx, id, repoPath)
       await trx
         .insertInto('project_test_commands')
-        .values({ project_id: project.id, name: 'tests', command, is_default: true })
+        .values({ project_id: id, name: 'tests', command, is_default: true })
         .execute()
       await trx
         .insertInto('project_members')
-        .values({ project_id: project.id, user_id: ownerId, role: 'owner' })
+        .values({ project_id: id, user_id: ownerId, role: 'owner' })
         .execute()
+      const project = await this.byKey(input.key, trx)
+      if (project === undefined) throw new Error('The project just inserted is gone')
       return project
     })
   }

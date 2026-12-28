@@ -7,8 +7,8 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
-import { buildTestApp, closeTestDb, getTestDb, resetDb } from './helpers.js'
-import { seedRunningRun } from './fixtures.js'
+import { buildTestApp, closeTestDb, getTestDb, resetDb, TEST_MACHINE_ID } from './helpers.js'
+import { seedRunningRun, setProjectPath } from './fixtures.js'
 import { registerBoardTools } from '../../src/modules/mcp/board-tools.js'
 import { readMigrationSiblings } from '../../src/modules/projects/migration-siblings.js'
 import { openApproval, type OpenRequest } from '../../src/modules/approvals/approval.service.js'
@@ -518,13 +518,15 @@ describe('a migration request that sorts before a sibling', () => {
       .set({ worktree_path: worktree })
       .where('id', '=', run.runId)
       .execute()
-    await db()
-      .updateTable('projects')
-      .set({ repo_path: repoPath })
-      .where('id', '=', run.projectId)
-      .execute()
+    await setProjectPath(db(), run.projectId, repoPath)
     const server = new McpServer({ name: 'board', version: '1.0.0' })
-    registerBoardTools(server, { db: db(), runId: run.runId, taskId: run.taskId, clock: () => now })
+    registerBoardTools(server, {
+      db: db(),
+      runId: run.runId,
+      taskId: run.taskId,
+      clock: () => now,
+      machine: { machineId: TEST_MACHINE_ID, folder: (key) => `/kept/${key}` },
+    })
     const [a, b] = InMemoryTransport.createLinkedPair()
     await server.connect(a)
     const client = new Client({ name: 'test', version: '0.0.0' })

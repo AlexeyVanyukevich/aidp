@@ -1,4 +1,4 @@
-import { homedir } from 'node:os'
+import { homedir, hostname } from 'node:os'
 import { boardHome } from '@board/platform'
 import { DEFAULT_GITHUB_API_URL } from './modules/github/client.js'
 
@@ -46,6 +46,8 @@ export interface Config {
   authMode: 'local' | 'hosted'
   /** The board's home (`BOARD_HOME`, else `~/.aidp`); a kept clone is `<home>/repos/<KEY>`. */
   home: string
+  /** The machine this server answers for (`MACHINE_ID`, else the host name). */
+  machineId: string
   /** Where a clone comes from: `<cloneBase>/<github_repo>.git` (`GIT_CLONE_BASE`). */
   cloneBase: string
 }
@@ -227,6 +229,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     ...(github === undefined ? {} : { github }),
     authMode: mode,
     home: boardHome(env, homedir()),
+    machineId: env.MACHINE_ID?.trim() || hostname(),
     cloneBase: cloneBase(env),
   }
 }
