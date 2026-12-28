@@ -1,6 +1,6 @@
 # The default image of an isolated run's container. A project's own image is built FROM this one,
 # which hands it the `board.image` label the runner builds this with.
-FROM node:24-bookworm
+FROM node:26-bookworm
 ARG CLAUDE_SERIES
 ARG TSX_VERSION
 

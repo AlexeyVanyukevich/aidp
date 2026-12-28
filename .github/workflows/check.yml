@@ -24,7 +24,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           cache: npm
 
       # charter and the zellige packages are locked as git+ssh URLs; a runner has no SSH key.

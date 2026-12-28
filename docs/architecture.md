@@ -1201,7 +1201,7 @@ and end, and before the clone is removed, so unpushed commits are kept. A lost c
 from the mirror, as a lost worktree is (see "A lost worktree").
 
 **The image.** `runner/container/Dockerfile` defines the default image, `aidp-run-default`: git,
-Node 24, Claude Code of the tested series, a Docker daemon, Chromium's system libraries and what
+Node 26, Claude Code of the tested series, a Docker daemon, Chromium's system libraries and what
 the hooks' imports resolve to, run as a user that is not root. The runner builds it when first
 needed and again when its inputs change (the Dockerfile, the Claude series, the `tsx` version),
 one build at a time, and labels it `board.image` with their hash. A project's `run_image` is taken
@@ -3650,7 +3650,7 @@ accept limit; the two callbacks share one further limit, each failure redirect c
 repository-path choice. A restricted session (`must_change_password`) answers `401` on every
 route while a provider is configured, so the gate shows the provider buttons.
 
-**Deployment.** The `Dockerfile` builds the server and the web app into one Node 24 image that
+**Deployment.** The `Dockerfile` builds the server and the web app into one Node 26 image that
 runs as a non-root user with `git`. `deploy/docker-compose.yml` runs `db` (PostgreSQL 16, a named
 volume, no published port), `server` (`hosted`, `HOST=0.0.0.0`, `TRUST_PROXY=true`, `BOARD_HOME`
 on a named volume) and `proxy` (Caddy, the only service that publishes 80 and 443). The
