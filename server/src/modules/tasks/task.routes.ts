@@ -78,7 +78,8 @@ export function registerTasks(instance: FastifyInstance): void {
     new CostService(app.db),
     app.platform,
     app.github,
-    isHosted(app) ? app.clock : null,
+    app.clock,
+    isHosted(app),
   )
   /** The task of the route, as the one asking reads it. */
   const view = (request: FastifyRequest) =>

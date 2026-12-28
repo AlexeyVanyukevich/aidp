@@ -397,3 +397,31 @@ describe('a runner that went offline (AC36)', () => {
     expect(updated).toEqual([taskId])
   })
 })
+
+describe('a hosted board’s sweeper', () => {
+  it('does not sweep sightings, which a hosted board records none of (AC18)', async () => {
+    const owner = await createUser('v@x.io')
+    const project = await createProject('PAY', owner.id)
+    const runner = await createRunner(owner.id)
+    await db()
+      .updateTable('runners')
+      .set({ last_seen_at: now })
+      .where('id', '=', runner.id)
+      .execute()
+    await seedRun(project, {
+      kind: 'delivery',
+      status: 'queued',
+      started_by: owner.id,
+      state: 'running',
+      runner_id: runner.id,
+    })
+    const updated: string[] = []
+    const stop = app.bus.subscribe((message) => {
+      if (message.topic === 'task.updated') updated.push(message.taskId)
+    })
+    await new Sweeper(db(), () => now, MIN, quiet, { authMode: 'hosted' }).tick()
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    stop()
+    expect(updated).toEqual([])
+  })
+})

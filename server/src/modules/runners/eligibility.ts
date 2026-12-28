@@ -87,11 +87,11 @@ const ofBlockedRun = sql<boolean>`(helps.subject->>'run_id' is not null
   and helps.subject->>'task_state' = 'blocked')`
 
 /** The run a help is about. */
-const askedRun = sql`case when ${ofBlockedRun}
+export const askedRun = sql`case when ${ofBlockedRun}
   then (helps.subject->>'run_id')::uuid else helps.run_id end`
 
 /** A help that reads the worktree of the run it is about, so only its holder can give it. */
-const readsWorktree = sql<boolean>`(helps.decision = 'question' or ${ofBlockedRun})`
+export const readsWorktree = sql<boolean>`(helps.decision = 'question' or ${ofBlockedRun})`
 
 /**
  * A question's help, and a decision help that reads a paused run's worktree, go to the holder of

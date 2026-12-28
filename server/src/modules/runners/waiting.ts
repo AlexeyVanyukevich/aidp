@@ -1,6 +1,7 @@
 import { sql, type Kysely } from 'kysely'
 import type { Database } from '../../db/schema.js'
 import { publish } from '../../shared/bus.js'
+import { askedRun, readsWorktree } from './eligibility.js'
 
 /** A runner is connected while its last accepted request is at most this old. */
 export const CONNECTED_MS = 90_000
@@ -119,7 +120,7 @@ export async function runnerWait(
   return { reason: 'none_connected', email: other(first.starter, first.starter_email) }
 }
 
-async function publishTasks(db: Kysely<Database>, work: QueuedWork[]): Promise<void> {
+async function publishTasks(db: Kysely<Database>, work: { task_id: string }[]): Promise<void> {
   for (const taskId of new Set(work.map((item) => item.task_id)))
     await publish(db, { topic: 'task.updated', taskId })
 }
@@ -142,5 +143,81 @@ export async function publishOfflineWaits(db: Kysely<Database>, now: Date): Prom
   await publishTasks(
     db,
     work.filter((item) => item.registered && !item.connected),
+  )
+}
+
+/** One piece of a task's queued work that a runner of a local board holds. */
+interface HeldWork {
+  task_id: string
+  runner_id: string
+  /** Its holder was sighted within `CONNECTED_MS`. */
+  connected: boolean
+}
+
+/**
+ * A local board's queued held work, in the order that decides a card's line: its spec or delivery
+ * run, then a title or rephrase run, then a help only its holder can give. A cleanup is no queued
+ * work: its run is not queued.
+ */
+async function heldWork(
+  db: Kysely<Database>,
+  now: Date,
+  filter: { taskId?: string; runnerId?: string } = {},
+): Promise<HeldWork[]> {
+  const since = new Date(now.getTime() - CONNECTED_MS)
+  const ofTask =
+    filter.taskId === undefined ? sql`true` : sql`held.task_id = ${filter.taskId}::uuid`
+  const ofRunner =
+    filter.runnerId === undefined ? sql`true` : sql`held.runner_id = ${filter.runnerId}`
+  const { rows } = await sql<HeldWork>`
+    with held as (
+      select runs.task_id, case when runs.kind in ('spec', 'delivery') then 0 else 1 end as rank,
+        runs.runner_id, runs.created_at
+      from runs
+      where runs.status = 'queued' and runs.kind in ('spec', 'delivery', 'title', 'rephrase')
+      union all
+      select asked.task_id, 2 as rank, asked.runner_id, helps.created_at
+      from helps
+      join runs as asked on asked.id = ${askedRun}
+      where helps.status = 'queued' and ${readsWorktree}
+    )
+    select held.task_id, held.runner_id,
+      exists (
+        select 1 from runner_sightings as sighting
+        where sighting.runner_id = held.runner_id and sighting.last_seen_at >= ${since}
+      ) as connected
+    from held
+    where held.task_id is not null and held.runner_id is not null and ${ofTask} and ${ofRunner}
+    order by held.task_id, held.rank, held.created_at`.execute(db)
+  return rows
+}
+
+/** The line a local board's card shows: its queued held work waits for a runner that is away. */
+export async function localRunnerWait(
+  db: Kysely<Database>,
+  taskId: string,
+  now: Date,
+): Promise<RunnerWait | null> {
+  const [first] = await heldWork(db, now, { taskId })
+  if (first === undefined || first.connected) return null
+  // There is one owner and no registration: the runner is named by the id it sends.
+  return { reason: 'holder_offline', email: null, name: first.runner_id }
+}
+
+/** Tells the cards whose queued work a runner holds that it was heard from again. */
+export async function publishHolderSighted(
+  db: Kysely<Database>,
+  runnerId: string,
+  now: Date,
+): Promise<void> {
+  await publishTasks(db, await heldWork(db, now, { runnerId }))
+}
+
+/** Tells the cards whose queued work waits for a holder that is away, on a local board. */
+export async function publishUnseenHolders(db: Kysely<Database>, now: Date): Promise<void> {
+  const work = await heldWork(db, now)
+  await publishTasks(
+    db,
+    work.filter((item) => !item.connected),
   )
 }
