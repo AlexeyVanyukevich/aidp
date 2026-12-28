@@ -1,6 +1,6 @@
 import { sql, type Kysely, type Transaction } from 'kysely'
 import { claimPaths } from '../projects/project.repository.js'
-import { claimableHelp, lockClaimant } from '../runners/eligibility.js'
+import { claimableHelp, localHelp, lockClaimant } from '../runners/eligibility.js'
 import type { Database } from '../../db/schema.js'
 import { lockProjectOfTask } from '../projects/project.repository.js'
 import { planToKeepFor } from '../tasks/plan-history.queries.js'
@@ -1053,7 +1053,7 @@ export class HelpService {
       if (claimant === null) return null
       const help = await trx
         .selectFrom('helps')
-        .$if(claimant !== undefined, (query) => query.where(claimableHelp(claimant!)))
+        .where(claimant === undefined ? localHelp(runnerId) : claimableHelp(claimant))
         .select(['id', 'run_id', 'approval_id', 'question_index', 'mode', 'decision', 'subject'])
         .where('status', '=', 'queued')
         .orderBy('created_at')

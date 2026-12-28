@@ -82,6 +82,17 @@ export function claimableRun(claimant: Claimant): RawBuilder<boolean> {
     then ${startedFor(claimant, 'runs')} else ${heldBy(claimant, 'runs')} end`
 }
 
+/** A help about a blocked run, which reads that run's worktree. */
+const ofBlockedRun = sql<boolean>`(helps.subject->>'run_id' is not null
+  and helps.subject->>'task_state' = 'blocked')`
+
+/** The run a help is about. */
+const askedRun = sql`case when ${ofBlockedRun}
+  then (helps.subject->>'run_id')::uuid else helps.run_id end`
+
+/** A help that reads the worktree of the run it is about, so only its holder can give it. */
+const readsWorktree = sql<boolean>`(helps.decision = 'question' or ${ofBlockedRun})`
+
 /**
  * A question's help, and a decision help that reads a paused run's worktree, go to the holder of
  * that run; any other help makes a checkout of its own and goes to a runner of its starter.
@@ -89,13 +100,25 @@ export function claimableRun(claimant: Claimant): RawBuilder<boolean> {
 export function claimableHelp(claimant: Claimant): RawBuilder<boolean> {
   return sql<boolean>`exists (
     select 1 from runs as asked
-    where asked.id = case
-        when helps.subject->>'run_id' is not null and helps.subject->>'task_state' = 'blocked'
-        then (helps.subject->>'run_id')::uuid else helps.run_id end
-      and case
-        when helps.decision = 'question'
-          or (helps.subject->>'run_id' is not null and helps.subject->>'task_state' = 'blocked')
+    where asked.id = ${askedRun}
+      and case when ${readsWorktree}
         then ${heldBy(claimant, 'asked')} else ${startedFor(claimant, 'asked')} end
+  )`
+}
+
+/**
+ * A local board has no registrations: held work is left for the runner that holds it, by the name
+ * it sends, and work no runner holds is any runner's.
+ */
+export function localRun(runnerId: string): RawBuilder<boolean> {
+  return sql<boolean>`(runs.runner_id is null or runs.runner_id = ${runnerId})`
+}
+
+/** The same for a help: only one that reads another runner's worktree is left. */
+export function localHelp(runnerId: string): RawBuilder<boolean> {
+  return sql<boolean>`not exists (
+    select 1 from runs as asked
+    where asked.id = ${askedRun} and ${readsWorktree} and asked.runner_id <> ${runnerId}
   )`
 }
 
