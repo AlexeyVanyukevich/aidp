@@ -1617,6 +1617,34 @@ runner never removes a folder. The guard and `readMigrationSiblings` are unchang
 `repo_path` is refused like any linked `repo_path`, and the siblings are read from `origin/<base>`
 with `git ls-tree`, which needs no working tree.
 
+**The runner's git commands against origin.** `clone`, `fetch`, `ls-remote` and `push` (isolated
+runs included) never prompt: each runs with `-c core.askPass= -c credential.interactive=false`,
+`GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never` and no `GIT_ASKPASS`, `SSH_ASKPASS` or
+`SSH_ASKPASS_REQUIRE`. Local git commands, Claude, and setup and test commands keep their
+arguments and environment.
+
+_The account._ When the URL the command will reach (after git's `url.*.insteadOf`; the push URL
+for a push) is `https://github.com/<owner>/<repo>`, names no user, and git's configuration names no
+`credential.username` for it, the runner asks `git credential fill` for a password under
+`username=<owner>`, once, with prompts off and a 10-second limit, and never without a username. When
+git holds one, the command runs with `-c credential.https://github.com.username=<owner>`; the
+password is used for nothing else. The account is left to git when none is held or the lookup times
+out, when the URL or the configuration names a user, and for any other remote (SSH or another
+host). A clone not yet made reads the configuration outside any repository.
+
+_The time limit._ A command the runner stops at its limit (120 s for git) ends its output with
+`The runner stopped this command: it did not finish within <n> s.`, after whatever it wrote.
+
+_A failed sign-in._ When a command against github.com fails and its output says sign-in failed
+(prompts disabled, no username or password, authentication failed, 401, 403, permission denied,
+repository not found, no write access), three lines follow git's own at the end of the blocked
+card's output: the repository and the account (`none named` when none, or for a token in the URL);
+how to name another, `git -C "<dir>" config credential.https://github.com.username <account>`; and
+that a first sign-in cannot happen inside a run, so the failed command is run once in a terminal.
+In an isolated run, and for a clone not yet made, the second line is `git config --global …`; when
+the remote URL names the account, it says to change the URL. The command the card names carries
+none of the runner's `-c` settings.
+
 **The setup command.** A project may carry a `setup_command` (at most 500 characters), set when
 it is registered or later with `PATCH /api/projects/:key`, whose body is `setup_command` (string
 or null), `batch_suggest` (`whole` or `one`), `repo_path` (above), or any of them: any other field

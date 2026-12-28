@@ -48,9 +48,18 @@ still pushes its branch, but no pull request is opened: the run stops in Review,
 request yourself and then attach it on the card's PR tab or mark the card done. A runner without
 `gh` says in one line when it starts that pull requests need a credential or
 `BOARD_GITHUB_TOKEN`. Setting the runner's `GH_BIN` to a program that is not there is still an
-error. `GITHUB_API_URL` names another compatible API, and is for tests. The first
-`./run` installs the `charter` and `@zellige/*` packages from GitHub, which are public, through
-`git+ssh` URLs: git needs to reach GitHub for them, with an SSH key or with
+error. `GITHUB_API_URL` names another compatible API, and is for tests.
+
+The runner's clone, fetch and push never open a sign-in window. Sign in to GitHub once outside the
+board, for example by running a `git fetch` of the repository in a terminal. Over HTTPS the runner
+signs in as the repository's owner when git holds that account. When another account is the one to
+use (an organisation's repository, say), name it in the repository, or with `--global` for every
+repository and for isolated runs:
+
+    git config credential.https://github.com.username <account>
+
+The first `./run` installs the `charter` and `@zellige/*` packages from GitHub, which are
+public, through `git+ssh` URLs: git needs to reach GitHub for them, with an SSH key or with
 `git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"`.
 
 For a project started from an empty repository ("Start the project" on its board), the server also
