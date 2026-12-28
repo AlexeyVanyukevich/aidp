@@ -73,6 +73,19 @@ describe('runnerWaitLine (AC37)', () => {
   })
 })
 
+describe('a runner named by a generated id (AC12)', () => {
+  it('names it on the card', () => {
+    const lines = waitingLines(null, {
+      reason: 'holder_offline',
+      email: null,
+      name: 'LAPTOP-3f9a2c1d',
+    })
+    expect(renderToStaticMarkup(createElement(WaitingLines, { lines }))).toContain(
+      'Waiting for your runner LAPTOP-3f9a2c1d, which is offline.',
+    )
+  })
+})
+
 describe('both waits at once (AC50)', () => {
   const lines = waitingLines(
     { keys: ['AIDP-9'], one_frees: true },
