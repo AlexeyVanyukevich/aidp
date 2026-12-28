@@ -56,10 +56,19 @@ export function Report() {
   const apply = (event: FormEvent) => {
     event.preventDefault()
     // A half-typed date reads as empty, which would mean "no end".
-    if (from.current?.validity.badInput) return refused('from', HALF_TYPED, from)
-    if (to.current?.validity.badInput) return refused('to', HALF_TYPED, to)
+    if (from.current?.validity.badInput) {
+      refused('from', HALF_TYPED, from)
+      return
+    }
+    if (to.current?.validity.badInput) {
+      refused('to', HALF_TYPED, to)
+      return
+    }
     const days = { from: from.current?.value ?? '', to: to.current?.value ?? '' }
-    if (wrongOrder(days)) return refused('from', WRONG_ORDER, from)
+    if (wrongOrder(days)) {
+      refused('from', WRONG_ORDER, from)
+      return
+    }
     setProblem(undefined)
     if (days.from === shown.from && days.to === shown.to) return
     unannounced.current = true

@@ -285,7 +285,7 @@ function RepoPath({
   useEffect(() => {
     if (editing && where === 'own') input.current?.focus()
     // Only when the form opens: choosing the other radio keeps focus on the radio.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps, react/exhaustive-effect-dependencies
   }, [editing])
   useReturnFocus(editing, edit)
 
