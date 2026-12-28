@@ -1118,7 +1118,8 @@ project id (`hashtextextended(project_id::text, 0)`), held to the end of its tra
 checks the rules again at READ COMMITTED, so it sees a run another claim committed while it
 waited; a failed check moves to the next candidate. A hash collision only makes two projects'
 claims wait on each other. No `projects` row is locked. Cleanup, `title` and `rephrase` claims
-skip both the rules and the lock. A claim subscribes to the bus before its first attempt and keeps
+skip both the rules and the lock. Which runner may take which work is under "A local board's
+runners" and "A hosted board's runners". A claim subscribes to the bus before its first attempt and keeps
 the subscription through its wait. A start or resume claim carries `isolation`
 (`{ run_image, container_env }`, the project's current ones, or null); a cleanup claim says
 whether the run was `isolated`.
@@ -3799,10 +3800,62 @@ journeys); its teardown drops that database. Each worker's stack, and the hosted
 (`tests/ui/fake-github.ts`) that its server and runner are pointed at; they are spawned with no `BOARD_GITHUB_TOKEN`
 and no git or `gh` configuration (`isolated` in `tests/ui/stack-support.ts`).
 
+## A local board's runners
+
+A local board has one shared `RUNNER_KEY` and no registration: a runner is the `runner_id` it sends.
+Runners on several machines may share one database, and each run's worktree, unpushed commits and
+Claude session are on the machine of the runner that holds it (`runs.runner_id`).
+
+**A runner's id.** `RUNNER_ID` when it is set and not blank; the stored file is then neither read nor
+written. Otherwise the trimmed content of `<home>/runner-id`. When that file is missing or blank the
+daemon makes the id and writes it there, once the home is accepted as this board's and before its
+first claim: the hostname when the home already has a `runs` or `worktrees` directory, so that the
+runs it holds stay with it, else `<hostname>-<8 random hex characters>`. The hostname is cut so that
+the id is at most 100 characters. A hosted board ignores the id (see below).
+
+**Routing.** A queued resume or cleanup of a held run is claimed only by its holder. So are a queued
+question help, and a queued decision help about a blocked run (its subject names the run with
+`task_state` `blocked`), of a held run: they read its worktree. A run no runner holds, and every
+other help, is any runner's, whoever started it. What another runner holds keeps back nothing newer.
+
+**Sightings.** Each accepted claim and heartbeat of the run, help, ideas and mockup lanes records the
+request's `runner_id` and the time in `runner_sightings` (migration `036_runner_sightings.ts`), as
+the request arrives and not when a waiting claim answers. A claim waits at most 60 seconds, so a
+waiting runner stays sighted. Sightings are compared with the reading server's clock: machines that
+share a database must agree on the time to within a few seconds.
+
+**The offline line.** A card whose queued held work has a holder not sighted within 90 seconds
+carries `runner_wait` `{ reason: 'holder_offline', email: null, name: <the holder's id> }`, and the
+open card says "Waiting for your runner ID, which is offline.", above the run limit's line when both
+apply. Held work is a queued spec or delivery run, then a title or rephrase run, then a queued help
+of the two kinds above; the first of these in that order decides. Unheld work and a queued cleanup
+show no line, and no local card says that no runner is connected. A blocked run with nothing queued
+shows none. `task.updated` is published for the tasks a runner holds queued work of when it is first
+sighted, or sighted again after more than 90 seconds, and on each sweep for each task whose holder
+is not sighted. A card already open may so take up to a sweep (`SWEEP_MS`, 60 seconds) to show the
+line after a help is asked for. A hosted board's sweeper does not run this sweep.
+
+**Moving a run.** There is no control for it: the owner presses Cancel, then Re-run, keeping the
+plan or planning again. The new run has no holder, so any runner claims it, while the cancelled run's
+cleanup is still the old holder's alone. The limits:
+
+- Unpushed commits and the Claude session stay on the old machine.
+- The plan is kept only if one was accepted on the approved spec version.
+- A cancelled send-back returns to Review and is sent back again.
+- A cancelled spec run is drafted again.
+- The old machine removes its worktree when its runner next connects. Until then, or with no limit
+  if it never does, the cleanup stays queued.
+- While it stays queued, the project's repository path cannot be changed.
+
+Changing `RUNNER_ID`, or setting it for the first time, strands the runs held under the old id:
+their resumes, cleanups and worktree helps wait until the old id is set again or the run is cancelled
+and re-run, and a cancelled run's cleanup still waits for the old id.
+
 ## A hosted board's runners
 
 A hosted board's work is carried by its users' own machines. `local` mode has one shared
-`RUNNER_KEY` and none of what follows, except the runner's run reads, its home and `./run runner`.
+`RUNNER_KEY` and none of what follows (see "A local board's runners"), except the runner's run reads,
+its home and `./run runner`.
 
 **Registration.** Tables `runners` (owner, name, the SHA-256 of the key, whether it serves all
 projects, created, last seen, removed) and `runner_projects` (migration `034_runners.ts`). A

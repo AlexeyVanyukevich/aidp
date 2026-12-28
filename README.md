@@ -194,6 +194,26 @@ and the board running (`./run dev --bg`). Name both in `.env`:
 It opens a real pull request there. With Claude Code signed in to a Claude subscription, its
 phases count against the subscription's usage rather than per-token billing.
 
+### Moving a run to another machine
+
+On a local board a run stays with the runner that claimed it, which has its worktree, its commits
+and its Claude session: only that runner resumes it or cleans it up, and while it is offline the
+card says so. To move the run, press **Cancel run** on its card and then **Re-run with this plan**
+or **Re-run and plan again**: any connected runner takes the new run. What that leaves behind:
+
+- Unpushed commits and the Claude session stay on the old machine.
+- The plan is kept only if one was accepted on the approved spec version.
+- A cancelled send-back returns to Review: send it back again.
+- A cancelled spec run is drafted again.
+- The old machine removes its worktree when its runner next connects. Until then, or with no limit
+  if it never does, the cleanup stays queued.
+- While it stays queued, the project's repository path cannot be changed.
+
+A runner's id is `RUNNER_ID`, or else the one it made once and keeps in `<BOARD_HOME>/runner-id`.
+**Changing `RUNNER_ID`, or setting it for the first time, strands the runs held under the old id:**
+their resumes, cleanups and worktree helps wait until the old id is set again or the run is
+cancelled and re-run, and a cancelled run's cleanup still waits for the old id.
+
 ### A hosted board
 
 By default the board runs in `local` mode: one owner, no accounts, no sign-in. With
