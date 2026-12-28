@@ -281,6 +281,11 @@ programs your projects' commands run.
 It keeps its own clones, runs and worktrees under `~/.aidp/boards/<host>` (`BOARD_HOME` overrides
 it). Removing the runner on the Runners page stops its key at once and fails its unfinished runs.
 
+**Two machines, one database.** A project's repository path is kept per machine, in the
+`project_paths` table, under the server's `MACHINE_ID` (default: the host name). Machines that share a
+database must set different `MACHINE_ID`s; a machine with no path for a project uses the board's
+clone under its own `BOARD_HOME`.
+
 **Backup.** Two named volumes hold state: `db-data` (the database) and `board-home` (the kept
 clones, at `BOARD_HOME`). Dump the database with
 `docker compose exec db pg_dump -U board board > board.sql` and copy the `board-home` volume
