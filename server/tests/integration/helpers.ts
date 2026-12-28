@@ -14,7 +14,7 @@ import type { PathRules } from '../../src/modules/projects/repo-path.js'
 import { newToken } from '../../src/shared/tokens.js'
 import { hashPassword } from '../../src/shared/password.js'
 import type { TaskState } from '../../src/shared/vocabulary.js'
-import { seedTask, TEST_MACHINE_ID } from './fixtures.js'
+import { insertRawProject, seedTask, TEST_MACHINE_ID } from './fixtures.js'
 
 export { TEST_MACHINE_ID }
 
@@ -151,25 +151,17 @@ export async function createProject(
   ownerId: string,
   repoPath = `/repos/${key.toLowerCase()}`,
 ): Promise<string> {
-  const row = await getTestDb()
-    .insertInto('projects')
-    .values({
-      key,
-      name: key,
-      github_repo: `acme/${key.toLowerCase()}`,
-      base_branch: 'main',
-    })
-    .returning('id')
-    .executeTakeFirstOrThrow()
-  await getTestDb()
-    .insertInto('project_paths')
-    .values({ project_id: row.id, machine_id: TEST_MACHINE_ID, repo_path: repoPath })
-    .execute()
+  const id = await insertRawProject(getTestDb(), {
+    key,
+    githubRepo: `acme/${key.toLowerCase()}`,
+    path: repoPath,
+    machineId: TEST_MACHINE_ID,
+  })
   await getTestDb()
     .insertInto('project_members')
-    .values({ project_id: row.id, user_id: ownerId, role: 'owner' })
+    .values({ project_id: id, user_id: ownerId, role: 'owner' })
     .execute()
-  return row.id
+  return id
 }
 
 export async function addMember(projectId: string, userId: string): Promise<void> {

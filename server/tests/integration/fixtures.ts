@@ -12,12 +12,13 @@ export const migrationMachine = (): string => process.env.MACHINE_ID?.trim() || 
 /**
  * A raw project on whatever schema the database is at, for a migration test that seeds before
  * and after a migration: the path goes in `projects.repo_path` below 035, and in `project_paths`
- * for the machine the migration runs on from it.
+ * from it, for `machineId` or else the machine the migration runs on.
  */
 export async function insertRawProject(
   db: Kysely<Database>,
-  project: { key: string; githubRepo: string; path: string },
+  project: { key: string; githubRepo: string; path: string; name?: string; machineId?: string },
 ): Promise<string> {
+  const { name = project.key, machineId = migrationMachine() } = project
   const { rows: columns } = await sql<{ n: number }>`select count(*)::int as n
     from information_schema.columns where table_name = 'projects' and column_name = 'repo_path'`.execute(
     db,
@@ -25,17 +26,17 @@ export async function insertRawProject(
   if (columns[0]?.n === 1) {
     const { rows } = await sql<{ id: string }>`
       insert into projects (key, name, repo_path, github_repo, base_branch)
-      values (${project.key}, ${project.key}, ${project.path}, ${project.githubRepo}, 'main')
+      values (${project.key}, ${name}, ${project.path}, ${project.githubRepo}, 'main')
       returning id`.execute(db)
     return rows[0]!.id
   }
   const { rows } = await sql<{ id: string }>`
     with p as (
       insert into projects (key, name, github_repo, base_branch)
-      values (${project.key}, ${project.key}, ${project.githubRepo}, 'main') returning id),
+      values (${project.key}, ${name}, ${project.githubRepo}, 'main') returning id),
     r as (
       insert into project_paths (project_id, machine_id, repo_path)
-      select id, ${migrationMachine()}, ${project.path} from p)
+      select id, ${machineId}, ${project.path} from p)
     select id from p`.execute(db)
   return rows[0]!.id
 }
@@ -81,36 +82,24 @@ export async function seedProject(
     test_command: string
   }> = {},
 ): Promise<{ id: string; key: string }> {
-  const { test_command, repo_path, ...columns } = overrides
-  const project = await db
-    .insertInto('projects')
-    .values({
-      key: 'PAY',
-      name: 'Payments',
-      github_repo: 'owner/pay',
-      base_branch: 'main',
-      ...columns,
-    })
-    .returning(['id', 'key'])
-    .executeTakeFirstOrThrow()
-  await db
-    .insertInto('project_paths')
-    .values({
-      project_id: project.id,
-      machine_id: TEST_MACHINE_ID,
-      repo_path: repo_path ?? `/repos/${project.key}`,
-    })
-    .execute()
+  const { key = 'PAY', test_command, repo_path, github_repo } = overrides
+  const id = await insertRawProject(db, {
+    key,
+    name: 'Payments',
+    githubRepo: github_repo ?? 'owner/pay',
+    path: repo_path ?? `/repos/${key}`,
+    machineId: TEST_MACHINE_ID,
+  })
   await db
     .insertInto('project_test_commands')
     .values({
-      project_id: project.id,
+      project_id: id,
       name: 'tests',
       command: test_command ?? 'npm test',
       is_default: true,
     })
     .execute()
-  return project
+  return { id, key }
 }
 
 export async function seedTask(
