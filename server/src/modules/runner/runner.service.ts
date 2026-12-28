@@ -26,7 +26,7 @@ import { allowedFiles, approvedMigrations, type Answer } from '../approvals/appr
 import { openApproval } from '../approvals/approval.service.js'
 import { planAnswers, planNote, previousPlans } from '../tasks/plan-history.js'
 import { loadPlanHistory } from '../tasks/plan-history.queries.js'
-import { claimableRun, lockClaimant } from '../runners/eligibility.js'
+import { claimableRun, localRun, lockClaimant } from '../runners/eligibility.js'
 import { REMOVAL_CAUSES } from '../runners/endings.js'
 import { moveFacts, moveTask } from '../tasks/task.moves.js'
 import {
@@ -267,7 +267,7 @@ export class RunnerService {
         const run = await trx
           .selectFrom('runs')
           .select(['id', 'task_id', 'kind', 'pending', 'resume_message', 'isolated'])
-          .$if(claimant !== undefined, (query) => query.where(claimableRun(claimant!)))
+          .where(claimant === undefined ? localRun(runnerId) : claimableRun(claimant))
           .where('queued_at', 'is not', null)
           // A run with no task (an ideas run) is claimed on its own routes, never here.
           .where('task_id', 'is not', null)
