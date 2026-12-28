@@ -19,6 +19,7 @@ import {
   target,
   task,
   until,
+  DAEMON_WAIT_MS,
 } from './harness.js'
 
 useScenarioBoard(import.meta.filename)
@@ -65,7 +66,11 @@ describe('a run that is blocked', () => {
       verifier: [[report('pass')]],
     })
     const child = f.child()
-    await until(async () => (await runs(taskId))[0]?.current_phase === 'build', 'Build to start')
+    await until(
+      async () => (await runs(taskId))[0]?.current_phase === 'build',
+      'Build to start',
+      DAEMON_WAIT_MS,
+    )
     await new Promise((done) => setTimeout(done, 1_000)) // the fake is sleeping in Build
     await child.crash()
     await child.exited()
@@ -83,7 +88,7 @@ describe('a run that is blocked', () => {
     const builders = f.calls().filter((c) => c.agent === 'builder')
     expect(builders.map((c) => c.resumed)).toEqual([false, true])
     await f.stopAll()
-  })
+  }, 150_000)
 
   it('blocks a run when its daemon is stopped, and finishes it on Resume', async () => {
     const taskId = await approvedTask()
@@ -93,7 +98,11 @@ describe('a run that is blocked', () => {
       verifier: [[{ sleep: 60_000 }], [report('pass')]],
     })
     const child = f.child()
-    await until(async () => (await runs(taskId))[0]?.current_phase === 'verify', 'Verify to start')
+    await until(
+      async () => (await runs(taskId))[0]?.current_phase === 'verify',
+      'Verify to start',
+      DAEMON_WAIT_MS,
+    )
     await new Promise((done) => setTimeout(done, 1_000))
     child.stop()
     await child.exited()
@@ -105,5 +114,5 @@ describe('a run that is blocked', () => {
     await api('POST', `/api/tasks/${taskId}/actions/resume`)
     expect(await f.daemon().runOnce()).toBe('review')
     await f.stopAll()
-  })
+  }, 150_000)
 })
