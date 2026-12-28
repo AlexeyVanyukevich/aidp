@@ -375,7 +375,9 @@ export function fleet(script: object, env: Record<string, string> = {}) {
         .map(
           (l) =>
             JSON.parse(l) as { agent: string; resumed?: boolean; prompt?: string; denied?: string },
-        ),
+        )
+        // An interrupt line is logged as `{ interrupted }`, with no `agent`: it is no call.
+        .filter((c) => 'agent' in c),
     stopAll: () => Promise.all(children.map(killDaemon)),
   }
 }
