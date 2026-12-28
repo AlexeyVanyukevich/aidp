@@ -12,7 +12,8 @@ import {
   builds,
   db,
   draftingTask,
-  fleet,
+  machineId,
+  fleet as boardFleet,
   report,
   runs,
   target,
@@ -22,12 +23,13 @@ import {
 useScenarioBoard(import.meta.filename)
 
 // A kept project whose clone folder is gone is cloned again by the runner before its first git step.
+let root: string
 let origins: string
 let kept: string
 let savedBase: string | undefined
 
 beforeEach(() => {
-  const root = mkdtempSync(join(tmpdir(), 'ensure-clone-'))
+  root = mkdtempSync(join(tmpdir(), 'ensure-clone-'))
   origins = join(root, 'origins')
   kept = join(root, 'repos', 'PAY')
   execFileSync('git', ['clone', '--bare', target.remote, join(origins, 'owner', 'pay.git')], {
@@ -41,11 +43,24 @@ afterEach(() => {
   else process.env.GIT_CLONE_BASE = savedBase
 })
 
-const keep = (changes: { github_repo?: string; repo_kept?: boolean } = {}) =>
-  db
+// The runner's home is the folder above `repos`, so a project with no row for this machine is
+// the one whose clone the runner makes at `kept`.
+const fleet = (script: object) => boardFleet(script, { BOARD_HOME: root })
+
+const keep = async (changes: { github_repo?: string; own?: boolean } = {}) => {
+  const { own, ...project } = changes
+  const row = await db
     .updateTable('projects')
-    .set({ repo_path: kept, repo_kept: true, github_repo: 'owner/pay', ...changes })
-    .execute()
+    .set({ github_repo: 'owner/pay', ...project })
+    .returning('id')
+    .executeTakeFirstOrThrow()
+  await db.deleteFrom('project_paths').where('project_id', '=', row.id).execute()
+  if (own === true)
+    await db
+      .insertInto('project_paths')
+      .values({ project_id: row.id, machine_id: machineId, repo_path: kept })
+      .execute()
+}
 
 const cloned = () => existsSync(join(kept, '.git'))
 
@@ -107,7 +122,7 @@ describe('AC10: the folder is made by git clone --no-checkout, and the run goes 
   })
 
   it('never for a project that is not kept, or one that does not say', async () => {
-    await keep({ repo_kept: false })
+    await keep({ own: true })
     const created = await api<{ id: string }>('POST', '/api/projects/PAY/tasks', { title: 'R' })
     await api('POST', `/api/tasks/${created.id}/actions/rephrase-title`)
     const suggest = { tool: 'suggest_title', args: { title: 'Back off retries', reason: 'x' } }

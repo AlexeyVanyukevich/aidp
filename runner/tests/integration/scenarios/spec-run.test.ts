@@ -15,6 +15,7 @@ import {
   base,
   daemon,
   db,
+  machineId,
   draftingTask,
   eventsOf,
   fleet,
@@ -69,12 +70,15 @@ describe('a spec run end to end', () => {
       .values({
         key: 'ZLC',
         name: 'Zellige',
-        repo_path: zlc.repo,
         github_repo: 'owner/zellige',
         base_branch: 'main',
       })
       .returning('id')
       .executeTakeFirstOrThrow()
+    await db
+      .insertInto('project_paths')
+      .values({ project_id: linked.id, machine_id: machineId, repo_path: zlc.repo })
+      .execute()
     await db
       .insertInto('project_test_commands')
       .values({ project_id: linked.id, name: 'tests', command: 'true', is_default: true })
@@ -147,12 +151,15 @@ describe('a spec run end to end', () => {
         .values({
           key,
           name: key,
-          repo_path: repo.repo,
           github_repo: `owner/${key.toLowerCase()}`,
           base_branch: 'main',
         })
         .returning('id')
         .executeTakeFirstOrThrow()
+      await db
+        .insertInto('project_paths')
+        .values({ project_id: row.id, machine_id: machineId, repo_path: repo.repo })
+        .execute()
       await db
         .insertInto('project_test_commands')
         .values({ project_id: row.id, name: 'tests', command: 'true', is_default: true })

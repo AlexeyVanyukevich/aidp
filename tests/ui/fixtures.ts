@@ -26,6 +26,16 @@ import {
   WINDOWS,
 } from './stack-support.js'
 
+/** The machine every journey server answers for, and the one its project paths are written for. */
+const UI_MACHINE_ID = 'ui-machine'
+
+const addPath = (db: pg.Client, projectId: string, repoPath: string) =>
+  db.query('insert into project_paths (project_id, machine_id, repo_path) values ($1, $2, $3)', [
+    projectId,
+    UI_MACHINE_ID,
+    repoPath,
+  ])
+
 export { expect }
 
 /** What a worker has made and must take away: processes, fake GitHubs, databases, then directories. */
@@ -165,6 +175,7 @@ async function startStack(cleanup: Cleanup): Promise<void> {
   const env = {
     ...process.env,
     DATABASE_URL: databaseUrl,
+    MACHINE_ID: UI_MACHINE_ID,
     RUNNER_KEY,
     PORT: String(port),
     LOG_LEVEL: 'warn',
@@ -244,6 +255,7 @@ async function startHosted(cleanup: Cleanup): Promise<void> {
   const env = {
     ...process.env,
     DATABASE_URL: databaseUrl,
+    MACHINE_ID: UI_MACHINE_ID,
     RUNNER_KEY,
     PORT: String(port),
     LOG_LEVEL: 'warn',
@@ -281,10 +293,11 @@ async function startHosted(cleanup: Cleanup): Promise<void> {
   await db.connect()
   try {
     const inserted = await db.query<{ id: string }>(
-      `insert into projects (key, name, repo_path, github_repo, base_branch)
-       values ($1, 'Hosted project', $2, 'owner/hosted', 'main') returning id`,
-      [key, hostedRepo],
+      `insert into projects (key, name, github_repo, base_branch)
+       values ($1, 'Hosted project', 'owner/hosted', 'main') returning id`,
+      [key],
     )
+    await addPath(db, inserted.rows[0]!.id, hostedRepo)
     await db.query(
       `insert into project_test_commands (project_id, name, command, is_default)
        values ($1, 'tests', 'npm test', true)`,
@@ -297,10 +310,11 @@ async function startHosted(cleanup: Cleanup): Promise<void> {
     )
     await db.query('update users set must_change_password = false where email = $1', [third.email])
     const own = await db.query<{ id: string }>(
-      `insert into projects (key, name, repo_path, github_repo, base_branch)
-       values ($1, 'Invite project', $2, 'owner/invite', 'main') returning id`,
-      [ownerKey, ownerRepo],
+      `insert into projects (key, name, github_repo, base_branch)
+       values ($1, 'Invite project', 'owner/invite', 'main') returning id`,
+      [ownerKey],
     )
+    await addPath(db, own.rows[0]!.id, ownerRepo)
     await db.query(
       `insert into project_members (project_id, user_id, role)
        select $1, id, 'owner' from users where email = $2`,
@@ -315,11 +329,12 @@ async function startHosted(cleanup: Cleanup): Promise<void> {
       let projectId = projectIds.get(account.key)
       if (projectId === undefined) {
         const project = await db.query<{ id: string }>(
-          `insert into projects (key, name, repo_path, github_repo, base_branch)
-           values ($1, $2, $3, 'owner/runners', 'main') returning id`,
-          [account.key, `Project ${account.key}`, targetRepository(root, `runners-${account.key}`)],
+          `insert into projects (key, name, github_repo, base_branch)
+           values ($1, $2, 'owner/runners', 'main') returning id`,
+          [account.key, `Project ${account.key}`],
         )
         projectId = project.rows[0]!.id
+        await addPath(db, projectId, targetRepository(root, `runners-${account.key}`))
         projectIds.set(account.key, projectId)
         await db.query(
           `insert into project_test_commands (project_id, name, command, is_default)
@@ -369,6 +384,7 @@ async function startProviderServer(cleanup: Cleanup): Promise<void> {
   const env = {
     ...process.env,
     DATABASE_URL: databaseUrl,
+    MACHINE_ID: UI_MACHINE_ID,
     RUNNER_KEY,
     PORT: String(port),
     LOG_LEVEL: 'warn',
@@ -392,11 +408,12 @@ async function startProviderServer(cleanup: Cleanup): Promise<void> {
   const db = new pg.Client({ connectionString: databaseUrl })
   await db.connect()
   try {
-    await db.query(
-      `insert into projects (key, name, repo_path, github_repo, base_branch)
-       values ($1, 'Provider project', $2, 'owner/provider', 'main')`,
-      [key, targetRepository(root, 'provider')],
+    const provider = await db.query<{ id: string }>(
+      `insert into projects (key, name, github_repo, base_branch)
+       values ($1, 'Provider project', 'owner/provider', 'main') returning id`,
+      [key],
     )
+    await addPath(db, provider.rows[0]!.id, targetRepository(root, 'provider'))
   } finally {
     await db.end()
   }
