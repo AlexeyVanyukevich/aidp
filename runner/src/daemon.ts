@@ -117,6 +117,8 @@ export class Daemon {
       engine: ContainerEngine
       /** git's credential for github.com: real git unless a test injects a lookup. */
       credential: CredentialLookup
+      /** git's account under a repository's owner, for push and fetch. */
+      account: CredentialLookup
       /** Where `BOARD_GITHUB_TOKEN` is read: the daemon's own environment unless given. */
       env: NodeJS.ProcessEnv
       /** The Claude token a run's container is given, when it is not in `env`. */
@@ -146,6 +148,7 @@ export class Daemon {
       new Git(realExec, config.ghBin, undefined, undefined, {
         ...(overrides.env === undefined ? {} : { env: overrides.env }),
         ...(overrides.credential === undefined ? {} : { credential: overrides.credential }),
+        ...(overrides.account === undefined ? {} : { account: overrides.account }),
         ...(config.githubApiUrl === undefined ? {} : { apiUrl: config.githubApiUrl }),
       })
   }
