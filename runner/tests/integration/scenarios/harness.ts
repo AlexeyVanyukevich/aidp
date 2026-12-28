@@ -409,13 +409,7 @@ export const task = (taskId: string) =>
 export const answer = (approvalId: string, body: object) =>
   api('POST', `/api/approvals/${approvalId}/answer`, body)
 
-export async function until(check: () => Promise<boolean>, what: string, ms = 20_000) {
-  const deadline = Date.now() + ms
-  while (!(await check())) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
-    await new Promise((done) => setTimeout(done, 100))
-  }
-}
+export { DAEMON_WAIT_MS, until } from './wait.js'
 
 // Slice 3: a spec run, from Draft spec to Spec review (spec §5), on the spec-writer's recordings.
 export const DESCRIPTION = 'Retry failed webhooks, backing off between tries.'
