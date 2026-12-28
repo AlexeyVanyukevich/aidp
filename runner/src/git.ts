@@ -4,7 +4,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { absolutePath, canonicalPath, foldsCase, type PathDisk } from '@board/platform'
 import type { Exec } from './exec.js'
 import { createGithubApi, type GithubApiOptions } from './github-api.js'
-import { githubRemote, NO_PROMPT, type GithubRemote } from './git-remote.js'
+import { githubRemote, NO_PROMPT, signInExplanation, type GithubRemote } from './git-remote.js'
 import {
   gitAccountLookup,
   gitCredentialLookup,
@@ -179,6 +179,9 @@ export class Git {
     return result.stdout
   }
 
+  /** Whether a failed command's account is to be named in the global git configuration. */
+  protected readonly namesGlobally: boolean = false
+
   /** What a local git read answers, or null when it fails or has nothing to say. */
   private async answer(args: string[], cwd?: string): Promise<string | null> {
     try {
@@ -206,37 +209,44 @@ export class Git {
   }
 
   /**
-   * The setting that names the account a command against `remote` signs in with: the repository
-   * owner's when git holds one and neither the URL nor git's configuration names a user.
+   * The account a command against `remote` signs in with: the one the URL or git's configuration
+   * names, else the repository owner's when git holds one (`given`, the setting that names it),
+   * else `''`, and git chooses.
    */
   private async accountFor(
     remote: GithubRemote,
     args: string[],
     cloneUrl?: string,
-  ): Promise<{ given: string[] }> {
-    if (remote.user !== '') return { given: [] }
+  ): Promise<{ name: string; given: string[] }> {
+    if (remote.user !== '') return { name: remote.user, given: [] }
     const read = ['config', '--get-urlmatch', 'credential.username', remote.url]
     const configured =
       cloneUrl === undefined
         ? await this.answer([...args.slice(0, 2), ...read])
         : await this.answer(read, tmpdir())
-    if (configured !== null) return { given: [] }
+    if (configured !== null) return { name: configured, given: [] }
     const held = await this.account(remote.owner).catch(() => null)
-    if (held === null) return { given: [] }
+    if (held === null) return { name: '', given: [] }
     const setting = `credential.https://github.com.username=${remote.owner}`
-    return { given: ['-c', setting] }
+    return { name: remote.owner, given: ['-c', setting] }
   }
 
   /**
    * Runs a git command that reaches origin (`-C <dir> <subcommand> …`, or a clone of `cloneUrl`):
-   * without a prompt, and under the owner's account when git holds one.
+   * without a prompt, under the owner's account when git holds one, and with the sign-in
+   * explanation after a failed command's own output.
    */
   protected async reach(args: string[], cloneUrl?: string): ReturnType<Exec> {
     const remote = await this.target(args, cloneUrl)
     const account = remote === null ? null : await this.accountFor(remote, args, cloneUrl)
-    return this.exec('git', [...NO_PROMPT, ...(account?.given ?? []), ...args], {
+    const result = await this.exec('git', [...NO_PROMPT, ...(account?.given ?? []), ...args], {
       unattended: true,
     })
+    if (result.code === 0 || remote === null || account === null) return result
+    const output = (result.stderr || result.stdout).trim()
+    const dir = this.namesGlobally || cloneUrl !== undefined ? null : (args[1] ?? null)
+    const added = signInExplanation(output, remote, account.name, dir)
+    return added.length === 0 ? result : { ...result, stderr: [output, ...added].join('\n') }
   }
 
   /** `reach`, whose failure is a `GitError` naming the command without the runner's settings. */

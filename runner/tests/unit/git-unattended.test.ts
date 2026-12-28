@@ -156,3 +156,135 @@ describe('the runner’s commands against origin', () => {
     expect(error.output).toBe('fatal: Authentication failed')
   })
 })
+
+const FIRST_SIGN_IN =
+  'A first sign-in cannot happen inside a run: run the failed command once in a terminal.'
+const NAME_IT = 'Name an account that can reach it, then try again:'
+const SET = 'config credential.https://github.com.username <account>'
+const IN_URL = 'The remote URL names the account: change the URL, then try again.'
+
+const explained = (git: string, account: string, second = `${NAME_IT} git -C "${DIR}" ${SET}`) =>
+  [
+    git,
+    `git could not sign in to GitHub for acme/thing (account: ${account}).`,
+    second,
+    FIRST_SIGN_IN,
+  ].join('\n')
+
+const DENIED = 'remote: Permission to acme/thing.git denied to someone.'
+
+const SIGN_IN_FAILURES = [
+  'fatal: Cannot prompt because user interactivity has been disabled.',
+  "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+  'error: unable to get password from user',
+  "fatal: could not read Username for 'https://github.com': No such device",
+  "fatal: could not read Password for 'https://a@github.com': No such device",
+  "fatal: Authentication failed for 'https://github.com/acme/thing.git/'",
+  'remote: Invalid username or password.',
+  DENIED,
+  'fatal: The requested URL returned error: 401',
+  'fatal: The requested URL returned error: 403',
+  'remote: Repository not found.',
+  'remote: Write access to repository not granted.',
+  'FATAL: AUTHENTICATION FAILED',
+]
+
+interface Explains extends World {
+  name: string
+  step?: (w: Setup) => Promise<unknown>
+  output: string
+}
+
+const EXPLAINED: Explains[] = [
+  ...SIGN_IN_FAILURES.map((failing) => ({
+    name: failing,
+    failing,
+    output: explained(failing, 'none named'),
+  })),
+  {
+    name: 'the account the runner passed',
+    held: 'pw',
+    failing: DENIED,
+    output: explained(DENIED, 'acme'),
+  },
+  {
+    name: 'the account the configuration names',
+    configured: 'cfg',
+    failing: DENIED,
+    output: explained(DENIED, 'cfg'),
+  },
+  {
+    name: 'the account the URL names',
+    url: 'https://other@github.com/acme/thing',
+    failing: DENIED,
+    output: explained(DENIED, 'other', IN_URL),
+  },
+  {
+    name: 'a URL with a token as its password',
+    url: 'https://u:tok-123@github.com/acme/thing.git',
+    failing: DENIED,
+    output: explained(DENIED, 'u', IN_URL),
+  },
+  {
+    name: 'a URL with a token as its user',
+    url: 'https://ghp_tok123@github.com/acme/thing/',
+    failing: DENIED,
+    output: explained(DENIED, 'none named', IN_URL),
+  },
+  {
+    name: 'a fetch of the base',
+    step: (w) => w.git.fetchBase(DIR, 'main'),
+    failing: DENIED,
+    output: explained(DENIED, 'none named'),
+  },
+  {
+    name: 'a fetch of a branch',
+    step: (w) => w.git.fetchBranch(DIR, 'b'),
+    failing: DENIED,
+    output: explained(DENIED, 'none named'),
+  },
+  {
+    name: 'a listing of origin’s branches',
+    step: (w) => w.git.freeBranchName(DIR, 'b'),
+    failing: DENIED,
+    output: explained(DENIED, 'none named'),
+  },
+  ...[
+    ' ! [rejected]        b -> b (non-fast-forward)',
+    "fatal: unable to access 'https://github.com/acme/thing.git/': Could not resolve host: github.com",
+  ].map((failing) => ({ name: `unchanged: ${failing}`, failing, output: failing.trim() })),
+  {
+    name: 'unchanged: another host',
+    url: 'https://example.com/acme/thing.git',
+    failing: 'fatal: Authentication failed',
+    output: 'fatal: Authentication failed',
+  },
+]
+
+describe('a sign-in failure', () => {
+  it.each(EXPLAINED)('$name', async ({ name: _name, step, output, ...given }) => {
+    const w = world(given)
+    const error = await caught(step === undefined ? w.git.push(DIR, 'b') : step(w))
+
+    expect(error.output).toBe(output)
+    expect(error.output).not.toMatch(/tok-?123/)
+  })
+
+  const GLOBAL: [string, (w: Setup) => Promise<unknown>][] = [
+    ['a push of an isolated run', (w) => w.isolated.push(DIR, 'b')],
+    ['the mirror clone of an isolated run', (w) => w.isolated.ensureClone(w.project)],
+    ['a clone not yet made', (w) => w.git.ensureClone(kept(w))],
+  ]
+
+  it.each(GLOBAL)('names the global setting for %s', async (_name, step) => {
+    const error = await caught(step(world({ failing: DENIED })))
+
+    expect(error.output).toBe(
+      explained(
+        DENIED,
+        'none named',
+        `${NAME_IT} git config --global credential.https://github.com.username <account>`,
+      ),
+    )
+  })
+})
