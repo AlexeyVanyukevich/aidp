@@ -12,11 +12,34 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  # Ubuntu is a job of its own: the publish job waits for it and not for Windows or macOS.
+  ubuntu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      # charter and the zellige packages are locked as git+ssh URLs; a runner has no SSH key.
+      - name: Git dependencies over HTTPS
+        run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
+
+      - run: npm ci
+
+      - name: Chromium (Ubuntu, with its libraries)
+        run: npx playwright install --with-deps chromium
+
+      - run: node run check:all
+
+  other:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -60,12 +83,97 @@ jobs:
           "$bin/pg_isready" -h localhost -p 5432
           echo "TEST_DATABASE_URL=postgres://$USER@localhost:5432/postgres" >> "$GITHUB_ENV"
 
-      - name: Chromium (Ubuntu, with its libraries)
-        if: runner.os == 'Linux'
-        run: npx playwright install --with-deps chromium
-
       - name: Chromium
-        if: runner.os != 'Linux'
         run: npx playwright install chromium
 
       - run: node run check:all
+
+  # After a push to main whose Ubuntu check passed: build the image, prove it starts and stops
+  # cleanly on an empty database, then push it. The registry login comes after those proofs.
+  publish:
+    needs: ubuntu
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: publish-image
+      cancel-in-progress: false
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: board
+          POSTGRES_PASSWORD: board
+          POSTGRES_DB: board
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U board -d board" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Image name
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: |
+          docker build \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=$REPO_URL" \
+            -t "$IMAGE:$GITHUB_SHA" .
+
+      - name: Start on an empty database and wait for /api/health
+        run: |
+          docker run -d --name board --network host \
+            -e AUTH_MODE=hosted -e HOST=0.0.0.0 -e PORT=4100 -e TRUST_PROXY=true \
+            -e PUBLIC_URL=https://board.example.test \
+            -e SECRETS_KEY="$(openssl rand -base64 32)" \
+            -e DATABASE_URL=postgres://board:board@127.0.0.1:5432/board \
+            -e BOARD_HOME=/tmp/board-home \
+            "$IMAGE:$GITHUB_SHA"
+          for i in $(seq 60); do
+            if [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4100/api/health)" = 200 ]; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs board
+          echo "the image did not answer /api/health" >&2
+          exit 1
+
+      - name: docker stop ends the server with exit code 0
+        run: |
+          docker stop board
+          code="$(docker inspect board --format '{{.State.ExitCode}}')"
+          echo "exit code $code"
+          if [ "$code" -ne 0 ]; then
+            docker logs board
+            exit 1
+          fi
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push the commit tag
+        run: docker push "$IMAGE:$GITHUB_SHA"
+
+      - name: Move main when this commit is still its head
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "main is at $head, not $GITHUB_SHA: the main tag stays"
+            exit 0
+          fi
+          docker tag "$IMAGE:$GITHUB_SHA" "$IMAGE:main"
+          docker push "$IMAGE:main"

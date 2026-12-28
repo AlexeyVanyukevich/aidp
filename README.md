@@ -233,6 +233,8 @@ reachable only inside the stack.
    for an OpenID Connect provider and `<PUBLIC_URL>/api/auth/github/callback` for GitHub, and put
    their client ids and secrets in `deploy/.env`. With a provider configured, passwords are off.
 4. From `deploy/`, run `docker compose up -d`. The image is built on the server.
+   CI also publishes it, after each push to `main` that passes the Ubuntu check, as
+   `ghcr.io/<owner>/<repo>:<sha>` and `ghcr.io/<owner>/<repo>:main`; this stack does not use it.
 5. Make the first account, then sign in with a provider whose verified email is that address:
 
        docker compose exec server npm run user:add -w server -- you@example.com

@@ -1683,7 +1683,8 @@ does not use the helper: it starts a `postgres:16-alpine` container of its own, 
 image initialise, and is skipped when `TEST_DATABASE_URL` is set, so in CI only Ubuntu runs it.
 `.github/workflows/check.yml` runs `./run check:all` on every push on GitHub's Ubuntu, Windows
 and macOS runners; Ubuntu uses containers, and Windows (PostgreSQL 17, preinstalled) and macOS (PostgreSQL 16, from Homebrew) use `TEST_DATABASE_URL`,
-since those runners cannot run a Linux container. CONTRIBUTING, "Checks in CI", says more.
+since those runners cannot run a Linux container. Ubuntu is a job of its own, so the `publish` job
+(image `ghcr.io/<owner>/<repo>`, tags `<sha>` and `main`, see "Deployment") waits for it alone. CONTRIBUTING, "Checks in CI", says more.
 
 **`check:all` and the browser journeys.** `./run check:all` is the root `npm test`, the AIDP
 project's default test command, and runs on Windows, macOS and Ubuntu (the README says how far
@@ -3658,6 +3659,14 @@ on a named volume) and `proxy` (Caddy, the only service that publishes 80 and 44
 sets no trusted proxy list, so Caddy replaces any `X-Forwarded-For` a client sent. The stack runs
 no runner of its own: each user registers theirs (see "A hosted board's runners"), and `RUNNER_KEY`
 is not asked for.
+
+After a push to `main` whose Ubuntu check passes, the `publish` job of `check.yml` builds the
+`Dockerfile`, starts the image on an empty PostgreSQL, waits for `/api/health`, runs `docker stop`
+and requires exit code 0, then pushes `ghcr.io/<owner>/<repo>:<sha>` (labelled with the commit and
+the repository) and moves `ghcr.io/<owner>/<repo>:main` only while that commit is still the head of
+`main`. Publish runs queue, and GitHub keeps one pending run, so close pushes may publish no `<sha>`
+for a middle commit. The server ends on SIGTERM: it closes the app, which ends open `/api/stream`
+readers, and exits 0, so `docker stop` finishes inside Docker's 10 s.
 
 **Passwords and sessions.** Passwords are salted `scrypt` hashes (`node:crypto`), compared in
 constant time, at least 12 characters. In `hosted` mode `POST /api/auth/sign-in` (`email`,
