@@ -11,6 +11,7 @@ import {
   askCheck,
   backlogTask,
   db,
+  machineId,
   draftingTask,
   fleet,
   helpsOf,
@@ -50,12 +51,15 @@ async function linkRepository(): Promise<string> {
     .values({
       key: 'ZLC',
       name: 'Kit',
-      repo_path: repo,
       github_repo: 'owner/kit',
       base_branch: 'main',
     })
     .returning('id')
     .executeTakeFirstOrThrow()
+  await db
+    .insertInto('project_paths')
+    .values({ project_id: zlc.id, machine_id: machineId, repo_path: repo })
+    .execute()
   const pay = await db
     .selectFrom('projects')
     .select('id')

@@ -15,6 +15,10 @@ import { pushToMain, targetRepository, useTestGitIdentity } from '../target-repo
 import { endTree, nodeHost, STOP_REQUEST } from '@board/platform'
 import { fakeClaude, fakeGh } from '../../fake/programs.js'
 import { fakeGithub, type FakeGithub } from '../../fake/fake-github.js'
+import { TEST_MACHINE_ID } from '../../../../server/tests/integration/fixtures.js'
+
+/** The machine the scenario server answers for, unless a file sets its own. */
+export let machineId = TEST_MACHINE_ID
 
 /** The server's clock runs ahead of real time by this much; a test moves it, then resets it. */
 export const clock = { offsetMs: 0 }
@@ -36,8 +40,9 @@ const TABLES =
  */
 export function useScenarioBoard(
   file: string,
-  options: { authMode?: 'local' | 'hosted' } = {},
+  options: { authMode?: 'local' | 'hosted'; machineId?: string } = {},
 ): void {
+  machineId = options.machineId ?? TEST_MACHINE_ID
   let maintenance: Kysely<Database> | undefined
   let name = ''
   let databaseUrl = ''
@@ -66,6 +71,7 @@ export function useScenarioBoard(
         host: '127.0.0.1',
         allowedHosts: ['127.0.0.1', 'localhost'],
         authMode: options.authMode ?? 'local',
+        machineId,
         runnerKey: RUNNER_KEY,
         logLevel: 'silent',
         prPollMs: 180_000,
@@ -106,12 +112,15 @@ export function useScenarioBoard(
       .values({
         key: 'PAY',
         name: 'Payments',
-        repo_path: target.repo,
         github_repo: 'owner/pay',
         base_branch: 'main',
       })
       .returning('id')
       .executeTakeFirstOrThrow()
+    await db
+      .insertInto('project_paths')
+      .values({ project_id: pay.id, machine_id: machineId, repo_path: target.repo })
+      .execute()
     await db
       .insertInto('project_test_commands')
       .values({

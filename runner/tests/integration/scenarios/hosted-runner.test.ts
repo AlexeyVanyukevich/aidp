@@ -64,18 +64,15 @@ beforeEach(async () => {
     .returning('id')
     .executeTakeFirstOrThrow()
   const pay = await db
-    .updateTable('projects')
-    .set({ repo_path: join(SERVER_HOME, 'repos', 'PAY'), repo_kept: true })
+    .selectFrom('projects')
+    .select('id')
     .where('key', '=', 'PAY')
-    .returning('id')
     .executeTakeFirstOrThrow()
   const zlc = await db
     .insertInto('projects')
     .values({
       key: 'ZLC',
       name: 'Zellige',
-      repo_path: join(SERVER_HOME, 'repos', 'ZLC'),
-      repo_kept: true,
       github_repo: 'owner/zellige',
       base_branch: 'main',
     })

@@ -39,7 +39,7 @@ type Target = { remote: string; repo: string }
 
 /** A Start task with its spec run queued, on a project that lives at `at`. */
 async function startDraft(at: Target): Promise<string> {
-  await db.updateTable('projects').set({ repo_path: at.repo }).execute()
+  await db.updateTable('project_paths').set({ repo_path: at.repo }).execute()
   const taskId = await draftingTask()
   await db.updateTable('tasks').set({ start: true }).where('id', '=', taskId).execute()
   return taskId
