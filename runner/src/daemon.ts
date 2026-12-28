@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { BoardApi, isRefusedKey } from './api.js'
 import { claimHome } from './board-home.js'
@@ -45,6 +46,7 @@ import type { CredentialLookup } from './git-token.js'
 import { realKeepAwake, type KeepAwake } from './keep-awake.js'
 import { readLinked } from './linked.js'
 import { runPaths, TakenAwaySink } from './run-steps.js'
+import { resolveRunnerId } from './runner-id.js'
 import { continuePhase, endPhase, restartPhase, rolloverPhase, startPhase } from './phases/phase.js'
 import { dropSpooledRunEnds } from './sink.js'
 import { checkTestCommand, type CheckTestCommand } from './command-check.js'
@@ -862,6 +864,11 @@ export async function main(): Promise<void> {
     })
     // Last of the checks, and before the daemon writes anything of its own into the home.
     claimHome(config.home, config.boardUrl)
+    // Only now is the home this board's to write in; no claim has been sent yet.
+    config = {
+      ...config,
+      runnerId: resolveRunnerId(process.env.RUNNER_ID, config.home, hostname()),
+    }
   } catch (error) {
     if (!(error instanceof ConfigurationError)) throw error
     console.error(`board-cli: ${error.message}`)
