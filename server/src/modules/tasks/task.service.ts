@@ -8,7 +8,7 @@ import type { CostService } from '../costs/cost.service.js'
 import type { ProjectRepository, ProjectView } from '../projects/project.repository.js'
 import type { RunRepository } from '../runs/run.repository.js'
 import { readPullRequest, settleStartResult } from '../projects/start-result.js'
-import { runnerWait, type RunnerWait } from '../runners/waiting.js'
+import { localRunnerWait, runnerWait, type RunnerWait } from '../runners/waiting.js'
 import type { Github } from '../github/resolver.js'
 import { moveTask } from './task.moves.js'
 import { renumber } from './task.reorder.js'
@@ -27,8 +27,9 @@ export class TaskService {
     /** The Node platform of the machine the board runs on. */
     private readonly platform: NodeJS.Platform,
     private readonly github: Github,
-    /** A hosted board's clock, for why queued work waits for a runner; null on a local board. */
-    private readonly hosted: (() => Date) | null,
+    /** For why queued work waits for a runner. */
+    private readonly clock: () => Date,
+    private readonly hosted: boolean,
   ) {}
 
   /**
@@ -68,8 +69,9 @@ export class TaskService {
   ): Promise<TaskView & { host_os: HostOs | null; runner_wait: RunnerWait | null }> {
     const task = await this.tasks.get(id)
     if (task === undefined) throw new NotFoundError('No such task')
-    const wait =
-      this.hosted === null ? null : await runnerWait(this.db, id, viewerId, this.hosted())
+    const wait = this.hosted
+      ? await runnerWait(this.db, id, viewerId, this.clock())
+      : await localRunnerWait(this.db, id, this.clock())
     return { ...task, host_os: hostOs(this.platform), runner_wait: wait }
   }
 

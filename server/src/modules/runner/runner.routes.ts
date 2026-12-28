@@ -10,6 +10,7 @@ import { isHosted } from '../auth/access.js'
 import { authenticateRunner, type RunnerIdentity } from '../runners/key-auth.js'
 import { requireHeldHelp, requireHeldRun, requireReadableRun } from '../runners/eligibility.js'
 import { recordSighting } from '../runners/sightings.js'
+import { CONNECTED_MS, publishHolderSighted } from '../runners/waiting.js'
 import { RunRepository } from '../runs/run.repository.js'
 import { RunService } from '../runs/run.service.js'
 import {
@@ -81,7 +82,10 @@ export function registerRunner(instance: FastifyInstance): void {
   const sighted = async (request: FastifyRequest) => {
     if (hosted) return
     const { runner_id: runnerId } = request.body as { runner_id: string }
-    await recordSighting(app.db, runnerId, app.clock())
+    const now = app.clock()
+    const previous = await recordSighting(app.db, runnerId, now)
+    if (previous === null || now.getTime() - previous.getTime() > CONNECTED_MS)
+      await publishHolderSighted(app.db, runnerId, now)
   }
   /** A hosted runner is who its key says, whatever the body names; a local one names itself. */
   const identity = (request: FastifyRequest, named: string) => request.runner?.id ?? named

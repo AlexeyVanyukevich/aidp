@@ -1,5 +1,6 @@
 import { insertRunFailure, plainFailure } from './run-failure.repository.js'
 import type { Kysely, Transaction } from 'kysely'
+import type { Config } from '../../config.js'
 import type { Database } from '../../db/schema.js'
 import type { Block, Stage } from '../../shared/vocabulary.js'
 import {
@@ -11,7 +12,7 @@ import {
 } from '../../shared/bus.js'
 import { HELP_LOST_AFTER_MS } from '../approvals/help-rules.js'
 import { endHelpRun } from '../approvals/help.service.js'
-import { publishOfflineWaits } from '../runners/waiting.js'
+import { publishOfflineWaits, publishUnseenHolders } from '../runners/waiting.js'
 import { resumeBlocked } from '../tasks/task.actions.js'
 import { moveTask } from '../tasks/task.moves.js'
 import {
@@ -48,8 +49,11 @@ export class Sweeper {
     private readonly clock: () => Date,
     private readonly intervalMs: number,
     private readonly log: { warn(obj: object, msg: string): void },
-    /** `RESUME_AT_RESET`: off, the sweeper resumes no run, whatever its stored block holds. */
-    private readonly options: { resumeAtReset?: boolean } = {},
+    /**
+     * `resumeAtReset`: off, the sweeper resumes no run, whatever its stored block holds. `authMode`
+     * left out is a local board: only a local board records sightings.
+     */
+    private readonly options: { resumeAtReset?: boolean; authMode?: Config['authMode'] } = {},
   ) {}
 
   async tick(): Promise<SweepDecision> {
@@ -82,6 +86,7 @@ export class Sweeper {
     this.lastTick = now
     // Before the re-arm: telling a card again is harmless, whatever the gap since the last sweep.
     await publishOfflineWaits(this.db, now)
+    if (this.options.authMode !== 'hosted') await publishUnseenHolders(this.db, now)
     if (decision.rearm) return decision
     for (const runId of decision.lost) await this.lose(runId, now)
     for (const helpId of decision.lostHelps) await this.loseHelp(helpId, now)
