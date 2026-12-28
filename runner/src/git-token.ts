@@ -1,11 +1,9 @@
 import { spawn } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { childEnv } from './child-env.js'
+import { childEnv, unattendedEnv } from './child-env.js'
 
 const TIMEOUT_MS = 10_000
 const ARGS = ['-c', 'core.askPass=', '-c', 'credential.interactive=false', 'credential', 'fill']
-/** What would open a prompt in an editor's terminal; `childEnv` removes the board's secrets. */
-const DROPPED = ['GIT_ASKPASS', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE']
 
 export type CredentialRun = (
   args: string[],
@@ -49,10 +47,7 @@ export function gitCredentialLookup(
 ): CredentialLookup {
   const run = options.run ?? runGit
   return async (owner) => {
-    const env = childEnv(options.env ?? process.env)
-    for (const name of Object.keys(env)) if (DROPPED.includes(name.toUpperCase())) delete env[name]
-    env.GIT_TERMINAL_PROMPT = '0'
-    env.GCM_INTERACTIVE = 'never'
+    const env = unattendedEnv(childEnv(options.env ?? process.env))
     for (const username of [`username=${owner}\n`, '']) {
       try {
         const out = await run(ARGS, {
