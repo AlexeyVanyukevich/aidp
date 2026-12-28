@@ -36,6 +36,21 @@ function withoutNpmPath(entries: string[]): string[] {
   return entries.slice(end)
 }
 
+/** What would open a prompt, such as the one an editor's terminal sets. */
+const PROMPTING = new Set(['GIT_ASKPASS', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE'])
+
+/**
+ * `env` for a git command that must never wait for a person: no askpass program, and git and its
+ * credential manager told not to prompt. Names are compared as Windows does, ignoring case.
+ */
+export function unattendedEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const result: NodeJS.ProcessEnv = { ...env }
+  for (const name of Object.keys(result)) if (PROMPTING.has(name.toUpperCase())) delete result[name]
+  result.GIT_TERMINAL_PROMPT = '0'
+  result.GCM_INTERACTIVE = 'never'
+  return result
+}
+
 /**
  * The environment a child of the runner inherits: the runner's own, without the variables that
  * belong to the board (its keys, its database, its port and every `BOARD_*`), without what
