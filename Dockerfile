@@ -1,5 +1,5 @@
 # The board as one image: the server and the built web app. It has no runner.
-FROM node:24-bookworm-slim AS build
+FROM node:26-bookworm-slim AS build
 WORKDIR /app
 # The lockfile pins three git dependencies as ssh URLs; npm ci needs git and HTTPS for them.
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
@@ -14,7 +14,7 @@ RUN npm ci
 COPY . .
 RUN npm run build -w web && npm run build -w server
 
-FROM node:24-bookworm-slim
+FROM node:26-bookworm-slim
 # The board makes its kept clones with git.
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
   && apt-get clean

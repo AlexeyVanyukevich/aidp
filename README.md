@@ -27,7 +27,7 @@ The board runs on Windows 11, macOS and Ubuntu, natively: on Windows it runs as 
 not inside a WSL distribution, though Docker Desktop, which it needs for PostgreSQL, runs its own
 engine on WSL 2 (or Hyper-V). Every one of them needs:
 
-- Node 24;
+- Node 26;
 - git;
 - Docker with Compose v2: Docker Desktop on Windows and macOS, Docker Engine with the Compose
   plugin on Ubuntu, usable without `sudo`;

@@ -5,7 +5,7 @@ import { cleanUp, docker, images, inBox, suite, suiteRun } from './fixtures.js'
 describe.skipIf(suite === null)('the images of a run’s container (AC17)', () => {
   afterAll(cleanUp)
 
-  it('holds git, Node 24, the tested Claude Code and Docker in the default, not as root', async () => {
+  it('holds git, Node 26, the tested Claude Code and Docker in the default, not as root', async () => {
     const { defaultTag, id } = images()
     const said = await docker(
       'run',
@@ -20,7 +20,7 @@ describe.skipIf(suite === null)('the images of a run’s container (AC17)', () =
     const [user, gitSaid, node, claude, dockerSaid] = said.split('\n')
     expect(Number(user)).toBeGreaterThan(0)
     expect(gitSaid).toMatch(/^git version /)
-    expect(node).toMatch(/^v24\./)
+    expect(node).toMatch(/^v26\./)
     expect(claude).toMatch(new RegExp(`^${TESTED_CLAUDE_SERIES.replaceAll('.', '\\.')}\\.\\d+`))
     expect(dockerSaid).toMatch(/^Docker version /)
   })
