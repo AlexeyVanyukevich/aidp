@@ -83,6 +83,11 @@ stop the others, and each job has 60 minutes. The workflow uses no secret: it re
 dependencies (`charter`, `@zellige/core`, `@zellige/react`), locked as `git+ssh` URLs, over
 HTTPS, which works while their repositories are public.
 
+After a push to `main` passes the Ubuntu job, a `publish` job pushes the board's image to
+`ghcr.io/<owner>/<repo>` with the tags `<sha>` and `main` (`:main` only while that commit is the
+head of `main`), using the run's own token. Ubuntu is its own job; Windows and macOS are another.
+Branch protection names the jobs, so the owner updates the required checks.
+
 The suites need a real PostgreSQL, never a mock. They get one from
 `server/tests/test-database.ts`. When `TEST_DATABASE_URL` is unset or blank, the helper
 starts a `postgres:16-alpine` container, as on the owner's machines and on Ubuntu in CI. When
