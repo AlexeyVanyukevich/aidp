@@ -92,6 +92,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     // 0, so the runner's nulls would arrive as values. Query strings parse their own numbers.
     ajv: { customOptions: { removeAdditional: false, coerceTypes: false } },
     bodyLimit: 5 * 1024 * 1024,
+    // `close()` ends open connections too, so an `/api/stream` reader cannot hold a shutdown.
+    forceCloseConnections: true,
     // One proxy hop: `request.ip` is the rightmost X-Forwarded-For entry, never one the client wrote.
     ...(deps.config.trustProxy === true
       ? { trustProxy: (_address: string, hop: number) => hop < 1 }
