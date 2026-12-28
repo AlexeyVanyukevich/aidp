@@ -4,6 +4,7 @@ import { createDb } from './db/client.js'
 import { runMigrations } from './db/migrate.js'
 import { PrPoller } from './modules/runs/pr-poller.js'
 import { Sweeper } from './modules/runs/sweeper.js'
+import { shutdownOnSigterm } from './shutdown.js'
 
 const config = loadConfig(process.env)
 // The pool exists before the app and its logger do; until then a dropped connection is quiet.
@@ -38,6 +39,13 @@ app.addHook('onClose', async () => sweeper.stop())
 app.addHook('onClose', async () => {
   await db.destroy()
 })
+
+const onSigterm = shutdownOnSigterm({
+  close: () => app.close(),
+  exit: (code) => process.exit(code),
+  error: (error) => app.log.error(error),
+})
+process.on('SIGTERM', () => void onSigterm())
 
 try {
   await app.listen({ port: config.port, host: config.host })

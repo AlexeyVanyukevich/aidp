@@ -11,7 +11,15 @@ import { inject } from 'vitest'
 
 /** The suite's own database name: each database here is named after it, so runs never collide. */
 const SUITE = new URL(inject('databaseUrl')).pathname.slice(1)
-const SUFFIXES = ['pending', 'gh_bin', 'failing', 'migrate'] as const
+const SUFFIXES = [
+  'pending',
+  'gh_bin',
+  'failing',
+  'migrate',
+  'sigterm',
+  'sigterm_stream',
+  'sigterm_twice',
+] as const
 
 afterAll(async () => {
   // On a server shared between runs, nothing of this file may stay behind.
@@ -145,6 +153,71 @@ describe('starting the server', () => {
       expect(await listening(port)).toBe(false)
       expect(await applied(databaseUrl)).not.toContain('003_drafted_specs')
     })()
+  })
+
+  // R6: SIGTERM ends the server with exit code 0; Windows has no graceful SIGTERM.
+  describe.skipIf(process.platform === 'win32')('SIGTERM', () => {
+    const start = async (suffix: 'sigterm' | 'sigterm_stream' | 'sigterm_twice') => {
+      const databaseUrl = await pendingDatabase(suffix, false)
+      const port = await freePort()
+      const child = spawn(process.execPath, ['--import', 'tsx', 'src/server.ts'], {
+        cwd: SERVER_DIR,
+        env: env(databaseUrl, port),
+        stdio: 'ignore',
+      })
+      const exited = new Promise<{ code: number | null; signal: string | null }>((resolve) =>
+        child.on('exit', (code, signal) => resolve({ code, signal })),
+      )
+      const deadline = Date.now() + 60_000
+      while (!(await listening(port)) && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 200))
+      expect(await listening(port)).toBe(true)
+      return { child, port, exited }
+    }
+
+    it('AC7: exits with code 0 and stops answering', async () => {
+      const { child, port, exited } = await start('sigterm')
+      try {
+        child.kill('SIGTERM')
+        expect(await exited).toEqual({ code: 0, signal: null })
+        expect(await listening(port)).toBe(false)
+      } finally {
+        child.kill('SIGKILL')
+      }
+    })
+
+    it('exits with code 0 when SIGTERM arrives twice', async () => {
+      const { child, exited } = await start('sigterm_twice')
+      try {
+        child.kill('SIGTERM')
+        child.kill('SIGTERM')
+        expect(await exited).toEqual({ code: 0, signal: null })
+      } finally {
+        child.kill('SIGKILL')
+      }
+    })
+
+    it('AC8: exits with code 0 within 5 s while an /api/stream reader is open', async () => {
+      const { child, port, exited } = await start('sigterm_stream')
+      const controller = new AbortController()
+      try {
+        const response = await fetch(`http://127.0.0.1:${port}/api/stream`, {
+          signal: controller.signal,
+        })
+        expect(response.status).toBe(200)
+        const startedAt = Date.now()
+        child.kill('SIGTERM')
+        const result = await Promise.race([
+          exited,
+          new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 5_000)),
+        ])
+        expect(result).toEqual({ code: 0, signal: null })
+        expect(Date.now() - startedAt).toBeLessThan(5_000)
+      } finally {
+        controller.abort()
+        child.kill('SIGKILL')
+      }
+    })
   })
 
   it('names the migration under `npm run migrate` too', async () => {
