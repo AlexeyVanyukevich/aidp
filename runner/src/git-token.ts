@@ -1,16 +1,17 @@
 import { spawn } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { childEnv, unattendedEnv } from './child-env.js'
+import { NO_PROMPT } from './git-remote.js'
 
 const TIMEOUT_MS = 10_000
-const ARGS = ['-c', 'core.askPass=', '-c', 'credential.interactive=false', 'credential', 'fill']
+const ARGS = [...NO_PROMPT, 'credential', 'fill']
 
 export type CredentialRun = (
   args: string[],
   options: { input: string; env: NodeJS.ProcessEnv; timeoutMs: number },
 ) => Promise<{ code: number; stdout: string }>
 
-/** The password git holds for github.com under this owner, or without a username, or null. */
+/** A password git holds for github.com, asked for under this owner, or null. */
 export type CredentialLookup = (owner: string) => Promise<string | null>
 
 const runGit: CredentialRun = (args, { input, env, timeoutMs }) =>
@@ -42,16 +43,19 @@ const runGit: CredentialRun = (args, { input, env, timeoutMs }) =>
     child.stdin.end(input)
   })
 
-export function gitCredentialLookup(
-  options: { run?: CredentialRun; env?: NodeJS.ProcessEnv } = {},
+/** Asks `git credential fill` under each username in turn (`''` is none) for a password. */
+function lookup(
+  usernames: (owner: string) => string[],
+  options: { run?: CredentialRun; env?: NodeJS.ProcessEnv },
 ): CredentialLookup {
   const run = options.run ?? runGit
   return async (owner) => {
     const env = unattendedEnv(childEnv(options.env ?? process.env))
-    for (const username of [`username=${owner}\n`, '']) {
+    for (const username of usernames(owner)) {
       try {
+        const line = username === '' ? '' : `username=${username}\n`
         const out = await run(ARGS, {
-          input: `protocol=https\nhost=github.com\n${username}\n`,
+          input: `protocol=https\nhost=github.com\n${line}\n`,
           env,
           timeoutMs: TIMEOUT_MS,
         })
@@ -64,6 +68,23 @@ export function gitCredentialLookup(
     }
     return null
   }
+}
+
+/** The pull-request token: git's credential for the owner, else the one without a username. */
+export function gitCredentialLookup(
+  options: { run?: CredentialRun; env?: NodeJS.ProcessEnv } = {},
+): CredentialLookup {
+  return lookup((owner) => [owner, ''], options)
+}
+
+/**
+ * Whether git holds an account under the owner's own name, for the runner's push and fetch. With
+ * no lookup without a name: another account's password must not count as the owner's.
+ */
+export function gitAccountLookup(
+  options: { run?: CredentialRun; env?: NodeJS.ProcessEnv } = {},
+): CredentialLookup {
+  return lookup((owner) => [owner], options)
 }
 
 /**
