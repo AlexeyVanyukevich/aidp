@@ -1,5 +1,4 @@
 import { hostname } from 'node:os'
-import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { sql } from 'kysely'
 import { Migrator } from 'kysely/migration'
@@ -93,7 +92,7 @@ describe('035 project paths', () => {
     }>`select id, repo_path, repo_kept from projects`.execute(getTestDb())
     expect(rows.find((row) => row.id === p)).toMatchObject({ repo_path: '/w/p', repo_kept: false })
     expect(rows.find((row) => row.id === k)).toMatchObject({
-      repo_path: join('/boards/home', 'repos', 'KK'),
+      repo_path: `${'/boards/home'}/repos/KK`,
       repo_kept: true,
     })
     const table = await sql`select to_regclass('project_paths') as t`.execute(getTestDb())
