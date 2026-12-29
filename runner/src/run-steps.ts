@@ -14,6 +14,7 @@ import type { RunContainer } from './container/run-container.js'
 import { rolloverNote } from './context-ceiling.js'
 import { prepareLinked, removeLinked, restoreLinked } from './linked.js'
 import { CODE_CHECK_COMMAND, CODE_CHECK_OUTPUT, StartFailure } from './phases/process.js'
+import type { SignIn } from './claude-env.js'
 import type { PhaseDeps, PhaseInput, PhaseRecord, StepResult } from './phases/phase.js'
 import {
   PAUSED_MARKER,
@@ -99,6 +100,8 @@ export interface RunDeps {
   runTests?: typeof runTestCommand
   /** An isolated run's container, where its processes and commands run. */
   box?: RunContainer
+  /** Settles how each Claude Code process of the run signs in. */
+  signIn?: SignIn
   config: WorkConfig
   /** The runner's code fingerprint at its start, and the source of its current one. */
   runnerCode: string
@@ -282,6 +285,8 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
     ...(deps.pauseRequested === undefined ? {} : { pauseRequested: deps.pauseRequested }),
     contextCeiling: deps.config.contextCeilingTokens,
     ...(deps.box === undefined ? {} : { box: deps.box }),
+    project: work.run.project?.key ?? null,
+    ...(deps.signIn === undefined ? {} : { signIn: deps.signIn }),
     timing: {
       pauseGraceMs: deps.config.pauseGraceMs,
       stopGraceMs: deps.config.stopGraceMs,
@@ -419,6 +424,7 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
         cause: 'refused',
         stage,
         refusal: refusal.kind,
+        ...(refusal.account === undefined ? {} : { account: refusal.account }),
         message: refusal.message,
         api_status: refusal.api_status,
         window: refusal.window,

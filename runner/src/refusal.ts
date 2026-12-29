@@ -18,6 +18,8 @@ export interface Refusal {
   api_status: number | null
   window: RefusalWindow | null
   resets_at: string | null
+  /** The Claude account a refused sign-in used; absent for the machine's login. */
+  account?: string
 }
 
 export interface Ended {

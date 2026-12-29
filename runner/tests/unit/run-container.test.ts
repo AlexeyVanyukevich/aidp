@@ -19,6 +19,7 @@ const box = (
   runId: string,
   env: NodeJS.ProcessEnv = {},
   names: string[] = [],
+  hostedClaude?: { token: string; blankMessage: string },
 ) =>
   new RunContainer({
     engine,
@@ -29,7 +30,8 @@ const box = (
     linked: () => [{ key: 'KIT', path: join(home, 'worktrees', `${runId}-linked`, 'KIT') }],
     isolation: { run_image: null, container_env: names },
     boardUrl: 'http://127.0.0.1:4100',
-    env: { BOARD_CLAUDE_TOKEN: 'token', ...env },
+    env,
+    ...(hostedClaude === undefined ? {} : { hostedClaude }),
     identity: () => Promise.resolve({ name: 'Owner', email: 'owner@example.com' }),
   })
 
@@ -102,7 +104,7 @@ describe('a run’s container', () => {
         linked: () => keys.map((key) => ({ key, path: join(home, 'linked', key) })),
         isolation: { run_image: null, container_env: [] },
         boardUrl: 'http://127.0.0.1:4100',
-        env: { BOARD_CLAUDE_TOKEN: 'token' },
+        env: {},
         identity: () => Promise.resolve({ name: 'Owner', email: 'owner@example.com' }),
       })
     const first = make()
@@ -185,10 +187,11 @@ describe('a run’s container', () => {
       text: /Linux containers/,
     },
     {
-      name: 'there is no token',
+      name: 'a hosted runner has no token',
       set: () => undefined,
-      env: { BOARD_CLAUDE_TOKEN: '' },
+      env: {},
       names: [],
+      hosted: { token: '', blankMessage: 'BOARD_CLAUDE_TOKEN is not set in the runner' },
       text: /BOARD_CLAUDE_TOKEN/,
     },
     {
@@ -205,10 +208,10 @@ describe('a run’s container', () => {
       names: [],
       text: /build/,
     },
-  ])('cannot be made when $name (R25)', async ({ set, env, names, text }) => {
+  ])('cannot be made when $name (R25)', async ({ set, env, names, text, hosted }) => {
     const engine = new FakeEngine()
     set(engine)
-    await expect(box(engine, 'r8', env, [...names]).ensure()).rejects.toMatchObject({
+    await expect(box(engine, 'r8', env, [...names], hosted).ensure()).rejects.toMatchObject({
       output: expect.stringMatching(text),
     })
     expect(engine.containers.size).toBe(0)
@@ -227,7 +230,7 @@ describe('labels added to a run’s container', () => {
       linked: () => [],
       isolation: { run_image: null, container_env: [] },
       boardUrl: 'http://127.0.0.1:4100',
-      env: { BOARD_CLAUDE_TOKEN: 'token' },
+      env: {},
       identity: () => Promise.resolve({ name: 'Owner', email: 'owner@example.com' }),
       labels: { 'board.suite': 'one' },
     }).ensure()
@@ -248,5 +251,29 @@ describe('paths in a prompt', () => {
         [run, '/board/run'],
       ]),
     ).toBe('see /board/run/pr.diff, /board/linked/KIT and /board/worktree/a.ts')
+  })
+})
+
+describe('the container’s Claude credential (AC11)', () => {
+  it('is the account’s token on a local board, which needs no BOARD_CLAUDE_TOKEN', async () => {
+    const engine = new FakeEngine()
+    const local = box(engine, 'r10', {}, [])
+    await local.ensure()
+    expect(local.claudeEnv({ A: '1' }, 'account-token')).toMatchObject({
+      CLAUDE_CODE_OAUTH_TOKEN: 'account-token',
+      A: '1',
+    })
+    expect(local.commandEnv()).not.toHaveProperty('CLAUDE_CODE_OAUTH_TOKEN')
+  })
+
+  it('is the hosted runner’s own token on a hosted board, and a blank one refuses the start', async () => {
+    const engine = new FakeEngine()
+    const hosted = box(engine, 'r11', {}, [], { token: 'host-token', blankMessage: 'blank' })
+    await hosted.ensure()
+    expect(hosted.claudeEnv({})).toMatchObject({ CLAUDE_CODE_OAUTH_TOKEN: 'host-token' })
+    expect(JSON.stringify(hosted.commandEnv())).not.toContain('host-token')
+    expect(JSON.stringify([...engine.containers.values()].map((c) => c.args))).not.toContain(
+      'host-token',
+    )
   })
 })

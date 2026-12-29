@@ -20,6 +20,8 @@ export interface BoardSettingsAnswer {
   context_ceiling_tokens: number
   board_project_key: string | null
   allow_untested: boolean
+  /** Whether the board has Claude accounts: true on a local board, false on a hosted one. */
+  claude_accounts?: boolean
 }
 
 /**
@@ -28,6 +30,8 @@ export interface BoardSettingsAnswer {
  */
 export class SettingsReader {
   private last: WorkSettings = DEFAULT_SETTINGS
+  /** The last answer to whether the board has Claude accounts; none before the board answers. */
+  claudeAccounts: boolean | undefined = undefined
 
   constructor(
     private readonly api: { settings(): Promise<BoardSettingsAnswer> },
@@ -43,6 +47,7 @@ export class SettingsReader {
         boardProjectKey: answer.board_project_key ?? '',
         allowUntested: answer.allow_untested,
       }
+      if (typeof answer.claude_accounts === 'boolean') this.claudeAccounts = answer.claude_accounts
     } catch (error) {
       this.log(
         `board-cli: the board's settings could not be read (${error instanceof Error ? error.message : String(error)}); using the last values`,

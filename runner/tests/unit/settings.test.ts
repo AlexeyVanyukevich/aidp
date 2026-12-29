@@ -87,3 +87,29 @@ describe('commandTimeoutMs (AC9)', () => {
     expect(commandTimeoutMs(project)).toBe(ms)
   })
 })
+
+describe('claude_accounts (AC10)', () => {
+  it('is undefined before any answer, and the last answer after a failed read', async () => {
+    const answers: (BoardSettingsAnswer | Error)[] = [
+      new Error('down'),
+      answer({ claude_accounts: true }),
+      new Error('down'),
+    ]
+    const reader = new SettingsReader(
+      {
+        settings: async () => {
+          const next = answers.shift()!
+          if (next instanceof Error) throw next
+          return next
+        },
+      },
+      () => undefined,
+    )
+    await reader.read()
+    expect(reader.claudeAccounts).toBeUndefined()
+    await reader.read()
+    expect(reader.claudeAccounts).toBe(true)
+    await reader.read()
+    expect(reader.claudeAccounts).toBe(true)
+  })
+})

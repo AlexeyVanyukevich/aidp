@@ -3,11 +3,12 @@ import { appendFileSync, existsSync, readFileSync, rmSync, statSync, writeFileSy
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { Readable, Writable } from 'node:stream'
-import type { PhaseName, SessionTotals } from '../contract.js'
+import type { PhaseName, RunnerEvent, SessionTotals } from '../contract.js'
 import { describeProcess, endTree, isAlive, nodeHost, pathOf } from '@board/platform'
 import { newEvent, type EventSink } from '../sink.js'
 import { StreamNormalizer } from '../stream/normalize.js'
 import { childEnv } from '../child-env.js'
+import { accountEnv, type SignIn, type SignInChoice } from '../claude-env.js'
 import { hookless } from '../clone.js'
 import { isUntestedClaudeVersion, TESTED_CLAUDE_SERIES } from '../claude-version.js'
 import type { RunContainer } from '../container/run-container.js'
@@ -33,6 +34,8 @@ export interface ProcessInput {
   /** The session's totals as its previous process's result reported them (spec §7). */
   baseline: Record<string, SessionTotals>
   token: string
+  /** The key of the project the process is for: how it signs in is the project's choice. */
+  project?: string | null
   /** A help's mode: its model and effort come from the mode, for the first process and a resume. */
   helpMode?: HelpMode
   /** The tools of this session when they differ from the phase's: a mockup run's, by its request. */
@@ -70,6 +73,8 @@ export interface ProcessDeps extends ProcessTiming {
   ceilingExec?: Exec
   /** An isolated run's container: the process runs in it rather than on this machine. */
   box?: RunContainer
+  /** Settles how the process signs in, asked before each one; absent, the machine's login. */
+  signIn?: SignIn
 }
 
 export type Stopped = 'no' | 'paused' | 'cancelled' | 'shutdown' | 'ceiling'
@@ -94,6 +99,8 @@ export interface ProcessResult {
   interrupted: boolean
   normalizer: StreamNormalizer
   stderrTail: string
+  /** The Claude account the process used: its name, or `machine`. */
+  account?: string
   /** Set when the process was ended at the context ceiling, even if a later stop changed `stopped`. */
   ceiling: CeilingStop | null
 }
@@ -228,6 +235,19 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
     input.phase === 'help' && input.helpMode !== undefined ? helpModel(input.helpMode) : config
   const label = `${input.phase}-${input.attempt}`
   const { box } = deps
+  // Settled before anything starts: a sign-in that cannot be settled starts no process.
+  const signedIn: SignInChoice =
+    deps.signIn === undefined
+      ? { account: 'machine' }
+      : await deps.signIn({ project: input.project ?? null, isolated: box !== undefined })
+  // Sent with the first events the process says, so a process the version check refuses leaves none.
+  let accountPending = true
+  const stamp = (events: RunnerEvent[]): void => {
+    const first = events[0]
+    if (!accountPending || first === undefined) return
+    accountPending = false
+    first.payload = { ...first.payload, claude_account: signedIn.account }
+  }
   // A container an earlier daemon left is stopped as it is made ready, which ends what was in it.
   if (box === undefined) await endLeftover(input, deps)
   rmSync(join(input.runDir, PAUSED_MARKER), { force: true })
@@ -281,12 +301,17 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
   let exited = false
   let child: ChildProcessByStdio<Writable, Readable, Readable>
   if (box !== undefined) {
-    child = await box.spawn(['claude', ...args], box.claudeEnv(vars))
+    child = await box.spawn(['claude', ...args], box.claudeEnv(vars, signedIn.token))
   } else {
     try {
       child = spawn(deps.claudeBin, args, {
         cwd: input.worktree,
-        env: { ...childEnv(process.env), ...vars },
+        env: {
+          ...(signedIn.token === undefined
+            ? childEnv(process.env)
+            : accountEnv(process.env, signedIn.token)),
+          ...vars,
+        },
         // Stdin carries the prompt and, to stop the turn, an interrupt (AIDP-265).
         stdio: ['pipe', 'pipe', 'pipe'],
         // Its own process group: Ctrl-C at the daemon's terminal reaches the daemon, which stops
@@ -460,6 +485,7 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
         treeEnded = endTree(child.pid, { platform: process.platform, host: nodeHost, graceMs: 0 })
       return
     }
+    stamp(events)
     if (events.length > 0) pending = pending.then(() => deps.sink.send(events))
     const message = normalizer.lastMessage
     if (message !== null && message !== lastSeen) {
@@ -494,7 +520,7 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
   await pending
   await checks
 
-  const closing = [...normalizer.finish()]
+  const closing = normalizer.finish()
   const result = normalizer.result
   const ok = exitCode === 0 && result !== null && !result.isError
   if (!ok && !interrupted && stopped === 'no' && !normalizer.sessionGone) {
@@ -511,6 +537,7 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
       ),
     )
   }
+  stamp(closing)
   await deps.sink.send(closing)
   return {
     exitCode,
@@ -518,6 +545,7 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
     interrupted,
     normalizer,
     stderrTail: stderr.join('\n'),
+    account: signedIn.account,
     ceiling: ceilingStop,
   }
 }

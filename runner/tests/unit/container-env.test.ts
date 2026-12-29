@@ -16,7 +16,7 @@ import { FakeEngine, type FakeExec } from '../fake/fake-engine.js'
 
 /** The runner's environment of AC20. */
 const RUNNER_ENV: NodeJS.ProcessEnv = {
-  BOARD_CLAUDE_TOKEN: 'claude-token',
+  BOARD_CLAUDE_TOKEN: 'ignored-on-local',
   RUNNER_KEY: 'runner-key',
   HOME_ONLY: 'home-only',
   NPM_TOKEN: 'npm-token',
@@ -82,6 +82,7 @@ describe('what an isolated run’s processes are given (AC20)', () => {
         stopGraceMs: 100,
         markerPollMs: 50,
         box: run.box,
+        signIn: () => Promise.resolve({ account: 'Work', token: 'account-token' }),
       },
     )
     const [claude] = run.engine.execs
@@ -94,7 +95,7 @@ describe('what an isolated run’s processes are given (AC20)', () => {
       ]),
     )
     expect(claude?.env).toMatchObject({
-      CLAUDE_CODE_OAUTH_TOKEN: 'claude-token',
+      CLAUDE_CODE_OAUTH_TOKEN: 'account-token',
       NPM_TOKEN: 'npm-token',
       BOARD_RUN_TOKEN: 'run-token',
       BOARD_RUN_DIR: '/board/run',
@@ -105,6 +106,7 @@ describe('what an isolated run’s processes are given (AC20)', () => {
     expect(claude?.env).not.toHaveProperty('RUNNER_KEY')
     expect(claude?.env).not.toHaveProperty('HOME_ONLY')
     expect(claude?.env).not.toHaveProperty('BOARD_CLAUDE_TOKEN')
+    expect(JSON.stringify(claude?.env)).not.toContain('ignored-on-local')
   })
 
   it.each([

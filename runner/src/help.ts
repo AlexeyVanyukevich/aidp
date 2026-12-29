@@ -19,6 +19,7 @@ import { PHASES, helpModel, mockupTools } from './phases/agents.js'
 import { mockupPrompt } from './phases/mockup.js'
 import { attr, escape, linkedProjects } from './phases/handoff.js'
 import { runPaths, TakenAwaySink } from './run-steps.js'
+import type { SignIn } from './claude-env.js'
 import { runProcess, type ProcessResult, type ProcessTiming } from './phases/process.js'
 import { HELP_SAVED_MARKER, prepareRunDir, writeHelpAgents } from './phases/run-dir.js'
 import { PR_DIFF, PR_TEST_OUTPUT } from './hooks/guard.js'
@@ -355,7 +356,12 @@ export interface HelpDeps {
   /** Aborted when the runner restarts on moved code: the help ends at once, failed. */
   restart?: AbortSignal
   timing?: Partial<ProcessTiming>
+  /** Settles how each Claude Code process signs in; absent, the machine's login. */
+  signIn?: SignIn
 }
+
+/** A task's key is its project's key, a dash and a number. */
+const projectOfTaskKey = (taskKey: string) => taskKey.replace(/-\d+$/, '')
 
 /**
  * A help's, ideas run's or mockup run's heartbeat: the board naming it, or refusing the runner's key, stops its
@@ -485,6 +491,9 @@ export async function carryHelp(work: HelpWork, deps: HelpDeps): Promise<void> {
       budgetUsd: work.run.task?.budget_usd ?? null,
       baseline,
       token,
+      project:
+        work.run.project?.key ??
+        (work.run.task === null ? null : projectOfTaskKey(work.run.task.key)),
     })
     const processDeps = {
       sink,
@@ -494,6 +503,7 @@ export async function carryHelp(work: HelpWork, deps: HelpDeps): Promise<void> {
       runnerCode: deps.runnerCode,
       signal: controller.signal,
       ...(deps.shutdown === undefined ? {} : { shutdown: deps.shutdown }),
+      ...(deps.signIn === undefined ? {} : { signIn: deps.signIn }),
       ...TIMING,
       ...deps.timing,
     }
@@ -662,6 +672,7 @@ export async function carryIdeas(work: IdeasWork, deps: HelpDeps): Promise<void>
         budgetUsd: null,
         baseline: {},
         token,
+        project: work.project.key,
       },
       {
         sink,
@@ -671,6 +682,7 @@ export async function carryIdeas(work: IdeasWork, deps: HelpDeps): Promise<void>
         runnerCode: deps.runnerCode,
         signal: controller.signal,
         ...(deps.shutdown === undefined ? {} : { shutdown: deps.shutdown }),
+        ...(deps.signIn === undefined ? {} : { signIn: deps.signIn }),
         ...TIMING,
         ...deps.timing,
       },
@@ -794,6 +806,7 @@ export async function carryMockup(work: MockupWork, deps: HelpDeps): Promise<voi
         budgetUsd: null,
         baseline: {},
         token,
+        project: work.project.key,
       },
       {
         sink,
@@ -803,6 +816,7 @@ export async function carryMockup(work: MockupWork, deps: HelpDeps): Promise<voi
         runnerCode: deps.runnerCode,
         signal: controller.signal,
         ...(deps.shutdown === undefined ? {} : { shutdown: deps.shutdown }),
+        ...(deps.signIn === undefined ? {} : { signIn: deps.signIn }),
         ...TIMING,
         ...deps.timing,
       },

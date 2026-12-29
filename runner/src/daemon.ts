@@ -18,6 +18,8 @@ import {
   type WorkConfig,
 } from './config.js'
 import { SettingsReader } from './settings.js'
+import { SIGN_IN_COMMAND, signInOf, type SignIn } from './claude-env.js'
+import { StartFailure } from './phases/process.js'
 import type { RunKind, Work } from './contract.js'
 import { carryOut, cleanUp, type Outcome, type Phases } from './delivery.js'
 import { draftSpec } from './drafting.js'
@@ -85,10 +87,24 @@ const PHASES: Phases = {
   end: endPhase,
 }
 
+/** What the daemon says, once, when a local board answers and `BOARD_CLAUDE_TOKEN` is still set. */
+export const IGNORED_TOKEN_LINE =
+  "BOARD_CLAUDE_TOKEN is ignored; its setting is now on the board's Settings page (Claude accounts) and each project's Settings page (How Claude signs in)"
+
+/** The reason a start failure of a help, an ideas run or a mockup run gives, else its fixed text. */
+export function sideFailureReason(error: unknown, fixed: string): string {
+  return error instanceof StartFailure && error.command === SIGN_IN_COMMAND ? error.output : fixed
+}
+
 export class Daemon {
   private readonly api: BoardApi
   /** The board's settings, read before each piece of work. */
   private readonly settings: SettingsReader
+  /** How each Claude Code process signs in, settled by the board before each one. */
+  private readonly signIn: SignIn
+  /** Whether `BOARD_CLAUDE_TOKEN` was set when the daemon started, and whether it has been said ignored. */
+  private readonly claudeTokenSet: boolean
+  private ignoredSaid = false
   private readonly git: Git
   private readonly engine: ContainerEngine
   private readonly fingerprint: () => string
@@ -154,6 +170,18 @@ export class Daemon {
     this.handoffPath = overrides.handoffPath ?? join(config.home, 'handoff.json')
     this.api = overrides.api ?? new BoardApi(config.boardUrl, config.runnerKey)
     this.settings = new SettingsReader(this.api)
+    this.claudeTokenSet =
+      (overrides.claudeToken ?? (overrides.env ?? process.env).BOARD_CLAUDE_TOKEN ?? '').trim() !==
+      ''
+    this.signIn = signInOf({
+      claudeAccounts: async () => {
+        // No default: with no answer ever read the settings are read again before the process.
+        if (this.settings.claudeAccounts === undefined) await this.settings.read()
+        this.sayIgnored()
+        return this.settings.claudeAccounts
+      },
+      claudeSignIn: (project) => this.api.claudeSignIn(project),
+    })
     this.git =
       overrides.git ??
       new Git(realExec, config.ghBin, undefined, undefined, {
@@ -204,7 +232,16 @@ export class Daemon {
 
   /** The start's configuration with the board's settings read now, for one piece of work. */
   private async workConfig(): Promise<WorkConfig> {
-    return { ...this.config, ...(await this.settings.read()) }
+    const settings = await this.settings.read()
+    this.sayIgnored()
+    return { ...this.config, ...settings }
+  }
+
+  /** Says once that `BOARD_CLAUDE_TOKEN` is ignored: the board has Claude accounts and it was set. */
+  private sayIgnored(): void {
+    if (this.ignoredSaid || !this.claudeTokenSet || this.settings.claudeAccounts !== true) return
+    this.ignoredSaid = true
+    console.log(IGNORED_TOKEN_LINE)
   }
 
   private async claim(kinds: readonly RunKind[]): Promise<Work | null> {
@@ -313,9 +350,21 @@ export class Daemon {
   /** What an isolated run's container reads of the runner's environment: the token and `names`. */
   private containerSource(names: readonly string[]): NodeJS.ProcessEnv {
     const env = this.overrides.env ?? process.env
+    return Object.fromEntries(names.map((name) => [name, env[name]]))
+  }
+
+  /**
+   * A registered runner on a hosted board spends its own Claude token in its containers, read here
+   * and nowhere else, never sent to the board. On a local board each Claude process is given its
+   * account's token instead and this is ignored.
+   */
+  private hostedClaude(): { token: string; blankMessage: string } | undefined {
+    if (this.settings.claudeAccounts !== false) return undefined
+    const env = this.overrides.env ?? process.env
     return {
-      ...Object.fromEntries(names.map((name) => [name, env[name]])),
-      BOARD_CLAUDE_TOKEN: this.overrides.claudeToken ?? env.BOARD_CLAUDE_TOKEN,
+      token: this.overrides.claudeToken ?? env.BOARD_CLAUDE_TOKEN ?? '',
+      blankMessage:
+        "BOARD_CLAUDE_TOKEN is not set in the runner's environment: make one with `claude setup-token`, set it, restart the runner, then Resume.",
     }
   }
 
@@ -335,6 +384,7 @@ export class Daemon {
       isolation: run.isolation,
       boardUrl: this.config.boardUrl,
       env: this.containerSource(run.isolation.container_env),
+      ...(this.hostedClaude() === undefined ? {} : { hostedClaude: this.hostedClaude()! }),
       identity: () =>
         hostIdentity([run.project.repo_path, join(this.config.home, 'repos', run.project.key)]),
       // On Linux what the container writes into its mounts is the runner's own user's.
@@ -541,6 +591,8 @@ export class Daemon {
     const git = work.run.isolation
       ? this.isolatedGit(runId, work.run.project, work.run.links ?? [])
       : this.git
+    // Read before the container is made: whether the board has accounts says whose token it gets.
+    const workConfig = await this.workConfig()
     const box = this.container(work)
     let token = ''
     // Only the main lane's runs hold the Mac awake; title and rephrase runs do not.
@@ -573,7 +625,8 @@ export class Daemon {
           this.overrides.checkCommand ??
           ((command, worktree, env, _shell, contained) =>
             checkTestCommand(command, worktree, env, this.config.projectShell ?? 'sh', contained)),
-        config: await this.workConfig(),
+        config: workConfig,
+        signIn: this.signIn,
         runnerCode: this.startCode,
         currentCode: this.fingerprint,
         signal: controller.signal,
@@ -723,6 +776,7 @@ export class Daemon {
       runnerCode: this.startCode,
       shutdown: stop,
       restart: this.helpStop.signal,
+      signIn: this.signIn,
     }
     await Promise.all([
       this.sideClaims(stop, running, {
@@ -738,7 +792,9 @@ export class Daemon {
             console.error(
               `board-cli: help ${work.id}: ${error instanceof Error ? error.message : String(error)}`,
             )
-            return this.api.failHelp(work.id, 'the helper could not run').catch(() => undefined)
+            return this.api
+              .failHelp(work.id, sideFailureReason(error, 'the helper could not run'))
+              .catch(() => undefined)
           }),
       }),
       this.sideClaims(stop, running, {
@@ -755,7 +811,7 @@ export class Daemon {
               `board-cli: ideas run ${work.run.id}: ${error instanceof Error ? error.message : String(error)}`,
             )
             return this.api
-              .failIdeas(work.run.id, 'the ideas session could not run')
+              .failIdeas(work.run.id, sideFailureReason(error, 'the ideas session could not run'))
               .catch(() => undefined)
           }),
       }),
@@ -774,7 +830,10 @@ export class Daemon {
                 `board-cli: mockup run ${work.run.id}: ${error instanceof Error ? error.message : String(error)}`,
               )
               return this.api
-                .failMockup(work.run.id, 'the mockup session could not run')
+                .failMockup(
+                  work.run.id,
+                  sideFailureReason(error, 'the mockup session could not run'),
+                )
                 .catch(() => undefined)
             },
           ),
