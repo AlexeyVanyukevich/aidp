@@ -1,3 +1,4 @@
+import { machineCommandEnv } from '../../src/test-command.js'
 import { describe, expect, it } from 'vitest'
 import { childEnv } from '../../src/child-env.js'
 import {
@@ -165,4 +166,19 @@ describe('signInOf (AC9, AC10)', () => {
     expect(failure).toMatchObject({ command: SIGN_IN_COMMAND, output: row.expected })
     expect(String((failure as StartFailure).output)).not.toContain('secret-body')
   })
+})
+
+describe('the environment of a setup or test command on the machine', () => {
+  it.each(['CLAUDE_CODE_OAUTH_TOKEN', 'claude_code_oauth_token'])(
+    'has no %s, from the runner or from the extra names',
+    (name) => {
+      const env = machineCommandEnv(
+        { PATH: '/bin', [name]: 'runner-token', ANTHROPIC_API_KEY: 'key' },
+        { [name]: 'extra-token', NPM_TOKEN: 'npm' },
+      )
+      expect(Object.keys(env).map((n) => n.toUpperCase())).not.toContain('CLAUDE_CODE_OAUTH_TOKEN')
+      expect(env.NPM_TOKEN).toBe('npm')
+      expect(env.ANTHROPIC_API_KEY).toBe('key')
+    },
+  )
 })
