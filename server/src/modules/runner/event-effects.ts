@@ -157,10 +157,14 @@ function blockOf(event: RunnerEvent): Block {
     const resets = p.resets_at ?? null
     if (resets !== null && !(typeof resets === 'string' && isoTime(resets)))
       bad(event, 'resets_at must be an ISO 8601 time or null')
+    const account = p.account
+    if (account !== undefined && !(typeof account === 'string' && account.length <= 200))
+      bad(event, 'account must be a name')
     return {
       cause: 'refused',
       stage,
       refusal,
+      ...(account === undefined ? {} : { account }),
       message: message.slice(-BLOCK_OUTPUT_LIMIT),
       api_status: status,
       window: window === null ? null : (window as 'five_hour' | 'seven_day'),

@@ -330,6 +330,8 @@ export interface Block {
   output?: string
   /** A `refused` block: something outside the run refused it. */
   refusal?: RefusalKind
+  /** A `sign_in` refusal while a Claude account was chosen: the account's name, never its token. */
+  account?: string
   message?: string
   api_status?: number | null
   window?: (typeof REFUSAL_WINDOWS)[number] | null

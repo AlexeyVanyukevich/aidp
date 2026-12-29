@@ -90,3 +90,5 @@ export const HelpEndedBody = Type.Object(
   { run_ids: Type.Array(Type.String({ format: 'uuid' }), { maxItems: 500 }) },
   { additionalProperties: false },
 )
+
+export const SignInBody = Type.Object({ project: Type.String() }, { additionalProperties: false })
