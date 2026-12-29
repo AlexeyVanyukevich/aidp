@@ -676,17 +676,46 @@ function prepare(m: Machine): void {
  */
 export function needLocalEnv(m: Machine): void {
   if (m.core.needEnv()) m.core.note('Created .env from .env.example')
-  const text = readFileSync(m.envFile, 'utf8')
-  const blank = /^RUNNER_KEY=(\r?)$/m
-  if (blank.test(text)) {
-    const key = randomBytes(32).toString('hex')
-    writeFileSync(
-      m.envFile,
-      text.replace(blank, (_, cr: string) => `RUNNER_KEY=${key}${cr}`),
-    )
-    m.core.note('Generated RUNNER_KEY in .env')
+  let text = readFileSync(m.envFile, 'utf8')
+  // The one secret each variable holds: hex for the runner's key, base64 of 32 bytes for the key
+  // saved tokens are encrypted with, which `loadConfig` accepts.
+  const secrets: [string, () => string, boolean][] = [
+    ['RUNNER_KEY', () => randomBytes(32).toString('hex'), false],
+    ['SECRETS_KEY', () => randomBytes(32).toString('base64'), true],
+  ]
+  for (const [name, make, addLine] of secrets) {
+    const blank = new RegExp(`^${name}=(\\r?)$`, 'm')
+    const present = new RegExp(`^${name}=`, 'm')
+    if (blank.test(text)) {
+      const key = make()
+      text = text.replace(blank, (_, cr: string) => `${name}=${key}${cr}`)
+    } else if (addLine && !present.test(text)) {
+      // No line at all: one is added, in the file's own line ends.
+      const eol = text.includes('\r\n') ? '\r\n' : '\n'
+      text = `${text}${text === '' || text.endsWith('\n') ? '' : eol}${name}=${make()}${eol}`
+    } else continue
+    writeFileSync(m.envFile, text)
+    m.core.note(`Generated ${name} in .env`)
   }
   m.core.loadEnvFile()
+}
+
+/** The variables the app now holds, and where each setting went. */
+const MOVED_VARIABLES: readonly { name: string; place: string }[] = [
+  { name: 'TEST_TIMEOUT_MS', place: "the project's Settings page (Command timeout)" },
+  { name: 'RESUME_AT_RESET', place: "the board's Settings page" },
+  { name: 'CONTEXT_CEILING_TOKENS', place: "the board's Settings page" },
+  { name: 'BOARD_PROJECT_KEY', place: "the board's Settings page" },
+  {
+    name: 'CLAUDE_ALLOW_UNTESTED',
+    place: "the board's Settings page, and on a hosted board the Runners page",
+  },
+]
+
+/** One line for each moved variable still set: it is ignored, and the line says where it went. */
+function noticeMovedVariables(m: Machine): void {
+  for (const { name, place } of MOVED_VARIABLES)
+    if (m.env[name]?.trim()) m.core.note(`${name} is ignored; its setting is now on ${place}`)
 }
 
 /** The environment with `DATABASE_URL` defaulted to the compose database. */
@@ -741,6 +770,7 @@ function runMigrations(m: Machine): number {
 async function dev(m: Machine, args: string[]): Promise<number> {
   prepare(m)
   needLocalEnv(m)
+  noticeMovedVariables(m)
   refusal(m, await findBoard(m))
   let status = await startDb(m)
   if (status !== 0) return status
@@ -765,6 +795,7 @@ async function runnerOnly(m: Machine, args: string[]): Promise<number> {
       'RUNNER_KEY is blank.',
       'Set it to the key the board’s Runners page showed, then:  ./run runner',
     )
+  noticeMovedVariables(m)
   const record = readRecord(pidFile(m, 'runner'))
   if ((record.kind === 'run' || record.kind === 'bash') && matches(m, 'runner', record))
     m.core.die('A runner is already running here.', 'Stop it first:  ./run stop')
@@ -1104,6 +1135,7 @@ function usage(m: Machine): number {
   ${BOLD}migrate${OFF}    apply migrations to the local database
   ${BOLD}smoke${OFF}      one real task against a throwaway repository (spends tokens); --draft: drafted spec
   ${BOLD}price:set${OFF}  record a model's price: <model> <input> <output> <cache_read> <cache_write 1h> <cache_write_5m> [from]
+  ${BOLD}settings:set${OFF} set a board-wide value: resume-at-reset <true|false>, context-ceiling-tokens <n>, board-project <key|none>
   ${BOLD}user:add${OFF}   make an account with a one-time password: <email>
   ${BOLD}user:reset${OFF} give an account a new one-time password and end its sessions: <email>
   ${BOLD}project:hand-over${OFF} make a user the owner of projects: <email> [key...]
@@ -1133,6 +1165,8 @@ export async function main(argv: string[], m: Machine): Promise<number> {
       return migrate(m)
     case 'price:set':
       return priceSet(m, args)
+    case 'settings:set':
+      return serverScript(m, 'settings-set', args)
     case 'user:add':
       return serverScript(m, 'user-add', args)
     case 'user:reset':
