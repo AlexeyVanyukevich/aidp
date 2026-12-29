@@ -1727,10 +1727,19 @@ stage runs the command as before, with no static check.
 each get a real PostgreSQL from `server/tests/test-database.ts`. The runner's scenarios take one
 database from it in their global setup (`runner/tests/scenario-database.ts`), migrate it once as
 a template, and each scenario file copies it into a database named after the template and the
-file, which the file drops when it ends. The helper gives a `postgres:16-alpine`
-container, or, when `TEST_DATABASE_URL` names a PostgreSQL server, a database of their own made
-on it (`aidp_test_` and 32 hex digits, UTF-8 with the C locale) and dropped when they end. The
-server suite's startup tests name their extra databases after the suite's and drop them too, and
+file, which the file drops when it ends. The server suite does the same: its global setup
+(`server/tests/integration/global-setup.ts`) migrates one template once per run and then refuses
+connections to it (`ALLOW_CONNECTIONS false`), and `server/tests/setup-file.ts` copies it for each
+integration file, into a database of at most 48 bytes named after the template and the file
+(`aidp_copy_` first), which the file drops when it ends; the global teardown drops any copy still
+left. The same setup file gives every test file a `BOARD_HOME` of its own inside the suite's
+temporary home, and the home of an app under test lies inside it. The server's files run in
+parallel, half of `os.availableParallelism()` at once, at least 1 and at most 8
+(`server/tests/workers.ts`). The helper gives a `postgres:16-alpine`
+container, with `fsync`, `synchronous_commit` and `full_page_writes` off, or, when `TEST_DATABASE_URL` names a PostgreSQL server, a database of their own made
+on it (`aidp_test_` and 32 hex digits, UTF-8 with the C locale) and dropped when they end, its
+settings left as they are. The
+server suite's startup tests name their extra databases after their file's copy and drop them too, and
 the tests that end connections end only their own database's, so a shared server keeps nothing
 of a run and loses nothing to it. The root suite's `tests/integration/run-db-ready.test.ts`
 does not use the helper: it starts a `postgres:16-alpine` container of its own, to watch the
