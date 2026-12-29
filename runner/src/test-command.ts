@@ -7,6 +7,20 @@ import type { RunContainer } from './container/run-container.js'
 import { endTree, nodeHost, projectShell } from '@board/platform'
 import type { Refusal } from './refusal.js'
 
+/**
+ * What a setup or test command on this machine is given: the runner's environment as a child
+ * gets it and `extra`, with no Claude Code credential (names compared ignoring case).
+ */
+export function machineCommandEnv(
+  env: NodeJS.ProcessEnv,
+  extra: Record<string, string> = {},
+): NodeJS.ProcessEnv {
+  const merged = { ...childEnv(env), ...extra }
+  return Object.fromEntries(
+    Object.entries(merged).filter(([name]) => name.toUpperCase() !== 'CLAUDE_CODE_OAUTH_TOKEN'),
+  )
+}
+
 export interface TestRun {
   exitCode: number | null
   timedOut: boolean
@@ -100,7 +114,7 @@ export async function runTestCommand(
       contained ??
       spawn(shell, ['-c', command], {
         cwd,
-        env: { ...childEnv(process.env), ...options.env, BOARD_HOME: home },
+        env: { ...machineCommandEnv(process.env, options.env), BOARD_HOME: home },
         // A process group of its own, which `endTree` ends; on Windows `detached` would only
         // give it a console window of its own, and `endTree` follows its children instead.
         detached: process.platform !== 'win32',
