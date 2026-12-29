@@ -58,8 +58,24 @@ export interface ProjectsTable {
   mockup_kit: JSONColumnType<MockupKit | null, string | null | undefined, string | null>
   /** Seconds the project's setup command and each test command may run. */
   test_timeout_seconds: Generated<number>
+  /** How its Claude Code processes sign in; null while nothing is chosen. */
+  claude_signin: ColumnType<
+    'machine' | 'account' | null,
+    'machine' | 'account' | null | undefined,
+    'machine' | 'account' | null
+  >
+  /** Set exactly when `claude_signin` is `account`. */
+  claude_account_id: ColumnType<string | null, string | null | undefined, string | null>
   next_task_number: Generated<number>
   created_at: Generated<Date>
+}
+
+export interface ClaudeAccountsTable {
+  id: Generated<string>
+  name: string
+  /** The token from `claude setup-token`, encrypted; read only by the runner's sign-in route. */
+  token_enc: string
+  token_saved_at: Generated<Date>
 }
 
 export interface ProjectTestCommandsTable {
@@ -535,6 +551,7 @@ export interface Database {
   invitations: InvitationsTable
   user_identities: UserIdentitiesTable
   projects: ProjectsTable
+  claude_accounts: ClaudeAccountsTable
   project_links: ProjectLinksTable
   project_paths: ProjectPathsTable
   project_test_commands: ProjectTestCommandsTable

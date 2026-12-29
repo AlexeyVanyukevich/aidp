@@ -48,6 +48,8 @@ export async function closeTestDb(): Promise<void> {
 export async function resetDb(): Promise<void> {
   await sql`truncate table events, phases, artifacts, approval_requests, run_tokens, runs,
     specs, tasks, projects, prices restart identity cascade`.execute(getTestDb())
+  // Projects reference accounts, so the cascade above does not reach them.
+  await sql`delete from claude_accounts`.execute(getTestDb())
   await sql`delete from sessions`.execute(getTestDb())
   // The built-in user outlives a reset, and so would a runner of theirs.
   await sql`delete from runners`.execute(getTestDb())

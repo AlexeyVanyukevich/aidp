@@ -1106,3 +1106,44 @@ describe('how many runs go at once, and what their containers are given', () => 
     expect((await stored()).container_env).toEqual([])
   })
 })
+
+describe('PATCH /api/projects/:key claude sign-in (AC5)', () => {
+  const patch = (key: string, payload: object) =>
+    app.inject({ method: 'PATCH', url: `/api/projects/${key}`, payload })
+
+  async function accountId(): Promise<string> {
+    const row = await getTestDb()
+      .insertInto('claude_accounts')
+      .values({ name: 'Work', token_enc: 'x' })
+      .returning('id')
+      .executeTakeFirstOrThrow()
+    return row.id
+  }
+
+  it('chooses an account, refuses a mismatch, and clears it with machine', async () => {
+    await seedProject(getTestDb(), { key: 'PAY' })
+    const id = await accountId()
+    const chosen = await patch('PAY', { claude_signin: 'account', claude_account_id: id })
+    expect(chosen.statusCode).toBe(200)
+    expect(chosen.json()).toMatchObject({
+      claude_signin: 'account',
+      claude_account: { id, name: 'Work' },
+    })
+    for (const payload of [
+      { claude_signin: 'account' },
+      { claude_signin: 'machine', claude_account_id: id },
+      { claude_signin: 'account', claude_account_id: '00000000-0000-4000-8000-000000000000' },
+    ]) {
+      const refused = await patch('PAY', payload)
+      expect(refused.statusCode).toBe(400)
+      expect(refused.json()).toMatchObject({ details: { field: 'claude_account_id' } })
+    }
+    const machine = await patch('PAY', { claude_signin: 'machine' })
+    expect(machine.json()).toMatchObject({ claude_signin: 'machine', claude_account: null })
+  })
+
+  it('gives a project registered through the API no choice', async () => {
+    const response = await app.inject({ method: 'POST', url: '/api/projects', payload: VALID })
+    expect(response.json()).toMatchObject({ claude_signin: null, claude_account: null })
+  })
+})

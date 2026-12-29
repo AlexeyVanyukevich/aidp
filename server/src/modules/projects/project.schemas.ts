@@ -31,6 +31,9 @@ export const UpdateProjectBody = Type.Object(
     ),
     // Each name, and how many, are checked in the service so a refusal names the name.
     container_env: Type.Optional(Type.Array(Type.String({ maxLength: 200 }), { maxItems: 200 })),
+    // Checked in the service: `account` needs an account's id, `machine` takes none.
+    claude_signin: Type.Optional(Type.Union([Type.Literal('machine'), Type.Literal('account')])),
+    claude_account_id: Type.Optional(Uuid),
     // Null: switch to the clone the board keeps.
     repo_path: Type.Optional(
       Type.Union([Type.String({ minLength: 1, maxLength: 1000 }), Type.Null()]),

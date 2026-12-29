@@ -17,6 +17,7 @@ import { registerIdeas } from './modules/ideas/idea.routes.js'
 import { registerMockups } from './modules/mockups/mockup.routes.js'
 import { registerProposals } from './modules/proposals/proposal.routes.js'
 import { registerMcp } from './modules/mcp/mcp.routes.js'
+import { registerClaudeAccounts } from './modules/claude-accounts/claude-account.routes.js'
 import { registerProjects } from './modules/projects/project.routes.js'
 import { createRepoInspector, type RepoInspector } from './modules/projects/repo-inspector.js'
 import { createRepoKeeper, type RepoKeeper } from './modules/projects/repo-keeper.js'
@@ -174,7 +175,19 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     app.addHook('preValidation', async (request) => {
       const route = `${request.method} ${request.routeOptions.url ?? ''}`
       if (route !== 'POST /api/projects' && route !== 'PATCH /api/projects/:key') return
-      const body = request.body as { repo_path?: unknown } | null | undefined
+      const body = request.body as
+        | { repo_path?: unknown; claude_signin?: unknown; claude_account_id?: unknown }
+        | null
+        | undefined
+      // A hosted board neither stores nor sends a Claude credential.
+      for (const field of ['claude_signin', 'claude_account_id'] as const) {
+        if (body?.[field] !== undefined) {
+          throw new ValidationError(`A hosted board takes no ${field}`, {
+            field,
+            reason: 'not_allowed_hosted',
+          })
+        }
+      }
       if (typeof body?.repo_path === 'string') {
         throw new ValidationError('A hosted board takes no repo_path', {
           field: 'repo_path',
@@ -191,6 +204,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   app.get('/api/health', async () => ({ status: 'ok' }))
   registerProjects(app)
+  registerClaudeAccounts(app)
   registerTasks(app)
   registerSpecs(app)
   registerRunner(app)

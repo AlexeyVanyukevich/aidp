@@ -21,12 +21,19 @@ export interface ProjectView {
   run_image: string | null
   /** The names of the variables an isolated run's containers get. */
   container_env: string[]
+  /** How its Claude Code processes sign in; null while nothing is chosen. A hosted board says `machine`. */
+  claude_signin: 'machine' | 'account' | null
+  /** The account chosen, never its token. */
+  claude_account: { id: string; name: string } | null
 }
 
 /** What a project's run settings can be changed to. */
 export type RunSettings = Partial<
   Pick<ProjectView, 'run_limit' | 'run_image' | 'container_env' | 'test_timeout_seconds'>
->
+> & {
+  claude_signin?: 'machine' | 'account'
+  claude_account_id?: string | null
+}
 
 export interface TestCommandView {
   id: string
@@ -66,6 +73,7 @@ const COLUMNS = [
   'projects.test_timeout_seconds',
   'projects.run_image',
   'projects.container_env',
+  'projects.claude_signin',
 ] as const
 
 /** The machine a repository answers for, and where it keeps a project's clone. */
@@ -73,14 +81,20 @@ export interface MachinePaths {
   machineId: string
   /** The folder of a project's kept clone, as the repository keeper names it. */
   folder(key: string): string
+  /** A hosted board: no Claude sign-in is stored, and every view says `machine`. */
+  hosted?: boolean
 }
 
 /** The machine of a server: its id, and its kept clones' folders from the repository keeper. */
 export function machineOf(app: {
-  config: { machineId: string }
+  config: { machineId: string; authMode?: string }
   repoKeeper: { folder(key: string): string }
 }): MachinePaths {
-  return { machineId: app.config.machineId, folder: (key) => app.repoKeeper.folder(key) }
+  return {
+    machineId: app.config.machineId,
+    folder: (key) => app.repoKeeper.folder(key),
+    hosted: app.config.authMode === 'hosted',
+  }
 }
 
 /**
@@ -109,17 +123,33 @@ export async function claimPaths(
   }
 }
 
-type OwnPath = { own_path: string | null }
+type OwnPath = {
+  own_path: string | null
+  claude_signin: 'machine' | 'account' | null
+  account_id: string | null
+  account_name: string | null
+}
 
 /** A project as the machine sees it: its row's path, else the kept clone's folder. */
 function viewOf<T extends { key: string } & OwnPath>(
   machine: MachinePaths,
-  { own_path, ...row }: T,
-): Omit<T, 'own_path'> & { repo_path: string; repo_kept: boolean } {
+  { own_path, account_id, account_name, claude_signin, ...row }: T,
+): Omit<T, keyof OwnPath> & {
+  repo_path: string
+  repo_kept: boolean
+  claude_signin: 'machine' | 'account' | null
+  claude_account: { id: string; name: string } | null
+} {
+  const hosted = machine.hosted === true
   return {
     ...row,
     repo_path: own_path ?? machine.folder(row.key),
     repo_kept: own_path === null,
+    claude_signin: hosted ? 'machine' : claude_signin,
+    claude_account:
+      !hosted && account_id !== null && account_name !== null
+        ? { id: account_id, name: account_name }
+        : null,
   }
 }
 
@@ -189,8 +219,13 @@ export class ProjectRepository {
           .onRef('project_paths.project_id', '=', 'projects.id')
           .on('project_paths.machine_id', '=', this.machine.machineId),
       )
+      .leftJoin('claude_accounts', 'claude_accounts.id', 'projects.claude_account_id')
       .select(COLUMNS)
-      .select('project_paths.repo_path as own_path')
+      .select([
+        'project_paths.repo_path as own_path',
+        'claude_accounts.id as account_id',
+        'claude_accounts.name as account_name',
+      ])
   }
 
   async list(): Promise<ProjectView[]> {
@@ -329,6 +364,15 @@ export class ProjectRepository {
   async byKey(key: string, on: Kysely<Database> = this.db): Promise<ProjectView | undefined> {
     const row = await this.projects(on).where('projects.key', '=', key).executeTakeFirst()
     return row === undefined ? undefined : viewOf(this.machine, row)
+  }
+
+  async accountExists(id: string): Promise<boolean> {
+    const row = await this.db
+      .selectFrom('claude_accounts')
+      .select('id')
+      .where('id', '=', id)
+      .executeTakeFirst()
+    return row !== undefined
   }
 
   async keyTaken(key: string): Promise<boolean> {
@@ -500,7 +544,13 @@ export class ProjectRepository {
   insert(
     input: Omit<
       ProjectView,
-      'id' | 'batch_suggest' | 'repo_path' | 'repo_kept' | keyof RunSettings
+      | 'id'
+      | 'batch_suggest'
+      | 'repo_path'
+      | 'repo_kept'
+      | 'claude_signin'
+      | 'claude_account'
+      | keyof RunSettings
     >,
     command: string,
     ownerId: string,

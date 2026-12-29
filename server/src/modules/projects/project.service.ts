@@ -33,7 +33,14 @@ import {
 
 /** What registration does not take: the board sets it, or a later PATCH does. */
 type Unregistered =
-  'id' | 'setup_command' | 'batch_suggest' | 'repo_path' | 'repo_kept' | keyof RunSettings
+  | 'id'
+  | 'setup_command'
+  | 'batch_suggest'
+  | 'repo_path'
+  | 'repo_kept'
+  | 'claude_signin'
+  | 'claude_account'
+  | keyof RunSettings
 
 /** What saving a project's GitHub token needs. */
 export interface TokenDeps {
@@ -364,6 +371,8 @@ export class ProjectService {
       test_timeout_seconds?: number | undefined
       run_image?: string | null | undefined
       container_env?: string[] | undefined
+      claude_signin?: 'machine' | 'account' | undefined
+      claude_account_id?: string | undefined
     },
   ): Promise<ProjectView> {
     const raw = body.repo_path
@@ -419,6 +428,28 @@ export class ProjectService {
     return result
   }
 
+  /** `account` needs the id of an existing account; `machine` takes none and clears it. */
+  private async signinChange(body: {
+    claude_signin?: 'machine' | 'account' | undefined
+    claude_account_id?: string | undefined
+  }): Promise<{ claude_signin: 'machine' | 'account'; claude_account_id: string | null }> {
+    const id = body.claude_account_id
+    if (body.claude_signin === 'account') {
+      if (id === undefined || !(await this.repository.accountExists(id))) {
+        throw new ValidationError('Choose an existing Claude account', {
+          field: 'claude_account_id',
+        })
+      }
+      return { claude_signin: 'account', claude_account_id: id }
+    }
+    if (id !== undefined || body.claude_signin === undefined) {
+      throw new ValidationError('A Claude account goes with claude_signin account only', {
+        field: 'claude_account_id',
+      })
+    }
+    return { claude_signin: 'machine', claude_account_id: null }
+  }
+
   /** Every change of a PATCH but the path, the setup command checked where `project` is. */
   private async otherChanges(
     body: {
@@ -428,6 +459,8 @@ export class ProjectService {
       test_timeout_seconds?: number | undefined
       run_image?: string | null | undefined
       container_env?: string[] | undefined
+      claude_signin?: 'machine' | 'account' | undefined
+      claude_account_id?: string | undefined
     },
     project: ProjectView,
   ): Promise<RunSettings & { setup_command?: string | null; batch_suggest?: BatchSuggest }> {
@@ -435,6 +468,9 @@ export class ProjectService {
       setup_command?: string | null
       batch_suggest?: BatchSuggest
     } = {}
+    if (body.claude_signin !== undefined || body.claude_account_id !== undefined) {
+      Object.assign(changes, await this.signinChange(body))
+    }
     if (body.container_env !== undefined)
       changes.container_env = checkContainerEnv(body.container_env)
     if (body.run_limit !== undefined) changes.run_limit = body.run_limit
