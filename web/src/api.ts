@@ -17,6 +17,7 @@ import type {
   Platform,
   RunView,
   BoardSettings,
+  ClaudeAccount,
   RunnerInput,
   RunnerView,
   SpecView,
@@ -297,6 +298,16 @@ export const api = {
     request<ProjectView>('PATCH', `/api/projects/${key}`, { batch_suggest }),
   setRunSettings: (key: string, settings: RunSettings) =>
     request<ProjectView & RunSettings>('PATCH', `/api/projects/${key}`, settings),
+  claudeAccounts: () => request<ClaudeAccount[]>('GET', '/api/claude-accounts'),
+  addClaudeAccount: (name: string, token: string) =>
+    request<ClaudeAccount>('POST', '/api/claude-accounts', { name, token }),
+  replaceClaudeToken: (id: string, token: string) =>
+    request<void>('PUT', `/api/claude-accounts/${id}/token`, { token }),
+  removeClaudeAccount: (id: string) => request<void>('DELETE', `/api/claude-accounts/${id}`),
+  setClaudeSignIn: (
+    key: string,
+    choice: { claude_signin: 'machine' } | { claude_signin: 'account'; claude_account_id: string },
+  ) => request<ProjectWithLinks>('PATCH', `/api/projects/${key}`, choice),
   saveGithubToken: (key: string, token: string) =>
     request<void>('PUT', `/api/projects/${key}/github-token`, { token }),
   removeGithubToken: (key: string) => request<void>('DELETE', `/api/projects/${key}/github-token`),

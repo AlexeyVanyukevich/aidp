@@ -95,6 +95,11 @@ export async function registerProject(
       },
     })
     expect(registered.ok()).toBe(true)
+    // A new project has chosen no sign-in, and its runs would block: these use the machine's.
+    const chose = await request.patch(appUrl(`/api/projects/${project.key}`), {
+      data: { claude_signin: 'machine' },
+    })
+    expect(chose.ok()).toBe(true)
     // A registered project tests with `npm test`; the journeys' repository checks a file.
     const commands = (await (
       await request.get(appUrl(`/api/projects/${project.key}/test-commands`))
