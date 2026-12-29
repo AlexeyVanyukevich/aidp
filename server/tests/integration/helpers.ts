@@ -50,6 +50,9 @@ export async function resetDb(): Promise<void> {
   await sql`delete from users where not is_builtin`.execute(getTestDb())
   // No table references it, so the truncate's cascade does not reach it.
   await sql`delete from runner_sightings`.execute(getTestDb())
+  // One row that outlives a reset, back to the defaults the migration gives it.
+  await sql`update board_settings set resume_at_reset = false, context_ceiling_tokens = 150000,
+    board_project_key = 'AIDP', claude_allow_untested = false`.execute(getTestDb())
 }
 
 /** A name that never resolves: a test that reaches GitHub injects its own `githubFetch`. */

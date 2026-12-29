@@ -361,6 +361,7 @@ export class ProjectService {
       batch_suggest?: BatchSuggest | undefined
       repo_path?: string | null | undefined
       run_limit?: number | undefined
+      test_timeout_seconds?: number | undefined
       run_image?: string | null | undefined
       container_env?: string[] | undefined
     },
@@ -424,6 +425,7 @@ export class ProjectService {
       setup_command?: string | null | undefined
       batch_suggest?: BatchSuggest | undefined
       run_limit?: number | undefined
+      test_timeout_seconds?: number | undefined
       run_image?: string | null | undefined
       container_env?: string[] | undefined
     },
@@ -436,6 +438,8 @@ export class ProjectService {
     if (body.container_env !== undefined)
       changes.container_env = checkContainerEnv(body.container_env)
     if (body.run_limit !== undefined) changes.run_limit = body.run_limit
+    if (body.test_timeout_seconds !== undefined)
+      changes.test_timeout_seconds = body.test_timeout_seconds
     if (body.run_image !== undefined) changes.run_image = body.run_image
     if (body.setup_command !== undefined) {
       const setupCommand = blankToNull(body.setup_command)

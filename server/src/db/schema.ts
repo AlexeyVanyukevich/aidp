@@ -56,6 +56,8 @@ export interface ProjectsTable {
   container_env: ColumnType<string[], string[] | undefined, string[]>
   /** The kit new mockups start from; null when none was chosen. */
   mockup_kit: JSONColumnType<MockupKit | null, string | null | undefined, string | null>
+  /** Seconds the project's setup command and each test command may run. */
+  test_timeout_seconds: Generated<number>
   next_task_number: Generated<number>
   created_at: Generated<Date>
 }
@@ -495,9 +497,20 @@ export interface RunnersTable {
   key_hash: string
   /** Whether it serves every project of its owner; otherwise those in `runner_projects`. */
   all_projects: boolean
+  /** Whether runs on this runner may use a Claude Code newer than the tested series. */
+  allow_untested: Generated<boolean>
   created_at: Generated<Date>
   last_seen_at: NullableTimestamp
   removed_at: NullableTimestamp
+}
+
+/** The board-wide settings the owner chooses in the app: one row. */
+export interface BoardSettingsTable {
+  id: Generated<boolean>
+  resume_at_reset: Generated<boolean>
+  context_ceiling_tokens: Generated<number>
+  board_project_key: string | null
+  claude_allow_untested: Generated<boolean>
 }
 
 export interface RunnerProjectsTable {
@@ -540,6 +553,7 @@ export interface Database {
   prices: PricesTable
   pull_results: PullResultsTable
   runners: RunnersTable
+  board_settings: BoardSettingsTable
   runner_projects: RunnerProjectsTable
   runner_sightings: RunnerSightingsTable
 }

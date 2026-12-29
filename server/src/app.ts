@@ -24,6 +24,7 @@ import { createStartReads, type StartReads } from './modules/projects/start-git.
 import { realPathRules, type PathRules } from './modules/projects/repo-path.js'
 import { registerRunner } from './modules/runner/runner.routes.js'
 import { registerRunnerRegistration } from './modules/runners/registration.routes.js'
+import { registerSettings } from './modules/settings/settings.routes.js'
 import { registerPrFiles } from './modules/runs/pr-files.js'
 import { resolveGhBin } from './modules/runs/gh-bin.js'
 import { createGithubClient, type GithubClientOptions } from './modules/github/client.js'
@@ -194,6 +195,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   registerSpecs(app)
   registerRunner(app)
   registerRunnerRegistration(app)
+  registerSettings(app)
   registerMcp(app)
   registerRuns(app)
   registerPrFiles(app)

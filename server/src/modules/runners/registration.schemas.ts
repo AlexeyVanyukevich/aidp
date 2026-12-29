@@ -15,12 +15,16 @@ const Projects = Type.Union([
 const Name = Type.String({ maxLength: 200 })
 
 export const CreateRunnerBody = Type.Object(
-  { name: Name, projects: Projects },
+  { name: Name, projects: Projects, allow_untested: Type.Optional(Type.Boolean()) },
   { additionalProperties: false },
 )
 
 export const UpdateRunnerBody = Type.Object(
-  { name: Type.Optional(Name), projects: Type.Optional(Projects) },
+  {
+    name: Type.Optional(Name),
+    projects: Type.Optional(Projects),
+    allow_untested: Type.Optional(Type.Boolean()),
+  },
   { additionalProperties: false },
 )
 

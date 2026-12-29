@@ -18,6 +18,8 @@ export interface RunnerView {
   id: string
   name: string
   projects: ServedProjects
+  /** Whether its runs may use a Claude Code newer than the tested series. */
+  allow_untested: boolean
   connected: boolean
   last_seen_at: string | null
   /** The unfinished runs it holds, which removing it would fail. */
@@ -40,7 +42,7 @@ export class RegistrationService {
   /** Answers the key this once: only its hash is stored. */
   async create(
     ownerId: string,
-    input: { name: string; projects: ServedProjects },
+    input: { name: string; projects: ServedProjects; allow_untested?: boolean },
   ): Promise<{ runner: RunnerView; key: string }> {
     const name = trimmedName(input.name)
     const { token, hash } = newToken()
@@ -54,6 +56,7 @@ export class RegistrationService {
             name,
             key_hash: hash,
             all_projects: input.projects === 'all',
+            allow_untested: input.allow_untested ?? false,
             created_at: this.clock(),
             last_seen_at: null,
             removed_at: null,
@@ -70,7 +73,7 @@ export class RegistrationService {
   async update(
     ownerId: string,
     id: string,
-    input: { name?: string; projects?: ServedProjects },
+    input: { name?: string; projects?: ServedProjects; allow_untested?: boolean },
   ): Promise<RunnerView> {
     const name = input.name === undefined ? undefined : trimmedName(input.name)
     await this.unlessTaken(() =>
@@ -78,6 +81,12 @@ export class RegistrationService {
         await this.owned(trx, ownerId, id)
         if (name !== undefined)
           await trx.updateTable('runners').set({ name }).where('id', '=', id).execute()
+        if (input.allow_untested !== undefined)
+          await trx
+            .updateTable('runners')
+            .set({ allow_untested: input.allow_untested })
+            .where('id', '=', id)
+            .execute()
         if (input.projects !== undefined) {
           const projectIds = await this.projectIds(trx, ownerId, input.projects)
           await trx
@@ -174,6 +183,7 @@ export class RegistrationService {
       projects: row.all_projects
         ? 'all'
         : listed.filter((item) => item.runner_id === row.id).map((item) => item.key),
+      allow_untested: row.allow_untested,
       connected: row.last_seen_at !== null && now - row.last_seen_at.getTime() <= CONNECTED_MS,
       last_seen_at: row.last_seen_at?.toISOString() ?? null,
       unfinished_runs: unfinished[index] ?? 0,
