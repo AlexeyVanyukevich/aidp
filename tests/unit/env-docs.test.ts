@@ -49,7 +49,8 @@ describe('.env.example and the README (AC21)', () => {
       expect(rows.some((row) => row.includes(`\`${name}\``))).toBe(false)
   })
   it('no longer says the table lists the timings', () => {
-    expect(table().above).not.toContain('govern pauses and blocks')
+    // The prose wraps, so the phrase can span a line end.
+    expect(table().above.replace(/\s+/g, ' ')).not.toContain('govern pauses and blocks')
   })
 })
 
