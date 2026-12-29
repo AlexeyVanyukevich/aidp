@@ -33,7 +33,18 @@ export interface TestCommand {
   command: string
   is_default: boolean
 }
+/** A Claude account the owner named on a local board: never its token. */
+export interface ClaudeAccount {
+  id: string
+  name: string
+  token_saved_at: string
+  /** The keys of the projects using it. */
+  projects: string[]
+}
 export interface ProjectWithLinks extends ProjectView {
+  /** How its Claude Code processes sign in; null while nothing is chosen. */
+  claude_signin: 'machine' | 'account' | null
+  claude_account: { id: string; name: string } | null
   run_limit: number
   /** Seconds a setup or test command may run. */
   test_timeout_seconds: number
@@ -203,6 +214,8 @@ export interface Block {
   output?: string
   /** A `refused` block: something outside the run refused it. */
   refusal?: 'usage_limit' | 'sign_in' | 'billing' | 'api_error' | 'no_result'
+  /** A refused sign-in under a Claude account: the account's name. */
+  account?: string
   message?: string
   api_status?: number | null
   window?: 'five_hour' | 'seven_day' | null

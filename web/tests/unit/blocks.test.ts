@@ -301,7 +301,7 @@ describe('blockText for a refused block', () => {
     },
     {
       name: 'a refused Claude account',
-      block: { ...refused({ refusal: 'sign_in' }), account: 'Work' } as Block,
+      block: { ...refused({ refusal: 'sign_in' }), account: 'Work' },
       has: [
         'The Claude account "Work" was refused during Build.',
         'Settings',

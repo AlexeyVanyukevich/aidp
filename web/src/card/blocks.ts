@@ -29,9 +29,7 @@ const at = (iso: string, format: TimeFormat): string =>
     ...(format.timeZone === undefined ? {} : { timeZone: format.timeZone }),
   }).format(new Date(iso))
 
-/** A refused sign-in under a Claude account: the account's name, which the server keeps on the block. */
-const accountOf = (block: Block): string | undefined =>
-  (block as Block & { account?: string }).account
+const accountOf = (block: Block): string | undefined => block.account
 
 const WINDOWS = { five_hour: 'five-hour', seven_day: 'seven-day' } as const
 

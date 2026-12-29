@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Button, Field, Input, Notice } from '@zellige/react'
 import { api, ApiError, type RunSettings } from '../api'
+import { useMe } from '../auth/AuthGate'
 import { invalidField } from '../errors'
 
 const SAVE_FAILED = 'The run settings could not be saved. Try again.'
@@ -37,6 +38,7 @@ export function ProjectRuns({
   announce: (text: string) => void
 }) {
   const client = useQueryClient()
+  const hosted = useMe()?.mode === 'hosted'
   const heading = useId()
   const [limit, setLimit] = useState(String(saved.run_limit))
   const [image, setImage] = useState(saved.run_image ?? '')
@@ -58,9 +60,9 @@ export function ProjectRuns({
     <section aria-labelledby={heading}>
       <h2 id={heading}>Runs</h2>
       <p>
-        Above 1, each new run is isolated in a Linux container. That needs Docker with Linux
-        containers and BOARD_CLAUDE_TOKEN on the runner&apos;s machine, and the project&apos;s setup
-        and test commands run on Linux.
+        {hosted
+          ? "Above 1, each new run is isolated in a Linux container. That needs Docker with Linux containers and BOARD_CLAUDE_TOKEN on the runner's machine, and the project's setup and test commands run on Linux."
+          : "Above 1, each new run is isolated in a Linux container. That needs Docker with Linux containers on the runner's machine and a Claude account chosen under How Claude signs in, and the project's setup and test commands run on Linux."}
       </p>
       <Notice tone="danger" className="announce" ref={alert} tabIndex={-1}>
         {save.isError ? runSettingsProblem(save.error, save.variables) : ''}

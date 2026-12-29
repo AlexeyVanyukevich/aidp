@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Checkbox, Field, Input, Notice, Select } from '@zellige/react'
-import { api } from '../api'
+import { api, ApiError } from '../api'
 import { useMe } from '../auth/AuthGate'
-import { invalidField } from '../errors'
+import { invalidField, invalidReason } from '../errors'
 import { Loaded } from '../Loaded'
 import { usePage } from '../page'
-import type { BoardSettings as Stored } from '../types'
+import type { BoardSettings as Stored, ClaudeAccount } from '../types'
 
 const SAVE_FAILED = 'Settings: they could not be saved. Try again.'
 const NONE = ''
@@ -72,15 +72,18 @@ export function BoardSettings() {
           hosted ? (
             <HostedValues settings={stored} />
           ) : (
-            <Loaded query={projects} failure="The settings could not be loaded.">
-              {(list) => (
-                <Form
-                  stored={stored}
-                  keys={list.map((project) => project.key)}
-                  announce={setStatus}
-                />
-              )}
-            </Loaded>
+            <>
+              <Loaded query={projects} failure="The settings could not be loaded.">
+                {(list) => (
+                  <Form
+                    stored={stored}
+                    keys={list.map((project) => project.key)}
+                    announce={setStatus}
+                  />
+                )}
+              </Loaded>
+              <ClaudeAccounts announce={setStatus} />
+            </>
           )
         }
       </Loaded>
@@ -181,5 +184,222 @@ function Form({
         </Button>
       </form>
     </>
+  )
+}
+
+const NO_KEY = 'No token can be saved: SECRETS_KEY is not set. ./run dev makes one.'
+const ENTER_TOKEN = 'Enter a token.'
+
+/** The projects a refusal names, as the keys joined for a sentence. */
+const keysOf = (error: unknown): string => {
+  const projects = error instanceof ApiError ? error.details?.projects : undefined
+  return Array.isArray(projects) ? projects.join(', ') : ''
+}
+
+/** Why an account call was refused, as the alert's words; `name` is the account's. */
+export function accountProblem(error: unknown, name: string): string {
+  const reason = invalidReason(error)?.reason
+  if (reason === 'no_secrets_key') return NO_KEY
+  if (reason === 'in_use')
+    return `${name} is used by ${keysOf(error)}. Choose another sign-in for them first.`
+  if (invalidField(error) === 'token') return ENTER_TOKEN
+  return 'The Claude accounts could not be changed. Try again.'
+}
+
+const savedOn = (iso: string) =>
+  new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+
+/**
+ * The Claude accounts of a local board: each holds a token from `claude setup-token`, shown
+ * never. A refusal is an alert that takes focus; what worked is said in the page's status region.
+ */
+function ClaudeAccounts({ announce }: { announce: (text: string) => void }) {
+  const client = useQueryClient()
+  const heading = useId()
+  const title = useRef<HTMLHeadingElement>(null)
+  const alert = useRef<HTMLDivElement>(null)
+  const nameField = useRef<HTMLInputElement>(null)
+  const accounts = useQuery({ queryKey: ['claude-accounts'], queryFn: api.claudeAccounts })
+  const [problem, setProblem] = useState('')
+  const [name, setName] = useState('')
+  const [token, setToken] = useState('')
+  const [nameError, setNameError] = useState<string>()
+  const refresh = async () => {
+    await client.invalidateQueries({ queryKey: ['claude-accounts'] })
+    await client.invalidateQueries({ queryKey: ['projects'] })
+  }
+  const refuse = (text: string) => {
+    setProblem(text)
+    queueMicrotask(() => alert.current?.focus())
+  }
+  const clear = () => {
+    setProblem('')
+    setNameError(undefined)
+    announce('')
+  }
+  const add = useMutation({
+    mutationFn: () => api.addClaudeAccount(name.trim(), token.trim()),
+    onMutate: clear,
+    onSuccess: async (account) => {
+      setName('')
+      setToken('')
+      await refresh()
+      announce(`Account ${account.name} added.`)
+    },
+    onError: (error) => {
+      if (invalidField(error) === 'name' && invalidReason(error)?.reason === 'taken') {
+        setNameError(`An account named ${name.trim()} exists. Choose another name.`)
+        nameField.current?.focus()
+      } else if (invalidField(error) === 'name') {
+        setNameError('Enter a name of 1 to 60 characters.')
+        nameField.current?.focus()
+      } else refuse(accountProblem(error, name.trim()))
+    },
+  })
+  return (
+    <section aria-labelledby={heading}>
+      <h2 id={heading} ref={title} tabIndex={-1}>
+        Claude accounts
+      </h2>
+      <Notice tone="danger" className="announce" ref={alert} tabIndex={-1}>
+        {problem}
+      </Notice>
+      <Loaded query={accounts} failure="The Claude accounts could not be loaded.">
+        {(list) =>
+          list.length === 0 ? (
+            <p>
+              No account yet. Make a token with <code>claude setup-token</code>, then add it here.
+              It is stored encrypted and is never shown again.
+            </p>
+          ) : (
+            <ul className="accounts">
+              {list.map((account) => (
+                <AccountRow
+                  key={account.id}
+                  account={account}
+                  announce={announce}
+                  clear={clear}
+                  refuse={refuse}
+                  refresh={refresh}
+                  removed={() => title.current?.focus()}
+                />
+              ))}
+            </ul>
+          )
+        }
+      </Loaded>
+      <form
+        className="register"
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (name.trim() === '') {
+            clear()
+            setNameError('Enter a name of 1 to 60 characters.')
+            nameField.current?.focus()
+          } else if (token.trim() === '') {
+            clear()
+            refuse(ENTER_TOKEN)
+          } else add.mutate()
+        }}
+      >
+        <Field label="Account name" error={nameError}>
+          <Input
+            ref={nameField}
+            autoComplete="off"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </Field>
+        <Field label="Token" hint="A token lasts one year and needs a paid Claude plan.">
+          <Input
+            type="password"
+            autoComplete="off"
+            value={token}
+            onChange={(e) => setToken(e.target.value)}
+          />
+        </Field>
+        <Button type="submit" variant="primary" busy={add.isPending}>
+          Add account
+        </Button>
+      </form>
+    </section>
+  )
+}
+
+function AccountRow({
+  account,
+  announce,
+  clear,
+  refuse,
+  refresh,
+  removed,
+}: {
+  account: ClaudeAccount
+  announce: (text: string) => void
+  clear: () => void
+  refuse: (text: string) => void
+  refresh: () => Promise<void>
+  removed: () => void
+}) {
+  const [token, setToken] = useState('')
+  const replace = useMutation({
+    mutationFn: () => api.replaceClaudeToken(account.id, token.trim()),
+    onMutate: clear,
+    onSuccess: async () => {
+      setToken('')
+      await refresh()
+      announce(`Token of ${account.name} replaced.`)
+    },
+    onError: (error) => refuse(accountProblem(error, account.name)),
+  })
+  const remove = useMutation({
+    mutationFn: () => api.removeClaudeAccount(account.id),
+    onMutate: clear,
+    onSuccess: async () => {
+      await refresh()
+      announce(`Account ${account.name} removed.`)
+      removed()
+    },
+    onError: (error) => refuse(accountProblem(error, account.name)),
+  })
+  return (
+    <li>
+      <span className="account-name">{account.name}</span>
+      <span className="meta">
+        {`Token saved ${savedOn(account.token_saved_at)}.`}
+        {account.projects.length > 0 ? ` Used by ${account.projects.join(', ')}.` : ''}
+      </span>
+      <Field label={`New token for ${account.name}`}>
+        <Input
+          type="password"
+          autoComplete="off"
+          value={token}
+          onChange={(e) => setToken(e.target.value)}
+        />
+      </Field>
+      <div className="actions">
+        <Button
+          type="button"
+          busy={replace.isPending}
+          onClick={() => {
+            if (token.trim() === '') {
+              clear()
+              refuse(ENTER_TOKEN)
+            } else replace.mutate()
+          }}
+        >
+          {`Replace token for ${account.name}`}
+        </Button>
+        <Button
+          type="button"
+          variant="danger"
+          busy={remove.isPending}
+          onClick={() => remove.mutate()}
+        >
+          {`Remove ${account.name}`}
+        </Button>
+      </div>
+    </li>
   )
 }

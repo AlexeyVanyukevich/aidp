@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Field, Input, Notice, Radio, RadioGroup } from '@zellige/react'
+import { Button, Field, Input, Notice, Radio, RadioGroup, Select } from '@zellige/react'
 import { api, ApiError } from '../api'
 import { useAnnouncer } from '../announce'
 import { useMe } from '../auth/AuthGate'
@@ -14,7 +14,7 @@ import { Loaded } from '../Loaded'
 import { usePage } from '../page'
 import { ProjectRuns } from './ProjectRuns'
 import { testCommandsKey } from '../stream'
-import type { BatchSuggest, Member, TestCommand } from '../types'
+import type { BatchSuggest, Member, ProjectWithLinks, TestCommand } from '../types'
 
 const NAME_PROBLEM = 'Use 1 to 40 characters that no other test command of this project uses.'
 const COMMAND_PROBLEM = 'Enter a command of up to 500 characters that runs in that repository.'
@@ -74,12 +74,134 @@ export function Settings() {
         {(list) => {
           const project = list.find((entry) => entry.key === key)
           return project === undefined ? null : (
+            <ClaudeSignIn key={key} project={project} announce={setStatus} />
+          )
+        }}
+      </Loaded>
+      <Loaded query={projects} failure="This project could not be loaded.">
+        {(list) => {
+          const project = list.find((entry) => entry.key === key)
+          return project === undefined ? null : (
             <ProjectRuns key={key} projectKey={key} saved={project} announce={setStatus} />
           )
         }}
       </Loaded>
       <Hosted projectKey={key} />
     </main>
+  )
+}
+
+const UNSET = 'unset'
+const MACHINE = 'machine'
+const ACCOUNT = 'account:'
+
+/** Why a sign-in choice was not saved, naming the field. */
+export function signInProblem(error: unknown): string {
+  if (invalidField(error) === 'claude_account_id')
+    return 'How Claude signs in: that account no longer exists. Choose another and save again.'
+  return 'How Claude signs in: it could not be saved. Try again.'
+}
+
+/**
+ * How the project's Claude Code processes sign in: an account of the board or this machine's
+ * login. Shown on a local board only. A save that works says so in the status region and leaves
+ * focus on the button; one that fails says so in an alert, which takes focus.
+ */
+export function ClaudeSignIn({
+  project,
+  announce,
+}: {
+  project: ProjectWithLinks
+  announce: (text: string) => void
+}) {
+  const hosted = useMe()?.mode === 'hosted'
+  const client = useQueryClient()
+  const heading = useId()
+  const accounts = useQuery({
+    queryKey: ['claude-accounts'],
+    queryFn: api.claudeAccounts,
+    enabled: !hosted,
+  })
+  const saved =
+    project.claude_signin === 'account' && project.claude_account !== null
+      ? `${ACCOUNT}${project.claude_account.id}`
+      : (project.claude_signin ?? UNSET)
+  const [choice, setChoice] = useState(saved)
+  const alert = useRef<HTMLDivElement>(null)
+  const save = useMutation({
+    mutationFn: () =>
+      choice === MACHINE
+        ? api.setClaudeSignIn(project.key, { claude_signin: 'machine' })
+        : api.setClaudeSignIn(project.key, {
+            claude_signin: 'account',
+            claude_account_id: choice.slice(ACCOUNT.length),
+          }),
+    onMutate: () => announce(''),
+    onSuccess: async () => {
+      announce('Claude sign-in saved.')
+      await client.invalidateQueries({ queryKey: ['projects'] })
+    },
+  })
+  useEffect(() => {
+    if (save.isError) alert.current?.focus()
+  }, [save.isError])
+  if (hosted) return null
+  const list = accounts.data ?? []
+  const named = list.find((account) => `${ACCOUNT}${account.id}` === choice)
+  const hint =
+    choice === UNSET
+      ? "An account's token lasts one year. Accounts are made on the board's Settings page."
+      : choice === MACHINE
+        ? "Uses whatever the runner's machine is signed in to. An isolated run cannot use it."
+        : named === undefined
+          ? undefined
+          : `Every Claude Code process of this project signs in with ${named.name}'s token. The machine's own login is not touched.`
+  const isolated = project.run_limit > 1 && choice === MACHINE
+  return (
+    <section aria-labelledby={heading}>
+      <h2 id={heading}>How Claude signs in</h2>
+      {project.claude_signin === null && (
+        <p className="note">Runs of this project block until you choose how Claude signs in.</p>
+      )}
+      {isolated && (
+        <p className="note">
+          An isolated run needs a Claude account. This project&apos;s Runs at once is{' '}
+          {project.run_limit}, so its runs block until you choose one.
+        </p>
+      )}
+      <Notice tone="danger" className="announce" ref={alert} tabIndex={-1}>
+        {save.isError ? signInProblem(save.error) : ''}
+      </Notice>
+      <form
+        className="register"
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (choice !== UNSET) save.mutate()
+        }}
+      >
+        <Field label="How Claude signs in" hint={hint}>
+          <Select value={choice} onChange={(e) => setChoice(e.target.value)}>
+            {project.claude_signin === null && <option value={UNSET}>Not chosen</option>}
+            <option value={MACHINE}>This machine&apos;s Claude login</option>
+            {list.map((account) => (
+              <option key={account.id} value={`${ACCOUNT}${account.id}`}>
+                {`Account: ${account.name}`}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Button type="submit" variant="primary" busy={save.isPending}>
+          Save sign-in
+        </Button>
+      </form>
+      {list.length === 0 && accounts.isSuccess && (
+        <p className="note">
+          With no account yet, make one on the{' '}
+          <Link to="/settings">board&apos;s Settings page</Link>.
+        </p>
+      )}
+    </section>
   )
 }
 

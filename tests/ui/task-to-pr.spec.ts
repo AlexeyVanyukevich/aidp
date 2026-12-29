@@ -41,6 +41,10 @@ test('a task goes from the board to a pull request, with its steps and costs on 
     { data: { command: 'test -f src/retry.ts' } },
   )
   expect(patched.ok()).toBe(true)
+  // A new project has chosen no sign-in: this one runs on the machine's login.
+  expect(
+    (await request.patch(appUrl('/api/projects/PAY'), { data: { claude_signin: 'machine' } })).ok(),
+  ).toBe(true)
   await expectAccessible(page)
 
   await page.getByRole('link', { name: 'PAY Payments' }).click()

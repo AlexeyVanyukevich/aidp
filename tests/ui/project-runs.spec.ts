@@ -34,10 +34,11 @@ test('the run settings are set by keyboard, persist, and a refused name is named
   for (const said of [
     'Above 1, each new run is isolated in a Linux container',
     'Docker with Linux containers',
-    'BOARD_CLAUDE_TOKEN',
+    'a Claude account chosen under How Claude signs in',
     'setup and test commands run on Linux',
   ])
     await expect(section).toContainText(said)
+  await expect(section).not.toContainText('BOARD_CLAUDE_TOKEN')
   await expectAccessible(page)
 
   await tabTo(page, limit)

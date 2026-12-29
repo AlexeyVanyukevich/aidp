@@ -12,7 +12,7 @@ const signIn: Block = {
   command: 'Claude sign-in',
   output: 'Claude sign-in is not chosen for PAY. Choose how, then Resume.',
 }
-const refused = {
+const refused: Block = {
   cause: 'refused',
   stage: 'build',
   refusal: 'sign_in',
@@ -21,7 +21,7 @@ const refused = {
   api_status: null,
   window: null,
   resets_at: null,
-} as Block
+}
 const other: Block = {
   cause: 'step_failed',
   stage: 'tests',
