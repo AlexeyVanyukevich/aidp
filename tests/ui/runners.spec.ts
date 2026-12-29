@@ -171,3 +171,39 @@ test('a local board offers no Runners page', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1, name: 'Projects' })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Runners' })).toHaveCount(0)
 })
+
+test('a runner’s untested-Claude switch is saved by keyboard, and a failed save puts it back', async ({
+  page,
+  hostedServer,
+}) => {
+  void hostedServer
+  const keeper = runnerAccounts.aidp!
+  await signInByKeyboard(page, keeper)
+  await press(page, page.getByRole('link', { name: 'Runners' }))
+  await addRunner(page, 'switchy')
+  await press(page, button(page, 'Done'))
+  const box = page.getByRole('checkbox', {
+    name: 'Allow an untested Claude Code on switchy',
+  })
+  await page.route('**/api/runners/*', (route) =>
+    route.request().method() === 'PATCH' ? route.abort() : route.continue(),
+  )
+  await tabTo(page, box)
+  await page.keyboard.press('Space')
+  const alert = page
+    .getByRole('alert')
+    .filter({ hasText: 'switchy: the change could not be saved' })
+  await expect(alert).toBeFocused()
+  await expect(box).not.toBeChecked()
+  await page.unroute('**/api/runners/*')
+  await page.reload()
+  await expect(box).not.toBeChecked()
+  await expectAccessible(page)
+
+  await tabTo(page, box)
+  await page.keyboard.press('Space')
+  await expect(announced(page, 'Allow an untested Claude Code on switchy: on.')).toBeVisible()
+  await expectAccessible(page)
+  await page.reload()
+  await expect(box).toBeChecked()
+})

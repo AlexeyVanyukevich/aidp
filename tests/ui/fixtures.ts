@@ -243,7 +243,7 @@ export interface RunnerAccount {
 }
 
 export const runnerAccounts: Partial<
-  Record<'keeper' | 'waiter' | 'boss' | 'leaver', RunnerAccount>
+  Record<'keeper' | 'waiter' | 'boss' | 'leaver' | 'aidp', RunnerAccount>
 > = {}
 
 async function startHosted(cleanup: Cleanup): Promise<void> {
@@ -284,6 +284,8 @@ async function startHosted(cleanup: Cleanup): Promise<void> {
     waiter: { ...(await addUser('waiter@example.com')), key: 'WAITX' },
     boss: { ...(await addUser('boss@example.com')), key: 'MEMX' },
     leaver: { ...(await addUser('leaver@example.com')), key: 'MEMX' },
+    // The member of the board's own project (`AIDP`, the default) in the Settings journeys.
+    aidp: { ...(await addUser('aidp@example.com')), key: 'AIDP' },
   }
   const key = 'HOSTX'
   const ownerKey = 'INVX'

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from './fixtures'
 import type { APIRequestContext } from '@playwright/test'
-import { appUrl, expectAccessible } from './helpers'
+import { appUrl, expectAccessible, tabTo } from './helpers'
 
 /** A project of its own, so no other journey sees the commands this one adds. */
 async function project(request: APIRequestContext): Promise<string> {
@@ -204,4 +204,37 @@ test('batch suggestions are saved only by the button, and a failed save takes fo
   await expect(alert).toBeVisible()
   await expect(alert).toBeFocused()
   expect(await stored()).toBe('one')
+})
+
+test('the command timeout is saved by keyboard, and a refusal is an alert', async ({
+  page,
+  request,
+}) => {
+  const key = await project(request)
+  await page.goto(appUrl(`/p/${key}/settings`))
+  const field = page.getByRole('spinbutton', { name: 'Timeout (seconds)' })
+  await expect(field).toHaveValue('1800')
+  const save = page.getByRole('button', { name: 'Save timeout', exact: true })
+  await tabTo(page, field)
+  await page.keyboard.press('ControlOrMeta+A')
+  await page.keyboard.type('3600')
+  await tabTo(page, save)
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('status').filter({ hasText: 'Command timeout saved.' })).toBeVisible()
+  await expect(save).toBeFocused()
+  await expectAccessible(page)
+  await page.reload()
+  await expect(field).toHaveValue('3600')
+
+  await tabTo(page, field)
+  await page.keyboard.press('ControlOrMeta+A')
+  await page.keyboard.type('0')
+  await tabTo(page, save)
+  await page.keyboard.press('Enter')
+  const alert = page.getByRole('alert').filter({ hasText: 'is not a number of seconds' })
+  await expect(alert).toHaveText(
+    '0 is not a number of seconds. Enter a whole number from 1 to 86400.',
+  )
+  await expect(alert).toBeFocused()
+  await expectAccessible(page)
 })
