@@ -22,6 +22,7 @@ export function Runners() {
   const [added, setAdded] = useState<{ name: string; key: string }>()
   const [removing, setRemoving] = useState<RunnerView>()
   const list = useRef<HTMLUListElement>(null)
+  const alert = useRef<HTMLDivElement>(null)
   const removed = useRef(false)
   const [afterDone, setAfterDone] = useState(false)
   const reread = () => client.invalidateQueries({ queryKey: KEY })
@@ -45,6 +46,17 @@ export function Runners() {
     await api.updateRunner(runner.id, input)
     await reread()
   }
+  const allow = useMutation({
+    mutationFn: ({ runner, on }: { runner: RunnerView; on: boolean }) =>
+      api.setRunnerAllowUntested(runner.id, on),
+    onMutate: () => announce(''),
+    onSuccess: async (_saved, { runner, on }) => {
+      await reread()
+      announce(`Allow an untested Claude Code on ${runner.name}: ${on ? 'on' : 'off'}.`)
+    },
+    // The checkbox shows the stored value, so it is back as it was.
+    onError: () => alert.current?.focus(),
+  })
   const remove = useMutation({
     mutationFn: (runner: RunnerView) => api.removeRunner(runner.id),
     onSuccess: async (_none, runner) => {
@@ -61,7 +73,13 @@ export function Runners() {
         Runners
       </h1>
       <Notice className="announce">{message}</Notice>
+      <Notice tone="danger" className="announce" ref={alert} tabIndex={-1}>
+        {allow.isError
+          ? `${allow.variables.runner.name}: the change could not be saved. The switch is back to ${allow.variables.runner.allow_untested ? 'on' : 'off'}.`
+          : ''}
+      </Notice>
       <RunnerList
+        onAllow={(runner, on) => allow.mutate({ runner, on })}
         runners={runners.data}
         failed={runners.isError}
         projects={choices}

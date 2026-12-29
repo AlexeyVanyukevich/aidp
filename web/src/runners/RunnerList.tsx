@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type Ref } from 'react'
-import { Badge, Button, Loading, Notice } from '@zellige/react'
+import { Badge, Button, Checkbox, Loading, Notice } from '@zellige/react'
 import type { RunnerInput, RunnerView } from '../types'
 import { RunnerForm, type ProjectChoice } from './RunnerForm'
 
@@ -25,10 +25,12 @@ interface Actions {
   projects: ProjectChoice[]
   onSave: (runner: RunnerView, input: RunnerInput) => Promise<unknown>
   onRemove: (runner: RunnerView) => void
+  /** Saves the runner's untested-Claude switch; the row shows the switch only when it is given. */
+  onAllow?: (runner: RunnerView, allow: boolean) => void
 }
 
 /** One runner, as a line or as its edit form; focus returns to Edit when the form closes. */
-function Row({ runner, projects, onSave, onRemove }: Actions & { runner: RunnerView }) {
+function Row({ runner, projects, onSave, onRemove, onAllow }: Actions & { runner: RunnerView }) {
   const [editing, setEditing] = useState(false)
   const edit = useRef<HTMLButtonElement>(null)
   const closed = useRef(false)
@@ -70,6 +72,14 @@ function Row({ runner, projects, onSave, onRemove }: Actions & { runner: RunnerV
       <Button type="button" onClick={() => onRemove(runner)}>
         {`Remove ${runner.name}`}
       </Button>
+      {onAllow === undefined ? null : (
+        <Checkbox
+          checked={runner.allow_untested ?? false}
+          onChange={(checked) => onAllow(runner, checked)}
+        >
+          {`Allow an untested Claude Code on ${runner.name}`}
+        </Checkbox>
+      )}
     </li>
   )
 }
