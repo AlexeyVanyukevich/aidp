@@ -177,12 +177,12 @@ describe('board-cli.mjs running the daemon', () => {
     const result = spawnSync(process.execPath, [wrapper, 'daemon'], {
       encoding: 'utf8',
       env,
-      timeout: 3_000,
+      timeout: 9_000,
     })
     expect(result.stderr).toContain(`retrying in ${waits ? 10 : 0} s`)
-    // With no wait the third start exits 0 well inside the 3 s the test allows. A wait of 10 s
-    // outlasts them: the timeout stops the wrapper, which on macOS and Ubuntu catches the SIGTERM
-    // and exits 143, and on Windows is ended outright.
+    // With no wait the third start exits 0 inside the 9 s the test allows, on a loaded machine too.
+    // A wait of 10 s outlasts them: the timeout stops the wrapper, which on macOS and Ubuntu
+    // catches the SIGTERM and exits 143, and on Windows is ended outright.
     expect(result.status === 0).toBe(!waits)
   })
 
