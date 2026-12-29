@@ -147,6 +147,22 @@ describe('the runner key', () => {
 })
 
 describe('POST /api/runner/claim', () => {
+  it('AC9: carries the project’s command timeout, 1800 s until it is changed', async () => {
+    const { projectId, runId } = await seedQueuedRun(getTestDb())
+    expect((await claim()).json().work.run.project.test_timeout_seconds).toBe(1800)
+    await getTestDb()
+      .updateTable('projects')
+      .set({ test_timeout_seconds: 7200 })
+      .where('id', '=', projectId)
+      .execute()
+    await getTestDb()
+      .updateTable('runs')
+      .set({ status: 'queued', pending: 'resume', queued_at: now, resume_message: 'go' })
+      .where('id', '=', runId)
+      .execute()
+    expect((await claim()).json().work.run.project.test_timeout_seconds).toBe(7200)
+  })
+
   it('answers no work when nothing is queued', async () => {
     expect((await claim()).json()).toEqual({ work: null })
   })

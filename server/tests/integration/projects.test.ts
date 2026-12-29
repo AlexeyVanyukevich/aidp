@@ -229,6 +229,22 @@ describe('PATCH /api/projects/:key', () => {
     expect(commands.json()).toMatchObject([{ command: 'npm test' }])
   })
 
+  it.each([
+    { name: 'seconds in range', value: 7200, status: 200 },
+    { name: 'the least', value: 1, status: 200 },
+    { name: 'the most', value: 86400, status: 200 },
+    { name: 'zero', value: 0, status: 400 },
+    { name: 'one over', value: 86401, status: 400 },
+    { name: 'a fraction', value: 1.5, status: 400 },
+  ])('AC9: test_timeout_seconds as $name answers $status', async ({ value, status }) => {
+    await register()
+    const response = await patch({ test_timeout_seconds: value })
+    expect(response.statusCode).toBe(status)
+    const shown = (await app.inject({ method: 'GET', url: '/api/projects' })).json()[0]
+    expect(shown.test_timeout_seconds).toBe(status === 200 ? value : 1800)
+    if (status === 400) expect(response.json().error).toBe('validation_error')
+  })
+
   it('still clears the setup command', async () => {
     await register()
     expect((await patch({ setup_command: null })).statusCode).toBe(200)

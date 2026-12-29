@@ -334,7 +334,7 @@ export interface Block {
   api_status?: number | null
   window?: (typeof REFUSAL_WINDOWS)[number] | null
   resets_at?: string | null
-  /** When the board resumes the run by itself; set only while RESUME_AT_RESET is on. */
+  /** When the board resumes the run by itself; set only while the board's resume setting is on. */
   resumes_at?: string
 }
 

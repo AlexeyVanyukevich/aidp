@@ -18,6 +18,7 @@ export interface RunnerRow {
   id: string
   name: string
   all_projects: boolean
+  allow_untested: boolean
   last_seen_at: Date | null
 }
 
@@ -29,7 +30,7 @@ export async function runnerRows(
 ): Promise<RunnerRow[]> {
   return db
     .selectFrom('runners')
-    .select(['id', 'name', 'all_projects', 'last_seen_at'])
+    .select(['id', 'name', 'all_projects', 'allow_untested', 'last_seen_at'])
     .where('owner_id', '=', ownerId)
     .where('removed_at', 'is', null)
     .$if(id !== undefined, (query) => query.where('id', '=', id!))

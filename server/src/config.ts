@@ -23,11 +23,6 @@ export interface Config {
   claimWaitMs: number
   /** How often the sweeper looks for lost runners and unanswered questions. */
   sweepMs: number
-  /**
-   * Resume a run blocked by a usage limit once the limit has reset. Absent means off; set by
-   * RESUME_AT_RESET.
-   */
-  resumeAtReset?: boolean
   /** The `gh` the server starts, as `GH_BIN` gives it (the runner reads the same variable). */
   ghBin: string
   /** GitHub's REST API (`GITHUB_API_URL`, which the runner reads too). */
@@ -219,7 +214,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     prPollMs: positiveInt(env, 'PR_POLL_MS', 180_000),
     claimWaitMs: positiveInt(env, 'CLAIM_WAIT_MS', 30_000),
     sweepMs: positiveInt(env, 'SWEEP_MS', 60_000),
-    resumeAtReset: optionalBoolean(env, 'RESUME_AT_RESET'),
     ghBin: env.GH_BIN?.trim() || 'gh',
     githubApiUrl: env.GITHUB_API_URL?.trim() || DEFAULT_GITHUB_API_URL,
     ...(key === undefined ? {} : { secretsKey: key }),

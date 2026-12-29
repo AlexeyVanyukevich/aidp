@@ -15,6 +15,8 @@ export interface ProjectView {
   batch_suggest: BatchSuggest
   /** How many of its spec and delivery runs go at once. */
   run_limit: number
+  /** Seconds the project's setup command and each test command may run. */
+  test_timeout_seconds: number
   /** The image isolated runs use; null for the board's default. */
   run_image: string | null
   /** The names of the variables an isolated run's containers get. */
@@ -22,7 +24,9 @@ export interface ProjectView {
 }
 
 /** What a project's run settings can be changed to. */
-export type RunSettings = Partial<Pick<ProjectView, 'run_limit' | 'run_image' | 'container_env'>>
+export type RunSettings = Partial<
+  Pick<ProjectView, 'run_limit' | 'run_image' | 'container_env' | 'test_timeout_seconds'>
+>
 
 export interface TestCommandView {
   id: string
@@ -59,6 +63,7 @@ const COLUMNS = [
   'projects.setup_command',
   'projects.batch_suggest',
   'projects.run_limit',
+  'projects.test_timeout_seconds',
   'projects.run_image',
   'projects.container_env',
 ] as const

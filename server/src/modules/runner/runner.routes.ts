@@ -9,6 +9,7 @@ import { MockupLane } from '../mockups/mockup.service.js'
 import { isHosted } from '../auth/access.js'
 import { authenticateRunner, type RunnerIdentity } from '../runners/key-auth.js'
 import { requireHeldHelp, requireHeldRun, requireReadableRun } from '../runners/eligibility.js'
+import { isMemberOfKey, readBoardSettings } from '../settings/settings.repository.js'
 import { recordSighting } from '../runners/sightings.js'
 import { CONNECTED_MS, publishHolderSighted } from '../runners/waiting.js'
 import { RunRepository } from '../runs/run.repository.js'
@@ -49,13 +50,7 @@ declare module 'fastify' {
 
 export function registerRunner(instance: FastifyInstance): void {
   const app = instance.withTypeProvider<TypeBoxTypeProvider>()
-  const service = new RunnerService(
-    app.db,
-    app.bus,
-    app.clock,
-    app.config.machineId,
-    app.config.resumeAtReset === true,
-  )
+  const service = new RunnerService(app.db, app.bus, app.clock, app.config.machineId)
   const helps = new HelpService(app.db, app.bus, app.clock, app.config.machineId)
   const ideas = new IdeaLane(app.db, app.bus, app.clock, app.config.machineId)
   const mockups = new MockupLane(app.db, app.bus, app.clock, app.config.machineId)
@@ -113,6 +108,35 @@ export function registerRunner(instance: FastifyInstance): void {
     if (request.runContext === null) throw new UnauthorizedError()
     return request.runContext
   }
+
+  /**
+   * The board-wide values a runner uses for a piece of work. On a hosted board the untested-Claude
+   * switch is the calling runner's own, and the board's own project key is told only to a runner
+   * whose owner belongs to that project.
+   */
+  app.get('/api/runner/settings', { preValidation: runnerKey }, async (request) => {
+    const stored = await readBoardSettings(app.db)
+    const runner = request.runner
+    if (runner === null) {
+      return {
+        context_ceiling_tokens: stored.context_ceiling_tokens,
+        board_project_key: stored.board_project_key,
+        allow_untested: stored.claude_allow_untested,
+      }
+    }
+    const own = await app.db
+      .selectFrom('runners')
+      .select('allow_untested')
+      .where('id', '=', runner.id)
+      .executeTakeFirst()
+    const key = stored.board_project_key
+    const member = key !== null && (await isMemberOfKey(app.db, runner.ownerId, key))
+    return {
+      context_ceiling_tokens: stored.context_ceiling_tokens,
+      board_project_key: member ? key : null,
+      allow_untested: own?.allow_untested === true,
+    }
+  })
 
   app.post(
     '/api/runner/claim',

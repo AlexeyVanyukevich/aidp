@@ -50,10 +50,10 @@ export class Sweeper {
     private readonly intervalMs: number,
     private readonly log: { warn(obj: object, msg: string): void },
     /**
-     * `resumeAtReset`: off, the sweeper resumes no run, whatever its stored block holds. `authMode`
-     * left out is a local board: only a local board records sightings.
+     * `authMode` left out is a local board: only a local board records sightings. Whether it
+     * resumes a blocked run is the board's stored setting, read at each tick.
      */
-    private readonly options: { resumeAtReset?: boolean; authMode?: Config['authMode'] } = {},
+    private readonly options: { authMode?: Config['authMode'] } = {},
   ) {}
 
   async tick(): Promise<SweepDecision> {
@@ -91,7 +91,11 @@ export class Sweeper {
     for (const runId of decision.lost) await this.lose(runId, now)
     for (const helpId of decision.lostHelps) await this.loseHelp(helpId, now)
     for (const approvalId of decision.expired) await this.expire(approvalId, now)
-    if (this.options.resumeAtReset === true) await this.resumeAtReset(now)
+    const settings = await this.db
+      .selectFrom('board_settings')
+      .select('resume_at_reset')
+      .executeTakeFirst()
+    if (settings?.resume_at_reset === true) await this.resumeAtReset(now)
     return decision
   }
 

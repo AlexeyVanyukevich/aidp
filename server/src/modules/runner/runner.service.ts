@@ -94,6 +94,8 @@ export interface RunWork {
      */
     test_command: string
     setup_command: string | null
+    /** Seconds the setup command and the test command may each run. */
+    test_timeout_seconds: number
   }
   /** The projects this one links to, ordered by key: the runner makes read-only checkouts. */
   links: {
@@ -193,8 +195,6 @@ export class RunnerService {
     private readonly clock: () => Date,
     /** The machine the server answers for: a claim names its paths. */
     private readonly machineId: string,
-    /** RESUME_AT_RESET: a usage-limit block also says when the board resumes the run. */
-    private readonly resumeAtReset = false,
   ) {}
 
   /**
@@ -202,8 +202,15 @@ export class RunnerService {
    * still ahead — a run refused again with a reset already past would otherwise be resumed on
    * every tick.
    */
-  private withResumeTime(block: Block): Block {
-    if (!this.resumeAtReset || block.cause !== 'refused' || block.resets_at == null) return block
+  private async withResumeTime(trx: Kysely<Database>, block: Block): Promise<Block> {
+    // The board's setting is read now, so a change applies to the next block without a restart.
+    if (block.cause !== 'refused' || block.resets_at == null) return block
+    const settings = await trx
+      .selectFrom('board_settings')
+      .select('resume_at_reset')
+      .executeTakeFirst()
+    if (settings?.resume_at_reset !== true) return block
+    if (block.cause !== 'refused' || block.resets_at == null) return block
     const resets = Date.parse(block.resets_at)
     if (resets <= this.clock().getTime()) return block
     return { ...block, resumes_at: new Date(resets + RESUME_AFTER_RESET_MS).toISOString() }
@@ -583,6 +590,7 @@ export class RunnerService {
         'projects.github_repo',
         'projects.base_branch',
         'projects.setup_command',
+        'projects.test_timeout_seconds',
         'specs.id as spec_id',
         'specs.body_md',
         'specs.criteria',
@@ -695,6 +703,7 @@ export class RunnerService {
         ...own(row.key),
         github_repo: row.github_repo,
         base_branch: row.base_branch,
+        test_timeout_seconds: row.test_timeout_seconds,
         ...(stated === null
           ? {
               test_command: row.run_test_command ?? (await chosenCommand(trx, row.task_id)),
@@ -1181,7 +1190,10 @@ export class RunnerService {
         if (context.helpId != null || taskId === null) return
         await trx
           .updateTable('runs')
-          .set({ status: 'blocked', block: JSON.stringify(this.withResumeTime(effect.block)) })
+          .set({
+            status: 'blocked',
+            block: JSON.stringify(await this.withResumeTime(trx, effect.block)),
+          })
           .where('id', '=', context.runId)
           .execute()
         await trx

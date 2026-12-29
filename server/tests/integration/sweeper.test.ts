@@ -36,7 +36,13 @@ afterAll(async () => {
 
 const db = () => getTestDb()
 const sweeper = () => new Sweeper(db(), () => now, MIN, quiet)
-const resuming = () => new Sweeper(db(), () => now, MIN, quiet, { resumeAtReset: true })
+/** The board's stored setting, which the sweeper and the claim read each time. */
+const setResume = (value: boolean) =>
+  db().updateTable('board_settings').set({ resume_at_reset: value }).execute()
+const resuming = async () => {
+  await setResume(true)
+  return new Sweeper(db(), () => now, MIN, quiet)
+}
 const state = async (taskId: string) =>
   (
     await db()
@@ -202,15 +208,13 @@ describe('resuming a refused run at its limit’s reset (AIDP-14, R5)', () => {
     plan_artifact_id: null,
     failing_report_id: null,
   }
-  let on: FastifyInstance
-  let off: FastifyInstance
+  // One app instance: the setting is read from the database, so a change needs no new instance.
+  let app2: FastifyInstance
   beforeAll(async () => {
-    on = await buildTestApp({ config: { resumeAtReset: true }, clock: () => now })
-    off = await buildTestApp({ config: { resumeAtReset: false }, clock: () => now })
+    app2 = await buildTestApp({ clock: () => now })
   })
   afterAll(async () => {
-    await on.close()
-    await off.close()
+    await app2.close()
   })
 
   const event = (runId: string, type: string, payload: Record<string, unknown>) => ({
@@ -230,7 +234,9 @@ describe('resuming a refused run at its limit’s reset (AIDP-14, R5)', () => {
   })
 
   /** A run refused by a usage limit that resets `resetsInMs` from now, as the runner reports it. */
-  async function refused(where: FastifyInstance, resetsInMs: number) {
+  async function refused(resume: boolean, resetsInMs: number) {
+    await setResume(resume)
+    const where = app2
     const seeded = await seedQueuedRun(db())
     await where.inject({
       method: 'POST',
@@ -271,12 +277,12 @@ describe('resuming a refused run at its limit’s reset (AIDP-14, R5)', () => {
   }
 
   it('AC8: stores resumes_at 60 s after the reset, and resumes at that time as Resume does', async () => {
-    const { runId, taskId, resetsAt } = await refused(on, 30 * MIN)
+    const { runId, taskId, resetsAt } = await refused(true, 30 * MIN)
     expect(await run(runId)).toMatchObject({
       status: 'blocked',
       block: { cause: 'refused', resumes_at: new Date(resetsAt.getTime() + 60_000).toISOString() },
     })
-    const sweep = resuming()
+    const sweep = await resuming()
     await sweep.tick() // arms
     now = new Date(resetsAt.getTime() + 59_000)
     await sweep.tick()
@@ -295,7 +301,7 @@ describe('resuming a refused run at its limit’s reset (AIDP-14, R5)', () => {
   })
 
   it('AC8: stores no resumes_at and resumes nothing with the setting off', async () => {
-    const { runId, resetsAt } = await refused(off, 30 * MIN)
+    const { runId, resetsAt } = await refused(false, 30 * MIN)
     expect((await run(runId)).block).not.toHaveProperty('resumes_at')
     const sweep = sweeper()
     await sweep.tick()
@@ -304,10 +310,29 @@ describe('resuming a refused run at its limit’s reset (AIDP-14, R5)', () => {
     expect((await run(runId)).status).toBe('blocked')
   })
 
+  it('AC5: follows a change of the stored setting on one app instance, with no restart', async () => {
+    const off = await refused(false, 30 * MIN)
+    expect((await run(off.runId)).block).not.toHaveProperty('resumes_at')
+    // The same instance, the setting now on, another run blocked.
+    await resetDb()
+    const on = await refused(true, 30 * MIN)
+    expect((await run(on.runId)).block).toMatchObject({
+      resumes_at: new Date(on.resetsAt.getTime() + 60_000).toISOString(),
+    })
+    const sweep = new Sweeper(db(), () => now, MIN, quiet)
+    await sweep.tick() // arms
+    now = new Date(on.resetsAt.getTime() + 59_000)
+    await sweep.tick()
+    now = new Date(on.resetsAt.getTime() + 60_000)
+    await sweep.tick()
+    expect((await run(on.runId)).status).toBe('queued')
+  })
+
   it('resumes nothing once the setting is off, even a block stored while it was on', async () => {
-    const { runId, resetsAt } = await refused(on, 30 * MIN)
+    const { runId, resetsAt } = await refused(true, 30 * MIN)
     expect((await run(runId)).block).toHaveProperty('resumes_at')
-    const sweep = new Sweeper(db(), () => now, MIN, quiet, { resumeAtReset: false })
+    await setResume(false)
+    const sweep = new Sweeper(db(), () => now, MIN, quiet)
     await sweep.tick()
     now = new Date(resetsAt.getTime() + 5 * MIN)
     await sweep.tick() // re-arms after the gap
@@ -317,17 +342,11 @@ describe('resuming a refused run at its limit’s reset (AIDP-14, R5)', () => {
   })
 
   it('leaves a due run be, without a warning, when its card is not in Blocked', async () => {
-    const { runId, taskId, resetsAt } = await refused(on, 30 * MIN)
+    const { runId, taskId, resetsAt } = await refused(true, 30 * MIN)
     // The owner moved the card on before the runner's block arrived.
     await db().updateTable('tasks').set({ state: 'failed' }).where('id', '=', taskId).execute()
     const warnings: string[] = []
-    const sweep = new Sweeper(
-      db(),
-      () => now,
-      MIN,
-      { warn: (_obj, msg) => warnings.push(msg) },
-      { resumeAtReset: true },
-    )
+    const sweep = new Sweeper(db(), () => now, MIN, { warn: (_obj, msg) => warnings.push(msg) })
     await sweep.tick()
     now = new Date(resetsAt.getTime() + 5 * MIN)
     await sweep.tick() // re-arms after the gap
@@ -341,15 +360,15 @@ describe('resuming a refused run at its limit’s reset (AIDP-14, R5)', () => {
   })
 
   it('stores no resumes_at for a reset that is not ahead of the clock', async () => {
-    const { runId } = await refused(on, -MIN)
+    const { runId } = await refused(true, -MIN)
     expect((await run(runId)).block).not.toHaveProperty('resumes_at')
   })
 
   it('AC8: a run cancelled before the tick is left as cancelled', async () => {
-    const { runId, taskId, resetsAt } = await refused(on, 30 * MIN)
-    const sweep = resuming()
+    const { runId, taskId, resetsAt } = await refused(true, 30 * MIN)
+    const sweep = await resuming()
     await sweep.tick()
-    const cancelled = await on.inject({
+    const cancelled = await app2.inject({
       method: 'POST',
       url: `/api/tasks/${taskId}/actions/cancel`,
     })

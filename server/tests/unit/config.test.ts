@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { homedir, hostname } from 'node:os'
 import { boardHome } from '@board/platform'
 import { describe, expect, it } from 'vitest'
@@ -20,7 +21,6 @@ describe('loadConfig', () => {
       prPollMs: 180_000,
       claimWaitMs: 30_000,
       sweepMs: 60_000,
-      resumeAtReset: false,
       trustProxy: false,
       ghBin: 'gh',
       githubApiUrl: 'https://api.github.com',
@@ -74,14 +74,35 @@ describe('loadConfig', () => {
     expect(loadConfig(env).cloneBase).toBe(expected)
   })
 
-  it.each([
-    ['unset', undefined, false],
-    ['true', 'true', true],
-    ['false', 'false', false],
-  ])('AC7: RESUME_AT_RESET %s', (_name, value, expected) => {
-    const env = value === undefined ? BASE : { ...BASE, RESUME_AT_RESET: value }
-    expect(loadConfig(env).resumeAtReset).toBe(expected)
+  it('AC5: no longer reads RESUME_AT_RESET: the board stores that setting', () => {
+    const config = loadConfig({ ...BASE, RESUME_AT_RESET: 'true' })
+    expect('resumeAtReset' in config).toBe(false)
+    expect(loadConfig({ ...BASE, RESUME_AT_RESET: 'yes' })).toEqual(loadConfig(BASE))
   })
+
+  // The generated form `./run dev` writes: base64 of 32 random bytes.
+  it('AC19: accepts a SECRETS_KEY made as ./run dev makes it', () => {
+    const key = randomBytes(32)
+    expect(loadConfig({ ...BASE, SECRETS_KEY: key.toString('base64') }).secretsKey).toEqual(key)
+  })
+
+  it.each([
+    { name: 'SWEEP_MS', field: 'sweepMs', value: '5000', expected: 5_000, fallback: 60_000 },
+    { name: 'PR_POLL_MS', field: 'prPollMs', value: '7000', expected: 7_000, fallback: 180_000 },
+    {
+      name: 'CLAIM_WAIT_MS',
+      field: 'claimWaitMs',
+      value: '9000',
+      expected: 9_000,
+      fallback: 30_000,
+    },
+  ] as const)(
+    'AC22: $name is read, with its default',
+    ({ name, field, value, expected, fallback }) => {
+      expect(loadConfig({ ...BASE, [name]: value })[field]).toBe(expected)
+      expect(loadConfig(BASE)[field]).toBe(fallback)
+    },
+  )
 
   it.each([
     ['unset', undefined, 'local'],
@@ -119,7 +140,6 @@ describe('loadConfig', () => {
     ['a port that is not a number', { ...BASE, PORT: 'abc' }, /PORT must be/],
     ['a port of zero', { ...BASE, PORT: '0' }, /PORT must be/],
     ['a sweep interval of zero', { ...BASE, SWEEP_MS: '0' }, /SWEEP_MS must be/],
-    ['RESUME_AT_RESET set to yes', { ...BASE, RESUME_AT_RESET: 'yes' }, /RESUME_AT_RESET must be/],
     ['an empty host list', { ...BASE, ALLOWED_HOSTS: ' , ' }, /ALLOWED_HOSTS/],
   ])('refuses %s', (_name, env, message) => {
     expect(() => loadConfig(env)).toThrow(message)

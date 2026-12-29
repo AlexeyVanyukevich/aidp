@@ -97,6 +97,32 @@ describe('registering a runner (AC3)', () => {
     expect(all.json()).toMatchObject({ name: 'tower', projects: 'all' })
   })
 
+  it('AC14: carries allow_untested, which only its owner changes', async () => {
+    const w = await world()
+    const added = await call(w.cookieA, 'POST', '/api/runners', {
+      name: 'laptop',
+      projects: ['PAY'],
+      allow_untested: true,
+    })
+    const id = added.json().runner.id as string
+    const shown = async () =>
+      ((await call(w.cookieA, 'GET', '/api/runners')).json() as { allow_untested: boolean }[])[0]
+        ?.allow_untested
+    expect(await shown()).toBe(true)
+    const off = await call(w.cookieA, 'PATCH', `/api/runners/${id}`, { allow_untested: false })
+    expect(off.json().allow_untested).toBe(false)
+    expect(await shown()).toBe(false)
+    const other = await call(w.cookieB, 'PATCH', `/api/runners/${id}`, { allow_untested: true })
+    expect(other.statusCode).toBe(404)
+    expect(await shown()).toBe(false)
+  })
+
+  it('makes a runner that does not allow an untested Claude Code by default', async () => {
+    const w = await world()
+    const added = await call(w.cookieA, 'POST', '/api/runners', { name: 'laptop', projects: 'all' })
+    expect(added.json().runner.allow_untested).toBe(false)
+  })
+
   it.each(['PATCH', 'DELETE'] as const)(
     'answers %s of another user’s runner 404',
     async (method) => {

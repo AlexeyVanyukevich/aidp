@@ -23,6 +23,7 @@ export const UpdateProjectBody = Type.Object(
     setup_command: Type.Optional(SetupCommand),
     batch_suggest: Type.Optional(Type.Union(BATCH_SUGGESTS.map((value) => Type.Literal(value)))),
     run_limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 10 })),
+    test_timeout_seconds: Type.Optional(Type.Integer({ minimum: 1, maximum: 86400 })),
     // Null: the board's default image. No space, and no leading dash a docker command would take
     // as a flag.
     run_image: Type.Optional(

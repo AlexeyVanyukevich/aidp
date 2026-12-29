@@ -31,7 +31,6 @@ app.addHook('onClose', async () => poller.stop())
 app.pullResults.start(config.prPollMs)
 app.addHook('onClose', async () => app.pullResults.stop())
 const sweeper = new Sweeper(db, () => new Date(), config.sweepMs, app.log, {
-  resumeAtReset: config.resumeAtReset === true,
   authMode: config.authMode,
 })
 sweeper.start()
