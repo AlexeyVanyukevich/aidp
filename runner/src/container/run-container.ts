@@ -20,8 +20,14 @@ export interface RunContainerOptions {
   linked: () => readonly { key: string; path: string }[]
   isolation: Isolation
   boardUrl: string
-  /** The runner's environment: the Claude token and the listed names' values are read from it. */
+  /** The runner's environment: the listed names' values are read from it. */
   env: NodeJS.ProcessEnv
+  /**
+   * A registered runner on a hosted board: its own Claude token, which is the container's Claude
+   * Code credential, and what to say when it is blank. Absent on a local board, where each
+   * Claude process is given its account's token instead.
+   */
+  hostedClaude?: { token: string; blankMessage: string }
   /** Who git says commits in the project's repository are by. */
   identity: () => Promise<{ name: string; email: string }>
   /** The runner's user and group, taken by the container's user; absent where mounts need none. */
@@ -53,11 +59,12 @@ export function claudeEnv(
   env: NodeJS.ProcessEnv,
   names: readonly string[],
   vars: Record<string, string>,
+  token: string,
 ): Record<string, string> {
   return {
     ...listed(env, names),
     ...vars,
-    CLAUDE_CODE_OAUTH_TOKEN: env.BOARD_CLAUDE_TOKEN ?? '',
+    CLAUDE_CODE_OAUTH_TOKEN: token,
   }
 }
 
@@ -113,8 +120,10 @@ export class RunContainer {
     rmSync(join(this.o.runDir, SETUP_OWED), { force: true })
   }
 
-  claudeEnv(vars: Record<string, string>): Record<string, string> {
-    return claudeEnv(this.o.env, this.o.isolation.container_env, vars)
+  /** With an account's token, that is the Claude credential; else the hosted runner's own. */
+  claudeEnv(vars: Record<string, string>, accountToken?: string): Record<string, string> {
+    const token = accountToken ?? this.o.hostedClaude?.token ?? ''
+    return claudeEnv(this.o.env, this.o.isolation.container_env, vars, token)
   }
 
   commandEnv(extra: Record<string, string> = {}): Record<string, string> {
@@ -145,10 +154,8 @@ export class RunContainer {
             : engine.stderr.trim()
         }. Start it, then Resume.`,
       )
-    if (!this.o.env.BOARD_CLAUDE_TOKEN?.trim())
-      throw new IsolationError(
-        "BOARD_CLAUDE_TOKEN is not set in the runner's environment: make one with `claude setup-token`, set it, restart the runner, then Resume.",
-      )
+    if (this.o.hostedClaude !== undefined && !this.o.hostedClaude.token.trim())
+      throw new IsolationError(this.o.hostedClaude.blankMessage)
     const missing = this.o.isolation.container_env.filter((name) => !this.o.env[name])
     if (missing.length > 0)
       throw new IsolationError(

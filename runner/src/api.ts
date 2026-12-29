@@ -1,3 +1,4 @@
+import type { SignInAnswer } from './claude-env.js'
 import type {
   Claimed,
   HelpWork,
@@ -110,6 +111,11 @@ export class BoardApi {
   /** The board-wide values a piece of work is carried with. */
   settings(): Promise<BoardSettingsAnswer> {
     return this.call('GET', '/api/runner/settings', this.runnerKey)
+  }
+
+  /** How a project's Claude Code processes sign in; the answer holds a token, kept by no one. */
+  claudeSignIn(project: string): Promise<SignInAnswer> {
+    return this.call('POST', '/api/runner/claude-sign-in', this.runnerKey, { project })
   }
 
   /** The runs to stop, and the runs the board paused (spec §6, §8). */

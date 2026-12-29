@@ -7,6 +7,7 @@ import type { PhaseName, SessionTotals } from '../contract.js'
 import { runnerCode } from '../fingerprint.js'
 import { newEvent, type EventSink } from '../sink.js'
 import type { RunContainer } from '../container/run-container.js'
+import type { SignIn } from '../claude-env.js'
 import { classifyRefusal, type Refusal } from '../refusal.js'
 import { PHASES } from './agents.js'
 import { CODE_MOVED_MARKER } from './run-dir.js'
@@ -52,6 +53,9 @@ export interface PhaseDeps {
   ceilingExec?: Exec
   /** An isolated run's container. */
   box?: RunContainer
+  /** The run's project key, and how its processes sign in. */
+  project?: string | null
+  signIn?: SignIn
 }
 
 /**
@@ -137,6 +141,7 @@ async function step(
         budgetUsd: input.budgetUsd,
         baseline: record.baseline,
         token,
+        project: deps.project ?? null,
       },
       {
         sink: deps.sink,
@@ -150,6 +155,7 @@ async function step(
         ...(deps.contextCeiling === undefined ? {} : { contextCeiling: deps.contextCeiling }),
         ...(deps.ceilingExec === undefined ? {} : { ceilingExec: deps.ceilingExec }),
         ...(deps.box === undefined ? {} : { box: deps.box }),
+        ...(deps.signIn === undefined ? {} : { signIn: deps.signIn }),
         ...(deps.timing ?? DEFAULT_TIMING),
       },
     )
@@ -186,7 +192,16 @@ async function step(
     // (`error_during_execution`, 0 turns); only a process the runner did not stop is one.
     sessionGone: !result.interrupted && normalizer.sessionGone,
     ...(codeMoved ? { codeMoved } : {}),
-    ...(refusal === null ? {} : { refusal }),
+    ...(refusal === null
+      ? {}
+      : {
+          refusal:
+            refusal.kind === 'sign_in' &&
+            result.account !== undefined &&
+            result.account !== 'machine'
+              ? { ...refusal, account: result.account }
+              : refusal,
+        }),
     ...(result.stopped === 'ceiling' && result.ceiling !== null ? { ceiling: result.ceiling } : {}),
   }
 }
