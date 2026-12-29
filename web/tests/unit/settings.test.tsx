@@ -6,9 +6,12 @@ import {
   BatchSuggestions,
   batchSuggestSaved,
   BATCH_SUGGEST_FAILED,
+  timeoutProblem,
 } from '../../src/routes/Settings'
 import { InvitationForm, inviteLink } from '../../src/auth/InvitationForm'
 import { MembersList } from '../../src/auth/MembersList'
+import { ApiError } from '../../src/api'
+import { boardSettingsProblem, HostedValues } from '../../src/routes/BoardSettings'
 
 // The kit's published build cannot load in Node here.
 vi.mock('@zellige/react', () => ({
@@ -155,5 +158,53 @@ describe('the members hint (AC11)', () => {
     expect(html).not.toContain('They need an account')
     expect(html).toContain('no account, create an invitation link')
     expect(html).toContain('invitation form')
+  })
+})
+
+const refused = (field: string) =>
+  new ApiError(400, 'validation_error', 'bad', { field }) as unknown as Error
+
+describe('the settings problems', () => {
+  const cases: { name: string; got: string; want: string }[] = [
+    {
+      name: 'a refused ceiling',
+      got: boardSettingsProblem(refused('context_ceiling_tokens'), '0'),
+      want: 'Context ceiling: 0 is not a number of tokens. Enter a whole number above 0.',
+    },
+    {
+      name: 'a refused project',
+      got: boardSettingsProblem(refused('board_project_key'), '1'),
+      want: "The board's own project: choose None or a project of this board.",
+    },
+    {
+      name: 'a refused timeout',
+      got: timeoutProblem(refused('test_timeout_seconds'), '0'),
+      want: '0 is not a number of seconds. Enter a whole number from 1 to 86400.',
+    },
+  ]
+  it.each(cases)('words $name', ({ got, want }) => {
+    expect(got).toBe(want)
+  })
+})
+
+describe('the hosted board’s values', () => {
+  const base = {
+    resume_at_reset: false,
+    context_ceiling_tokens: 150000,
+    claude_allow_untested: false,
+  }
+  const cases = [
+    { name: 'a member', key: 'AIDP', set: true, shown: '<dd>AIDP</dd>' },
+    { name: 'a non-member', key: null, set: true, shown: '<dd>Set</dd>' },
+    { name: 'no project chosen', key: null, set: false, shown: '<dd>None</dd>' },
+  ]
+  it.each(cases)('reads as $shown to $name', ({ key, set, shown }) => {
+    const html = renderToStaticMarkup(
+      <HostedValues settings={{ ...base, board_project_key: key, board_project_set: set }} />,
+    )
+    expect(html).toContain(shown)
+    expect(html).toContain('./run settings:set')
+    expect(html).not.toContain('<input')
+    if (key === null) expect(html).not.toContain('AIDP')
   })
 })
