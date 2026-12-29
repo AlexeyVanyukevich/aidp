@@ -1,5 +1,34 @@
+import { readdirSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { copyName, copyPrefix } from '../copy-names.js'
 import { testDatabaseName, testDatabaseServer, withDatabase } from '../test-database.js'
+
+const INTEGRATION = fileURLToPath(new URL('../integration/', import.meta.url))
+const FILES = readdirSync(INTEGRATION)
+  .filter((file) => file.endsWith('.test.ts'))
+  .map((file) => `${INTEGRATION}${file}`)
+
+const OTHER_RUNS = [`aidp_test_${'1'.repeat(32)}`, `aidp_test_${'2'.repeat(32)}`] as const
+
+describe('copyName', () => {
+  it.each([
+    { name: 'the container’s template', template: 'test', others: OTHER_RUNS },
+    { name: 'one run on a shared server', template: OTHER_RUNS[0], others: [OTHER_RUNS[1]] },
+    { name: 'another run on the same server', template: OTHER_RUNS[1], others: [OTHER_RUNS[0]] },
+  ])('gives every integration file a name of its own: $name', ({ template, others }) => {
+    const names = FILES.map((file) => copyName(template, file))
+    expect(names.length).toBeGreaterThan(50)
+    for (const name of names) {
+      expect(Buffer.byteLength(name)).toBeLessThanOrEqual(48)
+      expect(name.startsWith(copyPrefix(template))).toBe(true)
+    }
+    expect(copyPrefix(template)).toMatch(/^aidp_copy_[0-9a-f]{12}_$/)
+    expect(new Set(names).size).toBe(names.length)
+    const elsewhere = new Set(others.flatMap((other) => FILES.map((f) => copyName(other, f))))
+    expect(names.filter((name) => elsewhere.has(name))).toEqual([])
+  })
+})
 
 const URLS: { name: string; url: string; expected: string }[] = [
   {
