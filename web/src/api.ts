@@ -16,6 +16,7 @@ import type {
   ProjectWithLinks,
   Platform,
   RunView,
+  BoardSettings,
   RunnerInput,
   RunnerView,
   SpecView,
@@ -276,6 +277,13 @@ export const api = {
     request<{ runner: RunnerView; key: string }>('POST', '/api/runners', input),
   updateRunner: (id: string, input: RunnerInput) =>
     request<RunnerView>('PATCH', `/api/runners/${id}`, input),
+  setRunnerAllowUntested: (id: string, allow_untested: boolean) =>
+    request<RunnerView>('PATCH', `/api/runners/${id}`, { allow_untested }),
+  boardSettings: () => request<BoardSettings>('GET', '/api/settings'),
+  saveBoardSettings: (changes: Partial<BoardSettings>) =>
+    request<BoardSettings>('PATCH', '/api/settings', changes),
+  setTestTimeout: (key: string, test_timeout_seconds: number) =>
+    request<ProjectView>('PATCH', `/api/projects/${key}`, { test_timeout_seconds }),
   removeRunner: (id: string) => request<void>('DELETE', `/api/runners/${id}`),
   projects: () => request<ProjectWithLinks[]>('GET', '/api/projects'),
   createProject: (
