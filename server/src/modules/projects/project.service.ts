@@ -398,7 +398,11 @@ export class ProjectService {
         } else {
           await this.checkKeptSwitch(project, keptPath, body.setup_command === undefined)
         }
-        await this.repository.setPath(trx, project.id, keptPath === undefined ? repoPath : null)
+        try {
+          await this.repository.setPath(trx, project.id, keptPath === undefined ? repoPath : null)
+        } catch (error) {
+          throw await this.lostPathRace(error, repoPath)
+        }
         wrote = true
         target = { ...project, repo_path: repoPath, repo_kept: keptPath !== undefined }
       }
