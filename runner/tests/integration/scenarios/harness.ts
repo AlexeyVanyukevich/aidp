@@ -36,7 +36,7 @@ export const setBoardProject = (key: string | null) =>
 
 /** The tables a scenario fills, emptied before each one. */
 const TABLES =
-  'events, phases, artifacts, approval_requests, run_tokens, runs, specs, tasks, projects, prices'
+  'events, phases, artifacts, approval_requests, run_tokens, runs, specs, tasks, projects, claude_accounts, prices'
 
 /**
  * Registers the hooks every scenario file needs: its own database, copied from the migrated
@@ -44,7 +44,12 @@ const TABLES =
  */
 export function useScenarioBoard(
   file: string,
-  options: { authMode?: 'local' | 'hosted'; machineId?: string } = {},
+  options: {
+    authMode?: 'local' | 'hosted'
+    machineId?: string
+    /** Captures the server's log at debug level, for a scenario that greps it. */
+    captureServerLog?: boolean
+  } = {},
 ): void {
   machineId = options.machineId ?? TEST_MACHINE_ID
   let maintenance: Kysely<Database> | undefined
@@ -52,6 +57,7 @@ export function useScenarioBoard(
   let databaseUrl = ''
 
   beforeAll(async () => {
+    if (options.captureServerLog === true) captureStdout()
     useTestGitIdentity()
     github = await fakeGithub()
     const maintenanceUrl = inject('scenarioMaintenanceUrl')
@@ -77,7 +83,7 @@ export function useScenarioBoard(
         authMode: options.authMode ?? 'local',
         machineId,
         runnerKey: RUNNER_KEY,
-        logLevel: 'silent',
+        logLevel: options.captureServerLog === true ? 'debug' : 'silent',
         prPollMs: 180_000,
         claimWaitMs: 0,
         sweepMs: 60_000,
@@ -85,6 +91,7 @@ export function useScenarioBoard(
         home: join(tmpdir(), 'scenario-board-home'),
         cloneBase: 'https://github.com',
         githubApiUrl: github.url,
+        secretsKey: Buffer.alloc(32, 7),
       },
       // Never the machine's own git credential.
       credential: async () => null,
@@ -97,6 +104,7 @@ export function useScenarioBoard(
 
   afterAll(async () => {
     await app?.close()
+    restoreStdout()
     await github?.close()
     await db?.destroy()
     if (maintenance !== undefined) {
@@ -122,6 +130,8 @@ export function useScenarioBoard(
         base_branch: 'main',
         // What the scenarios' commands are given, in place of the old environment variable.
         test_timeout_seconds: 60,
+        // A new project chooses nothing and its runs block: the scenarios run on the machine's login.
+        claude_signin: 'machine',
       })
       .returning('id')
       .executeTakeFirstOrThrow()
@@ -139,6 +149,27 @@ export function useScenarioBoard(
       })
       .execute()
   })
+}
+
+/** What the server wrote to its log while a scenario file captured it. */
+export const serverLog: string[] = []
+let realWrite: typeof process.stdout.write | undefined
+
+function captureStdout(): void {
+  if (realWrite !== undefined) return
+  realWrite = process.stdout.write.bind(process.stdout)
+  process.stdout.write = ((chunk: string | Uint8Array, ...rest: unknown[]) => {
+    serverLog.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'))
+    // Swallowed: a scenario that asks for the log reads it from `serverLog`, not the test output.
+    const done = rest.find((arg) => typeof arg === 'function') as (() => void) | undefined
+    done?.()
+    return true
+  }) as typeof process.stdout.write
+}
+
+function restoreStdout(): void {
+  if (realWrite !== undefined) process.stdout.write = realWrite
+  realWrite = undefined
 }
 
 /** Copies the template; it fails while another connection to the template is still closing. */
@@ -532,3 +563,17 @@ export async function askCheck(taskId: string): Promise<void> {
 }
 
 export const NOT_SAVED_REASON = 'the helper ended without saving a result, even when asked to save'
+
+/** The Claude account a scenario's project signs in with, made through the API. */
+export async function useAccount(
+  name = 'Work',
+  token = 'account-token-work',
+  project = 'PAY',
+): Promise<string> {
+  const account = await api<{ id: string }>('POST', '/api/claude-accounts', { name, token })
+  await api('PATCH', `/api/projects/${project}`, {
+    claude_signin: 'account',
+    claude_account_id: account.id,
+  })
+  return account.id
+}

@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { BoardApi } from '../../../src/api.js'
 import { hashPassword } from '../../../../server/src/shared/password.js'
 import { targetRepository } from '../target-repo.js'
 import {
@@ -198,4 +199,56 @@ describe('removing the runner while its build session is open (AC21)', () => {
     expect(github.sent).toEqual([])
     expect(existsSync(join(f.home, 'worktrees', run!.id))).toBe(true)
   })
+})
+
+describe("a hosted runner's own Claude token (AC12, AC20)", () => {
+  const HOSTED = 'distinct-hosted-token-5d2e'
+
+  it('is sent to the board nowhere, written nowhere, and no ignored line is printed', async () => {
+    const taskId = await draftedTask()
+    const output: string[] = []
+    for (const method of ['log', 'error', 'warn', 'info'] as const)
+      vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+        output.push(args.map(String).join(' '))
+      })
+    const sent: string[] = []
+    const spy: typeof fetch = (input, init) => {
+      sent.push(
+        `${String(input)} ${JSON.stringify(init?.headers ?? {})} ${String(init?.body ?? '')}`,
+      )
+      return fetch(input, init)
+    }
+    const f = fleet(
+      {
+        'spec-writer': [[SAVE]],
+        planner: [[{ tool: 'save_plan', args: PLAN }]],
+        builder: [builds('export const delays = [1, 2, 4]\n')],
+        verifier: [[report('pass')]],
+      },
+      { RUNNER_KEY: runnerKey },
+    )
+    const daemon = () =>
+      f.daemonWith(
+        {},
+        {
+          env: {
+            ...isolatedEnv(),
+            BOARD_GITHUB_TOKEN: 'ghp_of_the_runner',
+            BOARD_CLAUDE_TOKEN: HOSTED,
+          },
+          api: new BoardApi(base, runnerKey, spy),
+        },
+      )
+    expect(await daemon().runOnce()).toBe('drafted')
+    await approveDraft(taskId)
+    expect(await daemon().runOnce()).toBe('review')
+
+    expect(sent.length).toBeGreaterThan(0)
+    expect(sent.join('\n')).not.toContain(HOSTED)
+    expect(JSON.stringify(await db.selectFrom('events').selectAll().execute())).not.toContain(
+      HOSTED,
+    )
+    expect(output.filter((line) => line.includes('BOARD_CLAUDE_TOKEN'))).toEqual([])
+    expect(output.join('\n')).not.toContain(HOSTED)
+  }, 120_000)
 })
