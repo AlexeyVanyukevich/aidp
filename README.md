@@ -38,10 +38,9 @@ engine on WSL 2 (or Hyper-V). Every one of them needs:
 The board and the runner reach GitHub through its REST API. The runner takes `BOARD_GITHUB_TOKEN`
 (a personal or fine-grained token) from `.env` or its environment, else git's credential for
 github.com, else `gh`. The server takes the token saved on the project's Settings page, else, in
-`local` mode, git's credential, else `gh`. Saving a token there needs `SECRETS_KEY` in `.env`, the
-key it is encrypted with; make one with
-
-    node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
+`local` mode, git's credential, else `gh`. Saving a token there needs `SECRETS_KEY`, the key it is encrypted with: `./run dev` makes one in
+`.env` when it has none, and never changes one that is there. A hosted board's operator supplies it
+("A hosted board").
 
 With neither a token nor `gh` the board still drafts specs and builds tasks, and a delivery run
 still pushes its branch, but no pull request is opened: the run stops in Review, you open the pull
@@ -139,8 +138,8 @@ path. Start a cancelled task's run again from its card. In this repository
 followed by the browser journeys, every step run whatever the earlier ones returned, so the project's default test command, `npm test`, covers all
 of them; `./run check` is the check without the journeys, and `./run test` runs the suites
 alone. A run of this project needs Docker running, unless `TEST_DATABASE_URL` is set (CONTRIBUTING, "Checks in CI"), and Chromium installed
-(`npx playwright install chromium`). A project with a slower suite sets `TEST_TIMEOUT_MS` in
-`.env`; the default is 30 minutes. A new
+(`npx playwright install chromium`). A project with a slower suite sets its command timeout on its Settings
+page (Command timeout); the default is 30 minutes. A new
 project starts with the test command `npm test`; its test commands
 are added, changed and chosen on its settings page, linked from its board. Then record the price of each model the phases
 use, from Anthropic's price list, in USD per million tokens — a help that answers a waiting question
@@ -167,17 +166,15 @@ never sets `BOARD_RUNNER_CODE`, so the guard refuses every call.
 Stopping the runner's daemon mid-run — SIGINT or SIGTERM, as Ctrl-C at its terminal sends, a
 Ctrl-Break on Windows, or a file named `runner.stop` written into `BOARD_HOME` (`~/.aidp`) —
 blocks the run it was carrying out rather than failing it: start the runner again and press
-Resume on the card. The timings that govern
-pauses and blocks have defaults, and can be set in `.env`:
+Resume on the card. The board-wide choices (resume after a usage limit, the context ceiling, the board's own project,
+an untested Claude Code) are on the board's Settings page, linked from the header; on a hosted board
+its operator changes them with `./run settings:set <resume-at-reset|context-ceiling-tokens|board-project> <value>`,
+and each runner's untested-Claude switch is on the Runners page. A variable that moved there is
+ignored in `.env`, and the start says so. One more variable has a default and can be set in `.env`:
 
-| Setting             | Default            | What it is                                                                                                         |
-| ------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| `SWEEP_MS`          | 60 000             | How often the server looks for lost runners and old questions                                                      |
-| `PAUSE_GRACE_MS`    | 60 000             | How long a paused `claude` has to end its turn                                                                     |
-| `STOP_GRACE_MS`     | 10 000             | How long an interrupted `claude` has before its tree is ended                                                      |
-| `MARKER_POLL_MS`    | 500                | How often the runner looks for the paused marker                                                                   |
-| `BOARD_PROJECT_KEY` | AIDP               | The board's own project; a run on any other keeps the board out of its repository                                  |
-| `GIT_CLONE_BASE`    | https://github.com | Where a clone the board keeps is made from, as `<base>/<owner>/<name>.git`; the server and the runner both read it |
+| Setting          | Default            | What it is                                                                                                         |
+| ---------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| `GIT_CLONE_BASE` | https://github.com | Where a clone the board keeps is made from, as `<base>/<owner>/<name>.git`; the server and the runner both read it |
 
     ./run check          # types, lint, formatting, every suite, each run whatever the earlier ones returned (needs Docker, unless TEST_DATABASE_URL is set)
     ./run check:all      # check, then, whatever it returned, the browser journeys with one retry (needs Chromium too); a failure ends with a Failed steps block
@@ -236,7 +233,7 @@ server's shell as `price:set` records prices, or from a project's owner, who inv
    project. Opening the link is limited to 10 failed attempts per address in 15 minutes.
 
 A hosted board reaches GitHub only with the token each project's owner saves on its Settings page,
-never with the server machine's git credential or `gh` login, so set `SECRETS_KEY` (above).
+never with the server machine's git credential or `gh` login, so supply `SECRETS_KEY` (above).
 
 The three commands run on the board's local database, like `price:set`:
 

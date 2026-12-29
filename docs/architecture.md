@@ -1049,11 +1049,14 @@ case on Windows and macOS, so `D:\repos\pay`, `d:/repos/pay/` and `/d/repos/pay`
 
 ### Managed projects
 
-The runner setting `BOARD_PROJECT_KEY` (default `AIDP`, trimmed; empty gives the default) is the
-key of the board's own project. A run on any other project is a managed project's: its key differs
+The board setting `board_project_key` (default `AIDP`; none is allowed), changed on the board's
+Settings page or with `./run settings:set board-project`, is the key of the board's own project. The
+runner reads it from `GET /api/runner/settings` before each piece of work; the variable
+`BOARD_PROJECT_KEY` is ignored. A run on any other project is a managed project's: its key differs
 from the setting ignoring case, which `isManagedProject` in `runner/src/managed-project.ts`
-decides for the spec run and every delivery run. The setting is read once at start, so a change
-reaches runs only after the runner restarts.
+decides for the spec run and every delivery run. A change reaches the next piece of work, with no
+restart. On a hosted board the route answers the key to a runner only when its owner is a member of
+that project, and null otherwise.
 
 For a managed project the repository must stay free of the board: no task key, API, project or
 other board fact, no spec or plan file under `docs/superpowers/` (the spec and plan stay on the
@@ -1369,7 +1372,8 @@ run number or spec version.
 
 **The Build context ceiling.** A Build session that has grown long is ended and continued in a
 fresh one, so that every message does not read an ever larger context again. The runner reads
-`CONTEXT_CEILING_TOKENS` (a positive integer, default 150000; the other phases, helps and title
+the board setting `context_ceiling_tokens` (a positive integer, default 150000, on the board's
+Settings page; the variable `CONTEXT_CEILING_TOKENS` is ignored; the other phases, helps and title
 runs are never ended by it). The context of a main-session message is its `input + cache_read +
 cache_write` tokens; a subagent's usage does not count. Once a message's context reaches the
 ceiling, the runner reads HEAD (the reference). A later message ends the process, as a pause does
@@ -1685,7 +1689,7 @@ button. The next claim carries the changed command to the runner.
 In the `prepare`
 stage of every spec run and delivery run but a Start task's (see "Start the project"), once the worktree is checked out, the runner runs it
 with `sh -c` in the worktree (on Windows, `bash -c` with Git for Windows' bash; see "The project's
-shell"), bounded by `TEST_TIMEOUT_MS`, before any phase starts: it is how
+shell"), bounded by the project's `test_timeout_seconds` (Command timeout on its Settings page), before any phase starts: it is how
 the repository's dependencies — and so the `charter` rules `CLAUDE.md` imports — are there when
 the agents' sessions begin. It is reported as a `tool_call` event named `setup_command`, with the
 test command's payload (exit code, timeout, the end of the output). A null command runs nothing.
@@ -1783,8 +1787,9 @@ module-level `let` (one allow-listed), imports `test` from `@playwright/test` in
 `./fixtures`, or names a literal project key in a path with no registration in the test or the
 same-file functions it calls (one allow-listed). A journey may share a project key with other files, so
 it finds its own cards by the title or key its setup made, never by count or position.
-The runner's test timeout, `TEST_TIMEOUT_MS`, defaults to 1,800,000 ms; a project with a slower
-suite sets it in `.env`. On 2026-11-13, on the commit "test(runner): tidy the flaky block
+A project's `test_timeout_seconds` (1 to 86400, default 1800, carried in the claim's `project`
+block) bounds its setup and test commands; a project with a slower suite sets it on its Settings
+page. The variable `TEST_TIMEOUT_MS` is ignored. On 2026-11-13, on the commit "test(runner): tidy the flaky block
 handoff test", `./run check` took 315 s and `./run test:ui` 238 s: 553 s together, below the
 default.
 
@@ -2527,7 +2532,7 @@ encrypted with AES-256-GCM under a fresh nonce, and answers `204`. The key is `S
 bytes in base64) from the server's environment: a set value of another shape stops the start with
 `Invalid configuration: SECRETS_KEY …`; unset, the server starts and saving answers `409 conflict`
 with `details.reason` `no_secrets_key`. A saved token that no longer decrypts is `502 gh_failed`
-naming `SECRETS_KEY`. `DELETE` on the same path clears it and answers `204`. In `hosted` mode both
+naming `SECRETS_KEY`. `./run dev` makes `SECRETS_KEY` in `.env` when it is blank. `DELETE` on the same path clears it and answers `204`. In `hosted` mode both
 are for the project's owner (another member gets `403`). `GET /api/projects` says only
 `has_github_token`; no route returns a token. The project's Settings page has a "GitHub token"
 section: whether one is saved, a password field, Save token and Remove token; a member who is not
@@ -3399,8 +3404,9 @@ a session found gone fails the run when its phase held messages, and starts the 
 otherwise. A title or rephrase run is never blocked: it fails at once, its reason naming the kind,
 the message and any reset time.
 
-`RESUME_AT_RESET` (server `.env`, `true` or `false`, off when unset; anything else is a
-configuration error) makes the board resume a run blocked by a usage limit by itself: the stored
+The board setting `resume_at_reset` (the board's Settings page or `./run settings:set resume-at-reset`,
+off by default, read from the database at each sweeper tick and each block, so a change needs no
+restart; the variable `RESUME_AT_RESET` is ignored) makes the board resume a run blocked by a usage limit by itself: the stored
 block then also holds `resumes_at`, 60 seconds after `resets_at`, and the sweeper resumes the run on
 the first tick at or after it, through the same code as the owner's Resume, provided the run is
 still blocked with that same `resumes_at` and its card can resume; a card the owner has moved on
@@ -3461,16 +3467,18 @@ restart. A binary removed after start is not caught here: it is found at spawn a
 as `step_failed`, as above.
 
 **The tested series.** `TESTED_CLAUDE_SERIES` (`runner/src/claude-version.ts`) is `2.1`: a version
-whose major and minor numbers are greater (2.2.0, 2.10.0, 3.0.0) is untested, and the start check
-refuses it in one line that names the version, the series and `CLAUDE_ALLOW_UNTESTED`, not
-`claude update`. `CLAUDE_ALLOW_UNTESTED=true` lets the daemon start on it and prints one
-`board-cli: ` line on stdout, before `claiming from`, saying so; it is `false` by default, and any
-other value is a configuration error. A version below the minimum is refused with the setting on.
-The series is raised only after the board has run on the new one. A binary changed after the
+whose major and minor numbers are greater (2.2.0, 2.10.0, 3.0.0) is untested. The daemon starts on
+it and prints one `board-cli: ` line on stdout, before `claiming from`, naming the version, the
+series and saying that runs on it are refused unless allowed in Settings. A version below the
+minimum, an unparseable one or a failed `--version` still stop the start. Whether runs go on an
+untested version is `allow_untested`, read with the other settings before each piece of work: on a
+local board the board-wide `claude_allow_untested` (the board's Settings page), on a hosted board
+the registered runner's own switch (the Runners page). The variable `CLAUDE_ALLOW_UNTESTED` is
+ignored. The series is raised only after the board has run on the new one. A binary changed after the
 start is caught per process: `runProcess` reads `claude_code_version` from each process's `init`
-line (`StreamNormalizer.version`), and with the setting off a process of an untested version is
-ended with its tree at once, none of its later lines are handled, and a `StartFailure` with
-command `claude version check` is thrown. It takes the paths a `StartFailure` has: a spec or
+line (`StreamNormalizer.version`), and a process of an untested version, when that run's `allow_untested` is
+false, is ended with its tree at once, none of its later lines are handled, and a `StartFailure` with
+command `claude version check` is thrown; its text names the version, the series and where to allow it (Settings, or the runner's switch on the Runners page) and Resume, never a variable or a restart. It takes the paths a `StartFailure` has: a spec or
 delivery run blocks as `step_failed` (Resume continues it once the CLI is fixed), a title or
 rephrase run fails with the output in its reason, and a help or ideas run fails through the
 daemon's handlers. A missing or non-text version does not stop a process.
