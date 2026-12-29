@@ -168,6 +168,15 @@ function hook(event: string, input: object): string {
 
 const print = (line: object) => process.stdout.write(`${JSON.stringify(line)}\n`)
 
+// A scenario sets this to have the process report a Claude Code version in its `init` line.
+if (process.env.FAKE_CLAUDE_INIT_VERSION)
+  print({
+    type: 'system',
+    subtype: 'init',
+    session_id: sessionId,
+    claude_code_version: process.env.FAKE_CLAUDE_INIT_VERSION,
+  })
+
 /** A board tool, called as Claude Code calls one: the guard first, the event hook after. */
 async function boardTool(tool: string, toolArgs: Record<string, unknown>): Promise<string | null> {
   const name = `mcp__board__${tool}`

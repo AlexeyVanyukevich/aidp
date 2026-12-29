@@ -30,6 +30,10 @@ export let target: { remote: string; repo: string }
 /** Every daemon's GitHub; only one with a token reaches it. */
 export let github: FakeGithub
 
+/** The project the board treats as its own, as the board's Settings page sets it. */
+export const setBoardProject = (key: string | null) =>
+  db.updateTable('board_settings').set({ board_project_key: key }).execute()
+
 /** The tables a scenario fills, emptied before each one. */
 const TABLES =
   'events, phases, artifacts, approval_requests, run_tokens, runs, specs, tasks, projects, prices'
@@ -104,6 +108,8 @@ export function useScenarioBoard(
   beforeEach(async () => {
     await sql`truncate table ${sql.raw(TABLES)} restart identity cascade`.execute(db)
     github.reset()
+    // The board's own project is AIDP unless a scenario file says otherwise.
+    await setBoardProject('AIDP')
     target = targetRepository()
     // The setup scenarios write a marker the fake builder's `git add -A` would otherwise commit.
     pushToMain(target.repo, { '.gitignore': 'setup.marker\n' }, 'ignore the setup marker')
@@ -114,6 +120,8 @@ export function useScenarioBoard(
         name: 'Payments',
         github_repo: 'owner/pay',
         base_branch: 'main',
+        // What the scenarios' commands are given, in place of the old environment variable.
+        test_timeout_seconds: 60,
       })
       .returning('id')
       .executeTakeFirstOrThrow()
@@ -269,8 +277,6 @@ export function daemon(
       BOARD_HOME: join(dir, 'home'),
       CLAIM_WAIT_MS: '1',
       HEARTBEAT_MS: '200',
-      TEST_TIMEOUT_MS: '60000',
-      BOARD_PROJECT_KEY: 'PAY',
       GITHUB_API_URL: github.url,
     }),
     { keepAwake: NO_HOLD, ...noCredential(), ...overrides },
@@ -320,7 +326,6 @@ export function fleet(script: object, env: Record<string, string> = {}) {
     BOARD_HOME: join(dir, 'home'),
     CLAIM_WAIT_MS: '1',
     HEARTBEAT_MS: '200',
-    TEST_TIMEOUT_MS: '60000',
     PAUSE_GRACE_MS: '400',
     STOP_GRACE_MS: '400',
     MARKER_POLL_MS: '50',

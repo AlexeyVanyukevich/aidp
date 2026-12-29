@@ -39,11 +39,6 @@ const ROWS: Row[] = [
     expect: new RegExp(`^board-cli: CLAUDE_BIN=${escape(MISSING)}: does not exist; `),
   },
   {
-    name: 'AC5 claude newer than the tested series',
-    env: () => ({ CLAUDE_BIN: NEWER_CLAUDE() }),
-    expect: /^board-cli: CLAUDE_BIN=.*: Claude Code 2\.2\.0 is newer than the tested series 2\.1;/,
-  },
-  {
     name: 'AC5 gh not on PATH',
     env: { GH_BIN: 'no-such-gh-binary' },
     expect: /^board-cli: GH_BIN=no-such-gh-binary: not found on the runner's PATH; /,
@@ -59,16 +54,11 @@ const ROWS: Row[] = [
     env: { RUNNER_KEY: undefined },
     expect: /^board-cli: Invalid configuration: RUNNER_KEY/,
   },
-  {
-    name: 'AC7 zero timeout',
-    env: { TEST_TIMEOUT_MS: '0' },
-    expect: /^board-cli: Invalid configuration: TEST_TIMEOUT_MS/,
-  },
 ]
 
 describe('the start check', () => {
   /** Starts the daemon with `home`, and gives its exit status, or null once it is claiming. */
-  async function starts(home: string, boardUrl: string) {
+  async function starts(home: string, boardUrl: string, extra: Record<string, string> = {}) {
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       RUNNER_KEY: 'k'.repeat(32),
@@ -76,6 +66,7 @@ describe('the start check', () => {
       BOARD_HOME: home,
       GH_BIN: FAKE_GH,
       CLAUDE_BIN: FAKE_CLAUDE,
+      ...extra,
     }
     const windows = process.platform === 'win32'
     const child = spawn(process.execPath, [CLI_PATH, 'daemon'], {
@@ -92,7 +83,9 @@ describe('the start check', () => {
     }
     onTestFinished(end)
     let stderr = ''
+    let stdout = ''
     child.stderr.on('data', (d: Buffer) => (stderr += d.toString()))
+    child.stdout.on('data', (d: Buffer) => (stdout += d.toString()))
     const status = await new Promise<number | null>((done) => {
       child.on('close', (code) => done(code))
       child.stdout.on('data', (d: Buffer) => {
@@ -100,7 +93,11 @@ describe('the start check', () => {
       })
     })
     await end()
-    return { status, lines: stderr.split('\n').filter((l) => l !== '') }
+    return {
+      status,
+      lines: stderr.split('\n').filter((l) => l !== ''),
+      out: stdout.split('\n').filter((l) => l !== ''),
+    }
   }
 
   // AC16. Port 9 answers nothing: a daemon that starts goes on to claim, and is ended.
@@ -154,6 +151,31 @@ describe('the start check', () => {
       }
       expect(status).toBeNull()
       expect(JSON.parse(readFileSync(marker, 'utf8'))).toEqual({ board: row.writes })
+    },
+    30_000,
+  )
+
+  // The settings that moved are the board's now: a variable still set changes nothing at the start.
+  const STARTS: { name: string; env: () => Record<string, string>; line?: RegExp }[] = [
+    {
+      name: 'AC11 a claude newer than the tested series starts, with one line naming Settings',
+      env: () => ({ CLAUDE_BIN: NEWER_CLAUDE() }),
+      line: /^board-cli: Claude Code 2\.2\.0 is newer than the tested series 2\.1;.*Settings/,
+    },
+    {
+      name: 'AC7 a zero TEST_TIMEOUT_MS no longer refuses the start',
+      env: () => ({ TEST_TIMEOUT_MS: '0' }),
+    },
+  ]
+  it.each(STARTS)(
+    '$name',
+    async (row) => {
+      const home = mkdtempSync(join(tmpdir(), 'start-check-home-'))
+      onTestFinished(() => rmSync(home, { recursive: true, force: true }))
+      const { status, lines, out } = await starts(home, 'http://127.0.0.1:9', row.env())
+      expect(status).toBeNull()
+      expect(lines).toEqual([])
+      if (row.line !== undefined) expect(out.filter((l) => row.line!.test(l))).toHaveLength(1)
     },
     30_000,
   )

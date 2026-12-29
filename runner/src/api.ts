@@ -9,6 +9,8 @@ import type {
   Work,
 } from './contract.js'
 
+import type { BoardSettingsAnswer } from './settings.js'
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -103,6 +105,11 @@ export class BoardApi {
         waitMs + CLAIM_MARGIN_MS,
       )
     ).work
+  }
+
+  /** The board-wide values a piece of work is carried with. */
+  settings(): Promise<BoardSettingsAnswer> {
+    return this.call('GET', '/api/runner/settings', this.runnerKey)
   }
 
   /** The runs to stop, and the runs the board paused (spec §6, §8). */

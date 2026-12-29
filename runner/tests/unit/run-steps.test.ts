@@ -30,7 +30,7 @@ import {
   type RunDeps,
 } from '../../src/run-steps.js'
 
-const RUN = { id: 'run-1' } as RunWork
+const RUN = { id: 'run-1', project: { key: 'PAY' } } as RunWork
 const at = (stage: Checkpoint['stage'], session: Checkpoint['session']): Checkpoint => ({
   stage,
   attempt: 1,
@@ -246,7 +246,7 @@ describe('setup bookkeeping', () => {
         }
       },
       setToken: () => undefined,
-      config: { home, testTimeoutMs: 1000 },
+      config: { home },
       shutdown: shutdown.signal,
     } as unknown as RunDeps
     const steps = runSteps({ kind: 'start', run: RUN }, deps, { worktree, runDir, budgetUsd: null })
@@ -483,7 +483,9 @@ describe('a process of an untested Claude Code version in a rephrase run', () =>
     }
     expect(await rephraseDescription(work, h.deps)).toBe('failed')
     expect(h.runEnd()?.payload).toMatchObject({ outcome: 'failed' })
-    expect(String(h.runEnd()?.payload.reason)).toContain('CLAUDE_ALLOW_UNTESTED')
+    const reason = String(h.runEnd()?.payload.reason)
+    for (const text of ['2.2.0', '2.1', 'Settings']) expect(reason).toContain(text)
+    for (const text of ['CLAUDE_ALLOW_UNTESTED', 'restart']) expect(reason).not.toContain(text)
     expect(h.of('error').some((e) => e.payload.blocks === true)).toBe(false)
   })
 })

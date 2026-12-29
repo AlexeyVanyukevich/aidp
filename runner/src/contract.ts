@@ -260,6 +260,8 @@ export interface RunWork {
      */
     test_command: string
     setup_command: string | null
+    /** Seconds the setup and test commands may each run; absent from an older board, meaning 1800. */
+    test_timeout_seconds?: number
   }
   /** The projects this one links to, read-only, ordered by key; absent from an older board. */
   links?: LinkedProject[]

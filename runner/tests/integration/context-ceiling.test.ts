@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { BoardApi } from '../../src/api.js'
-import type { RunnerConfig } from '../../src/config.js'
+import type { WorkConfig } from '../../src/config.js'
 import type { Checkpoint, RunnerEvent, RunWork, Work } from '../../src/contract.js'
 import { realExec, type Exec } from '../../src/exec.js'
 import { Git } from '../../src/git.js'
@@ -179,14 +179,13 @@ function setUp(options: Options = {}) {
     end: endPhase,
   }
   let shutdown = new AbortController()
-  const config: RunnerConfig = {
+  const config: WorkConfig = {
     boardUrl: 'http://127.0.0.1:1',
     runnerKey: 'k',
     runnerId: 'r',
     claudeBin: standIn(options),
     ghBin: 'gh',
     home: tmpdir(),
-    testTimeoutMs: 1000,
     claimWaitMs: 1,
     heartbeatMs: 1000,
     pauseGraceMs: 500,

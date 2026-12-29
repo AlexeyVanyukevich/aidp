@@ -432,7 +432,8 @@ describe('runProcess, the version check', () => {
       expect(failure).toBeInstanceOf(StartFailure)
       const { command, output } = failure as StartFailure
       expect(command).toBe(VERSION_CHECK_COMMAND)
-      for (const text of ['2.2.0', '2.1', 'CLAUDE_ALLOW_UNTESTED']) expect(output).toContain(text)
+      for (const text of ['2.2.0', '2.1', 'Settings']) expect(output).toContain(text)
+      for (const text of ['CLAUDE_ALLOW_UNTESTED', 'restart']) expect(output).not.toContain(text)
       expect(alive(Number(readFileSync(join(runDir, 'pid.txt'), 'utf8')))).toBe(false)
       expect(sent).toEqual([])
       expect(existsSync(pidFile)).toBe(false)

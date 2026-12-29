@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { nodeProgram } from '../../fake/programs.js'
 import {
   useScenarioBoard,
@@ -18,11 +18,14 @@ import {
   isolatedEnv,
   report,
   runs,
+  setBoardProject,
   state,
   target,
 } from './harness.js'
 
 useScenarioBoard(import.meta.filename)
+// These scenarios are run by the daemon() of the board's own project, PAY.
+beforeEach(() => setBoardProject('PAY'))
 
 interface EventJson {
   type: string

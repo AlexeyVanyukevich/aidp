@@ -6,7 +6,8 @@ import type { Checkpoint, PhaseName as AnyPhaseName, RunnerEvent, Stage, Work } 
 
 /** The phases a run itself carries: a help runs beside it. */
 type PhaseName = Exclude<AnyPhaseName, 'help'>
-import type { RunnerConfig } from './config.js'
+import type { WorkConfig } from './config.js'
+import { commandTimeoutMs } from './settings.js'
 import { GitError, type Git } from './git.js'
 import { IsolationError } from './container/engine.js'
 import type { RunContainer } from './container/run-container.js'
@@ -98,7 +99,7 @@ export interface RunDeps {
   runTests?: typeof runTestCommand
   /** An isolated run's container, where its processes and commands run. */
   box?: RunContainer
-  config: RunnerConfig
+  config: WorkConfig
   /** The runner's code fingerprint at its start, and the source of its current one. */
   runnerCode: string
   currentCode?: () => string
@@ -433,7 +434,7 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
     const recorded = readIgnored(io.runDir) !== null
     const before = recorded ? await deps.git.ignoredPaths(io.worktree) : []
     const result = await (deps.runTests ?? runTestCommand)(command, io.worktree, {
-      timeoutMs: deps.config.testTimeoutMs,
+      timeoutMs: commandTimeoutMs(work.run.project),
       ...(deps.shutdown === undefined ? {} : { signal: deps.shutdown }),
       ...(deps.box === undefined ? {} : { box: deps.box }),
     })

@@ -72,7 +72,7 @@ export function isUntestedClaudeVersion(text: string): boolean {
  */
 export async function checkClaudeVersion(
   bin: string,
-  options: { run?: VersionRun; timeoutMs?: number; allowUntested?: boolean } = {},
+  options: { run?: VersionRun; timeoutMs?: number } = {},
 ): Promise<string | undefined> {
   const run = options.run ?? realVersionRun
   const timeoutMs = options.timeoutMs ?? 10_000
@@ -103,12 +103,8 @@ export async function checkClaudeVersion(
   if (!atLeast(found, minimum)) refuse(`Claude Code ${found.join('.')} is too old`)
   if (isUntestedClaudeVersion(answer.stdout)) {
     const version = found.join('.')
-    if (options.allowUntested !== true) {
-      throw new ConfigurationError(
-        `CLAUDE_BIN=${bin}: Claude Code ${version} is newer than the tested series ${TESTED_CLAUDE_SERIES}; install a ${TESTED_CLAUDE_SERIES} version, or set CLAUDE_ALLOW_UNTESTED=true to start anyway`,
-      )
-    }
-    return `Claude Code ${version} is newer than the tested series ${TESTED_CLAUDE_SERIES}; starting because CLAUDE_ALLOW_UNTESTED=true allows it`
+    // The start goes on: each run refuses an untested version unless it is allowed in Settings.
+    return `Claude Code ${version} is newer than the tested series ${TESTED_CLAUDE_SERIES}; runs on it are refused unless allowed in Settings`
   }
   return undefined
 }

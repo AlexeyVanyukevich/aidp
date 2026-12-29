@@ -28,38 +28,17 @@ interface Row {
   answer: Answer
   /** Undefined when the version passes; otherwise text the one-line refusal must hold. */
   refuses?: string
-  /** The refusal is the untested-series one: it names the setting and never says `claude update`. */
-  untested?: boolean
-  allowUntested?: boolean
-  /** What the passing check returns: the allowed-start line's needed text, or none. */
+  /** What the passing check returns: the start line's needed text, or none. */
   line?: string[]
 }
 const ROWS: Row[] = [
   { name: 'the minimum passes', answer: { stdout: '2.1.295 (Claude Code)\n', status: 0 } },
   { name: 'a later version passes', answer: { stdout: '2.1.332 (Claude Code)\n', status: 0 } },
-  {
-    name: 'a later minor is refused',
-    answer: { stdout: '2.2.0 (Claude Code)\n', status: 0 },
-    refuses: '2.2.0',
-    untested: true,
-  },
   { name: 'a later patch of the series passes', answer: { stdout: '2.1.999\n', status: 0 } },
   {
-    name: 'a later minor passes with the setting on and gives a line',
+    name: 'a later minor starts, with one line naming the version, the series and Settings',
     answer: { stdout: '2.2.0 (Claude Code)\n', status: 0 },
-    allowUntested: true,
-    line: ['2.2.0', '2.1', 'CLAUDE_ALLOW_UNTESTED'],
-  },
-  {
-    name: 'a tested version with the setting on gives no line',
-    answer: { stdout: '2.1.332 (Claude Code)\n', status: 0 },
-    allowUntested: true,
-  },
-  {
-    name: 'below the minimum is refused with the setting on',
-    answer: { stdout: '2.1.294 (Claude Code)\n', status: 0 },
-    allowUntested: true,
-    refuses: 'Claude Code 2.1.294',
+    line: ['2.2.0', '2.1', 'Settings'],
   },
   {
     name: 'one below the minimum is refused',
@@ -106,16 +85,18 @@ describe('isUntestedClaudeVersion', () => {
 })
 
 describe('checkClaudeVersion', () => {
-  it.each(ROWS)('AC9: $name', async ({ answer, refuses, untested, allowUntested, line }) => {
+  it.each(ROWS)('AC11: $name', async ({ answer, refuses, line }) => {
     const check = checkClaudeVersion('C:\\tools\\claude.exe', {
       run: stand(answer),
       timeoutMs: 50,
-      allowUntested: allowUntested ?? false,
     })
     if (refuses === undefined) {
       const result = await check
       if (line === undefined) expect(result).toBeUndefined()
-      else for (const part of line) expect(result).toContain(part)
+      else {
+        for (const part of line) expect(result).toContain(part)
+        expect(result).not.toContain('\n')
+      }
       return
     }
     const error = await check.then(
@@ -127,14 +108,9 @@ describe('checkClaudeVersion', () => {
     expect(message).not.toContain('\n')
     expect(message).toContain('CLAUDE_BIN=C:\\tools\\claude.exe: ')
     expect(message).toContain(refuses)
-    if (untested === true) {
-      expect(message).toContain(TESTED_CLAUDE_SERIES)
-      expect(message).toContain('CLAUDE_ALLOW_UNTESTED')
-      expect(message).not.toContain('claude update')
-    } else {
-      expect(message).toContain(MIN_CLAUDE_VERSION)
-      expect(message).toContain('claude update')
-    }
+    expect(message).toContain(MIN_CLAUDE_VERSION)
+    expect(message).toContain('claude update')
+    expect(message).not.toContain('CLAUDE_ALLOW_UNTESTED')
   })
 
   it('asks for --version and nothing else', async () => {
