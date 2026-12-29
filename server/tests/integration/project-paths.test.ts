@@ -3,7 +3,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
-import { buildTestApp, closeTestDb, getTestDb, resetDb, TEST_RUNNER_KEY } from './helpers.js'
+import {
+  buildTestApp,
+  closeTestDb,
+  createRunner,
+  addMember,
+  createUser,
+  getTestDb,
+  resetDb,
+  TEST_RUNNER_KEY,
+} from './helpers.js'
 import { seedProject, seedQueuedRun, seedRunningRun, setProjectPath } from './fixtures.js'
 import { addMockupRun } from './mockups-world.js'
 import type { RepoInspector } from '../../src/modules/projects/repo-inspector.js'
@@ -32,6 +41,7 @@ let root: string
 const homes = { a: '', b: '' }
 let a: FastifyInstance
 let b: FastifyInstance
+let hosted: FastifyInstance
 
 const machineApp = (machineId: string, home: string) =>
   buildTestApp({
@@ -46,11 +56,17 @@ beforeAll(async () => {
   homes.b = join(root, 'home-b')
   a = await machineApp('a', homes.a)
   b = await machineApp('b', homes.b)
+  hosted = await buildTestApp({
+    config: { machineId: 'a', home: homes.a, authMode: 'hosted' },
+    repoInspector: inspector,
+    repoKeeper: keeperIn(homes.a),
+  })
 })
 beforeEach(resetDb)
 afterAll(async () => {
   await a.close()
   await b.close()
+  await hosted.close()
   await closeTestDb()
   rmSync(root, { recursive: true, force: true })
 })
@@ -199,12 +215,14 @@ interface ClaimKind {
   fields: string[]
 }
 
+/** The key a claim carries: the hosted board's runner key, else the shared one. */
+let hostedAuth: { authorization: string } | undefined
 const post = async (app: FastifyInstance, url: string) =>
   (
     await app.inject({
       method: 'POST',
       url,
-      headers: runner,
+      headers: app === hosted && hostedAuth !== undefined ? hostedAuth : runner,
       payload: { runner_id: 'r1', wait_ms: 0 },
     })
   ).json()
@@ -335,6 +353,40 @@ describe('AC9: what each claim says of the paths', () => {
         expect(kind.links(answer).map((link) => pick(link, kind.fields))).toEqual([
           pick(NONE, kind.fields),
         ])
+      }
+    },
+  )
+})
+
+describe('AC12: a hosted board sends no path, whatever rows its machine has', () => {
+  it.each(KINDS.map((kind) => ({ kind })))(
+    '$kind.name claimed on a hosted board',
+    async ({ kind }) => {
+      const user = await createUser('r@x.io')
+      const hostedRunner = await createRunner(user.id)
+      hostedAuth = hostedRunner.auth
+      const pay = await seedOn('PAY', { a: '/w/pay' })
+      const zlc = await seedOn('ZLC', { a: '/w/zlc' })
+      await addMember(pay.id, user.id)
+      await addMember(zlc.id, user.id)
+      await db()
+        .insertInto('project_links')
+        .values({ project_id: pay.id, linked_project_id: zlc.id, note: 'kit' })
+        .execute()
+      await kind.seed(pay.id, zlc.id)
+      await db().updateTable('runs').set({ started_by: user.id }).execute()
+      await db()
+        .updateTable('runs')
+        .set({ runner_id: hostedRunner.id })
+        .where('runner_id', 'is not', null)
+        .execute()
+      const answer = await kind.claim(hosted)
+
+      expect(kind.project(answer).repo_path).toBeNull()
+      if (kind.links !== undefined) {
+        const links = kind.links(answer)
+        expect(links.length).toBeGreaterThan(0)
+        for (const link of links) expect(link.repo_path).toBeNull()
       }
     },
   )
