@@ -8,6 +8,8 @@ import { PostgreSqlContainer } from '@testcontainers/postgresql'
 
 export interface TestDatabase {
   url: string
+  /** A database to make and drop others from, on the same server. */
+  maintenanceUrl: string
   stop: () => Promise<void>
 }
 
@@ -46,9 +48,22 @@ export async function startTestDatabase(
 ): Promise<TestDatabase> {
   const server = testDatabaseServer(env)
   if (server === undefined) {
-    const container = await new PostgreSqlContainer('postgres:16-alpine').start()
+    // A test database is thrown away with its container: nothing is worth waiting for a disk.
+    const container = await new PostgreSqlContainer('postgres:16-alpine')
+      .withCommand([
+        'postgres',
+        '-c',
+        'fsync=off',
+        '-c',
+        'synchronous_commit=off',
+        '-c',
+        'full_page_writes=off',
+      ])
+      .start()
+    const url = container.getConnectionUri()
     return {
-      url: container.getConnectionUri(),
+      url,
+      maintenanceUrl: withDatabase(url, 'postgres'),
       stop: async () => {
         await container.stop()
       },
@@ -62,6 +77,7 @@ export async function startTestDatabase(
   )
   return {
     url: withDatabase(server, name),
+    maintenanceUrl: server,
     stop: () => onServer(server, `drop database if exists ${quoted(name)} with (force)`),
   }
 }
