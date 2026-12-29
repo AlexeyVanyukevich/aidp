@@ -1,10 +1,11 @@
 import type { FastifyInstance } from 'fastify'
 import { Kysely, PostgresDialect } from 'kysely'
 import pg from 'pg'
-import { afterAll, beforeAll, beforeEach, describe, expect, it, inject } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Database } from '../../src/db/schema.js'
 import { performAction } from '../../src/modules/tasks/task.actions.js'
 import { ProposalService } from '../../src/modules/proposals/proposal.service.js'
+import { fileDatabaseUrl } from './file-database.js'
 import { buildTestApp, closeTestDb, getTestDb, resetDb } from './helpers.js'
 import { propose, relatedWorld } from './proposal-world.js'
 
@@ -23,7 +24,7 @@ function logging() {
   const statements: string[] = []
   const db = new Kysely<Database>({
     dialect: new PostgresDialect({
-      pool: new pg.Pool({ connectionString: inject('databaseUrl') }),
+      pool: new pg.Pool({ connectionString: fileDatabaseUrl() }),
     }),
     log: (event) => {
       if (event.level === 'query') statements.push(event.query.sql)

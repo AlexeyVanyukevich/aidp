@@ -3,11 +3,11 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { FastifyInstance } from 'fastify'
 import { sql } from 'kysely'
-import { inject } from 'vitest'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { registerBoardTools } from '../../src/modules/mcp/board-tools.js'
 import { Bus, type BoardMessage } from '../../src/shared/bus.js'
 import type { TaskState } from '../../src/shared/vocabulary.js'
+import { fileDatabaseUrl } from './file-database.js'
 import { seedProject, seedQueuedRun, seedTask } from './fixtures.js'
 import { buildTestApp, closeTestDb, getTestDb, resetDb } from './helpers.js'
 
@@ -265,7 +265,7 @@ describe('reading only', () => {
       }
       return out
     }
-    const bus = new Bus(inject('databaseUrl'))
+    const bus = new Bus(fileDatabaseUrl()!)
     await bus.start()
     const seen: BoardMessage[] = []
     bus.subscribe((m) => seen.push(m))
