@@ -47,6 +47,20 @@ are what catches the two drifting apart. Change both in the same commit.
   an existing one.
 - Only a run that includes a scenario file needs Docker, so one unit file runs without it.
 
+## The server suite's test files run in parallel
+
+- The test files run in parallel, half of the cores at once, at least 1 and at most 8
+  (`server/tests/workers.ts`).
+- Each integration file works on its own copy of one migrated template, which
+  `server/tests/setup-file.ts` makes before the file loads. Take its URL from `getTestDb()`,
+  `testConfig()` or `fileDatabaseUrl()`, never from another file's.
+- No test file connects to the template, which refuses connections.
+- A test file gets its own `BOARD_HOME` from the setup file: a new directory inside the suite's
+  temporary home. It makes its own temporary directories. Never read or write `~/.aidp`.
+- A server or app under test listens on port 0, never on a fixed port.
+- No file is made to run alone. A test that fails only in parallel is fixed in its file: with
+  resources of its own, or a longer limit for that test.
+
 ## Tests that run on every OS
 
 The suites and the journeys are written to pass on Windows, macOS and Ubuntu; the README says how
@@ -105,8 +119,8 @@ runs it.
 To run the checks against a server of your own, set `TEST_DATABASE_URL` in the environment
 (`.env` is not read for the checks) to a URL whose user may create databases, for example
 `postgres://postgres:secret@localhost:5432/postgres`. `./run check`, `test`, `test:ui` and
-`check:all` then need no Docker. A run that is killed leaves its `aidp_test_…` databases
-behind; drop them by hand. Use a server of its own for this, not the board's database server.
+`check:all` then need no Docker. A run that is killed leaves its `aidp_test_…` and
+`aidp_copy_…` databases behind; drop them by hand. Use a server of its own for this, not the board's database server.
 
 ## Reviewing at the board's gates
 
