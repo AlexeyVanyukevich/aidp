@@ -174,7 +174,10 @@ describe('the start check', () => {
       onTestFinished(() => rmSync(home, { recursive: true, force: true }))
       const { status, lines, out } = await starts(home, 'http://127.0.0.1:9', row.env())
       expect(status).toBeNull()
-      expect(lines).toEqual([])
+      // Nothing answers on port 9: a claim can fail, and say so, before the daemon is ended.
+      expect(lines.filter((l) => !/^board-cli: fetch failed; retrying in \d+s$/.test(l))).toEqual(
+        [],
+      )
       if (row.line !== undefined) expect(out.filter((l) => row.line!.test(l))).toHaveLength(1)
     },
     30_000,
