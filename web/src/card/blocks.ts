@@ -29,10 +29,14 @@ const at = (iso: string, format: TimeFormat): string =>
     ...(format.timeZone === undefined ? {} : { timeZone: format.timeZone }),
   }).format(new Date(iso))
 
+/** A refused sign-in under a Claude account: the account's name, which the server keeps on the block. */
+const accountOf = (block: Block): string | undefined =>
+  (block as Block & { account?: string }).account
+
 const WINDOWS = { five_hour: 'five-hour', seven_day: 'seven-day' } as const
 
 /** The words for a block the runner raised because something outside the run refused it. */
-function refusedText(block: Block, format: TimeFormat): string {
+function refusedParagraph(block: Block, format: TimeFormat): string {
   const where = block.stage === null ? 'mid-run' : DURING[block.stage]
   const retried = 'three retries failed'
   let text = ''
@@ -51,7 +55,10 @@ function refusedText(block: Block, format: TimeFormat): string {
       break
     }
     case 'sign_in':
-      text = `Claude Code's sign-in failed ${where}. Sign in again, then Resume.`
+      text =
+        accountOf(block) === undefined
+          ? `Claude Code's sign-in failed ${where}. Sign in again, then Resume.`
+          : `The Claude account "${accountOf(block)}" was refused ${where}. Its token may have expired or been revoked. Replace it on the board's Settings page, or choose another account for the project, then Resume.`
       break
     case 'billing':
       text = `The API key's account refused the run ${where}. Settle its credit or spend limit, then Resume.`
@@ -63,8 +70,32 @@ function refusedText(block: Block, format: TimeFormat): string {
     case undefined:
       text = `The Claude Code process ended without a result ${where}, and ${retried}.`
   }
-  return `${text} Claude Code said: ${block.message ?? ''}`
+  return text
 }
+
+const said = (block: Block): string => `Claude Code said: ${block.message ?? ''}`
+
+const refusedText = (block: Block, format: TimeFormat): string =>
+  `${refusedParagraph(block, format)} ${said(block)}`
+
+/** The command of the start failure a sign-in that cannot be settled makes; its output is the card's text. */
+export const SIGN_IN_COMMAND = 'Claude sign-in'
+
+/** A block's paragraph and, for a refused block, Claude Code's message apart under it (the drawer). */
+export function blockParts(
+  block: Block,
+  format: TimeFormat = {},
+): { paragraph: string; message: string | null } {
+  if (block.cause === 'refused')
+    return { paragraph: refusedParagraph(block, format), message: said(block) }
+  return { paragraph: blockText(block, format), message: null }
+}
+
+/** Whether the drawer offers a block's command output: not for a sign-in block, whose text is it. */
+export const offersOutput = (block: Block): boolean =>
+  block.output !== undefined &&
+  block.output !== '' &&
+  !(block.cause === 'step_failed' && block.command === SIGN_IN_COMMAND)
 
 /** Why a card is blocked, in the words of the slice 2 spec's §8. */
 export function blockText(block: Block, format: TimeFormat = {}): string {
@@ -78,6 +109,8 @@ export function blockText(block: Block, format: TimeFormat = {}): string {
       : `The ${which} command \`${command}\` could not run during the tests: ${block.message ?? ''} Fix this machine, then Resume.`
   }
   if (block.cause === 'runner_lost') return 'The runner stopped sending heartbeats.'
+  if (block.cause === 'step_failed' && block.command === SIGN_IN_COMMAND && block.output)
+    return block.output
   if (block.cause === 'step_failed')
     return `This step failed: ${block.command ?? 'a git or gh command'}`
   if (block.cause === 'runner_stopped')

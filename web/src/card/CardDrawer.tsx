@@ -22,7 +22,7 @@ import { isConflict } from '../errors'
 import { Loaded } from '../Loaded'
 import { useDocumentTitle } from '../page'
 import { testCommandsKey } from '../stream'
-import type { ApprovalView, HelpMode, HelpView, TaskState, TaskView } from '../types'
+import type { ApprovalView, Block, HelpMode, HelpView, TaskState, TaskView } from '../types'
 import { ApprovalsTab } from './ApprovalsTab'
 import {
   decisionAnnouncement,
@@ -46,7 +46,8 @@ import {
   allowedText,
   allowFilesOffered,
   allowRefusal,
-  blockText,
+  blockParts,
+  offersOutput,
   decisionsFor,
   filesOf,
   initialTab,
@@ -67,6 +68,23 @@ import { TimelineTab } from './TimelineTab'
 import './card.css'
 
 type Patch = { position: number } | { state: 'done' }
+
+/** A blocked card's reason: the paragraph, Claude Code's message or the command's output under it. */
+export function BlockReason({ block }: { block: Block }) {
+  const { paragraph, message } = blockParts(block)
+  return (
+    <>
+      <p>{paragraph}</p>
+      {message !== null && <pre className="block-message">{message}</pre>}
+      {offersOutput(block) && (
+        <details>
+          <summary>Command output</summary>
+          <pre>{block.output}</pre>
+        </details>
+      )}
+    </>
+  )
+}
 
 export function CardDrawer() {
   const { key = '', taskId = '' } = useParams()
@@ -507,13 +525,7 @@ export function CardDrawer() {
               <WaitingLines lines={lines} />
               {t.state === 'blocked' && t.block !== null && (
                 <div className="block-reason">
-                  <p>{blockText(t.block)}</p>
-                  {t.block.output !== undefined && t.block.output !== '' && (
-                    <details>
-                      <summary>Command output</summary>
-                      <pre>{t.block.output}</pre>
-                    </details>
-                  )}
+                  <BlockReason block={t.block} />
                   {allowFilesOffered(t.state, t.block) && (
                     <AllowFilesForm
                       value={allowText}

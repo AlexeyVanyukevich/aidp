@@ -300,6 +300,17 @@ describe('blockText for a refused block', () => {
       has: ['sign-in failed', 'during Plan', 'Sign in again, then Resume.'],
     },
     {
+      name: 'a refused Claude account',
+      block: { ...refused({ refusal: 'sign_in' }), account: 'Work' } as Block,
+      has: [
+        'The Claude account "Work" was refused during Build.',
+        'Settings',
+        'Resume',
+        'expired or been revoked',
+      ],
+      hasNot: ["Claude Code's sign-in failed"],
+    },
+    {
       name: 'a billing refusal',
       block: refused({ refusal: 'billing' }),
       has: ['API key', 'credit or spend limit', 'then Resume.'],
@@ -326,6 +337,25 @@ describe('blockText for a refused block', () => {
     for (const part of has) expect(text).toContain(part)
     for (const part of hasNot) expect(text).not.toContain(part)
     expect(text.endsWith('Claude said this')).toBe(true)
+  })
+
+  it('AC14: a machine sign-in keeps its text exactly', () => {
+    expect(blockText(refused({ refusal: 'sign_in' }))).toBe(
+      "Claude Code's sign-in failed during Build. Sign in again, then Resume. Claude Code said: Claude said this",
+    )
+  })
+
+  it('AC15: a Claude sign-in step failure reads as its output; another command keeps its text', () => {
+    const failed = (command: string): Block => ({
+      cause: 'step_failed',
+      stage: 'build',
+      command,
+      output: 'Claude sign-in is not chosen for PAY. Choose how.',
+    })
+    expect(blockText(failed('Claude sign-in'))).toBe(
+      'Claude sign-in is not chosen for PAY. Choose how.',
+    )
+    expect(blockText(failed('make test'))).toBe('This step failed: make test')
   })
 
   it('AC9: offers Resume and Cancel run', () => {
