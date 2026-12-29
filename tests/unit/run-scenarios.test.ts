@@ -550,6 +550,18 @@ describe('the scenarios run what they run today', () => {
       ],
     },
     {
+      name: 'settings:set',
+      argv: ['settings:set', 'context-ceiling-tokens', '90000'],
+      commands: [
+        { line: 'docker compose up -d db' },
+        { line: 'npm run --silent --workspace server migrate', database: COMPOSE_DB_URL },
+        {
+          line: 'server: npx tsx scripts/settings-set.ts context-ceiling-tokens 90000',
+          database: COMPOSE_DB_URL,
+        },
+      ],
+    },
+    {
       name: 'user:add',
       argv: ['user:add', 'ann@example.com'],
       commands: [
@@ -594,7 +606,10 @@ describe('the scenarios run what they run today', () => {
         health: 200,
       },
       commands: [{ line: 'npx tsx runner/scripts/smoke.ts --draft' }],
-      notes: ['This spends real tokens — a few cents to a dollar — and opens a pull request.'],
+      notes: [
+        'Generated SECRETS_KEY in .env',
+        'This spends real tokens — a few cents to a dollar — and opens a pull request.',
+      ],
     },
     {
       name: 'stop, with nothing running',
@@ -804,6 +819,7 @@ describe('the usage list', () => {
       'migrate',
       'smoke',
       'price:set',
+      'settings:set',
       'user:add',
       'user:reset',
       'project:hand-over',
@@ -821,45 +837,117 @@ describe('the usage list', () => {
 })
 
 describe('needLocalEnv', () => {
-  const HEX = /^RUNNER_KEY=[0-9a-f]{64}(\r?)$/m
+  const RUNNER = /^RUNNER_KEY=[0-9a-f]{64}(\r?)$/m
+  const SECRETS = /^SECRETS_KEY=([A-Za-z0-9+/]{43}=)(\r?)$/m
+  const STORED = `RUNNER_KEY=${'a'.repeat(64)}\nSECRETS_KEY=${'b'.repeat(43)}=\n`
   it.each([
     {
-      name: 'a new .env gets a key',
+      name: 'a new file gets both keys',
       created: true,
-      before: 'PORT=4100\nRUNNER_KEY=\nBOARD_HOME=\n',
+      before: 'PORT=4100\nRUNNER_KEY=\nSECRETS_KEY=\nBOARD_HOME=\n',
       cr: '',
-      notes: ['Created .env from .env.example', 'Generated RUNNER_KEY in .env'],
+      notes: [
+        'Created .env from .env.example',
+        'Generated RUNNER_KEY in .env',
+        'Generated SECRETS_KEY in .env',
+      ],
     },
     {
-      name: 'an existing .env with no key gets one',
+      name: 'an existing file with blank keys gets both',
       created: false,
-      before: 'RUNNER_KEY=\n',
+      before: 'RUNNER_KEY=\nSECRETS_KEY=\n',
       cr: '',
-      notes: ['Generated RUNNER_KEY in .env'],
+      notes: ['Generated RUNNER_KEY in .env', 'Generated SECRETS_KEY in .env'],
     },
     {
-      name: 'a CRLF .env keeps its line ends',
+      name: 'a file with no SECRETS_KEY line gets one',
       created: false,
-      before: 'PORT=4100\r\nRUNNER_KEY=\r\nBOARD_HOME=\r\n',
+      before: `RUNNER_KEY=${'a'.repeat(64)}\nPORT=4100\n`,
+      cr: '',
+      notes: ['Generated SECRETS_KEY in .env'],
+    },
+    {
+      name: 'a CRLF file keeps its line ends',
+      created: false,
+      before: 'PORT=4100\r\nRUNNER_KEY=\r\nSECRETS_KEY=\r\nBOARD_HOME=\r\n',
       cr: '\r',
-      notes: ['Generated RUNNER_KEY in .env'],
+      notes: ['Generated RUNNER_KEY in .env', 'Generated SECRETS_KEY in .env'],
     },
-  ])('$name', ({ created, before, cr, notes }) => {
+    {
+      name: 'a CRLF file with no SECRETS_KEY line gets one in CRLF',
+      created: false,
+      before: `RUNNER_KEY=${'a'.repeat(64)}\r\nPORT=4100\r\n`,
+      cr: '\r',
+      notes: ['Generated SECRETS_KEY in .env'],
+    },
+  ])('AC19: $name', ({ created, before, cr, notes }) => {
     const w = new World({ platform: 'win32', envCreated: created })
     writeFileSync(w.envFile, before)
     needLocalEnv(w.machine())
     const after = readFileSync(w.envFile, 'utf8')
-    expect(HEX.exec(after)?.[1]).toBe(cr)
-    expect(after.replace(/RUNNER_KEY=[0-9a-f]{64}/, 'RUNNER_KEY=')).toBe(before)
+    const secrets = SECRETS.exec(after)
+    expect(secrets?.[2]).toBe(cr)
+    // The value is base64 of 32 bytes, the form the server accepts.
+    expect(Buffer.from(secrets![1]!, 'base64')).toHaveLength(32)
+    if (/^RUNNER_KEY=\r?$/m.test(before)) expect(RUNNER.exec(after)?.[1]).toBe(cr)
+    expect(after.split('\n').filter((l) => l.replace('\r', '') === '')).toHaveLength(1)
     expect(w.notes).toEqual(notes)
   })
 
-  it('keeps a key already there', () => {
+  it('AC19: keeps keys already there, and writes no note', () => {
     const w = new World({ platform: 'linux' })
-    const before = `RUNNER_KEY=${'a'.repeat(64)}\nOTHER_RUNNER_KEY=\n`
-    writeFileSync(w.envFile, before)
+    writeFileSync(w.envFile, STORED + 'OTHER_RUNNER_KEY=\n')
     needLocalEnv(w.machine())
-    expect(readFileSync(w.envFile, 'utf8')).toBe(before)
+    expect(readFileSync(w.envFile, 'utf8')).toBe(STORED + 'OTHER_RUNNER_KEY=\n')
     expect(w.notes).toEqual([])
   })
+})
+
+describe('a moved variable still set (AC20)', () => {
+  const MOVED: { name: string; place: string }[] = [
+    { name: 'TEST_TIMEOUT_MS', place: "the project's Settings page" },
+    { name: 'RESUME_AT_RESET', place: "the board's Settings page" },
+    { name: 'CONTEXT_CEILING_TOKENS', place: "the board's Settings page" },
+    { name: 'BOARD_PROJECT_KEY', place: "the board's Settings page" },
+    { name: 'CLAUDE_ALLOW_UNTESTED', place: 'Runners page' },
+  ]
+  const KEY = 'k'.repeat(64)
+  const SCENARIOS = [
+    {
+      name: 'dev',
+      run: (env: NodeJS.ProcessEnv) => scenario(['dev', '--bg'], { env, answering: [5174] }),
+    },
+    {
+      name: 'runner',
+      run: (env: NodeJS.ProcessEnv) => scenario(['runner'], { env: { RUNNER_KEY: KEY, ...env } }),
+    },
+  ]
+  const ignored = (notes: string[]) => notes.filter((note) => note.includes('ignored'))
+
+  it.each(SCENARIOS.flatMap((s) => MOVED.map((m) => ({ ...m, scenario: s }))))(
+    '$scenario.name with $name set writes one line naming it and its new place',
+    async ({ name, place, scenario: s }) => {
+      const { w } = await s.run({ [name]: 'x' })
+      const lines = ignored(w.notes)
+      expect(lines).toHaveLength(1)
+      expect(lines[0]).toContain(name)
+      expect(lines[0]).toContain(place)
+    },
+  )
+
+  const QUIET: { name: string; env: NodeJS.ProcessEnv }[] = [
+    {
+      name: 'every moved variable blank',
+      env: Object.fromEntries(MOVED.map((m) => [m.name, '  '])),
+    },
+    { name: 'SECRETS_KEY set', env: { SECRETS_KEY: 'x' } },
+    { name: 'SWEEP_MS set', env: { SWEEP_MS: '1000' } },
+  ]
+  it.each(SCENARIOS.flatMap((s) => QUIET.map((q) => ({ ...q, scenario: s }))))(
+    '$scenario.name writes no such line with $name',
+    async ({ env, scenario: s }) => {
+      const { w } = await s.run(env)
+      expect(ignored(w.notes)).toEqual([])
+    },
+  )
 })
