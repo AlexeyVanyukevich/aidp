@@ -71,7 +71,6 @@ describe.skipIf(suite === null)('what keeps two runs apart', () => {
       const run = suiteRun({
         identity: () => hostIdentity([dir]),
         env: {
-          BOARD_CLAUDE_TOKEN: 'suite-token',
           GH_TOKEN: 'host-gh',
           GITHUB_TOKEN: 'host-github',
         },
