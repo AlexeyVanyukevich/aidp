@@ -1,12 +1,13 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
 import { Type } from 'typebox'
-import { UnauthorizedError } from '../../shared/errors.js'
+import { NotFoundError, UnauthorizedError } from '../../shared/errors.js'
 import { bearer, resolveRunToken, sameSecret } from '../../shared/tokens.js'
 import { HelpService } from '../approvals/help.service.js'
 import { IdeaLane } from '../ideas/idea.service.js'
 import { MockupLane } from '../mockups/mockup.service.js'
 import { isHosted } from '../auth/access.js'
+import { decryptSecret } from '../github/secrets.js'
 import { authenticateRunner, type RunnerIdentity } from '../runners/key-auth.js'
 import { requireHeldHelp, requireHeldRun, requireReadableRun } from '../runners/eligibility.js'
 import { isMemberOfKey, readBoardSettings } from '../settings/settings.repository.js'
@@ -23,6 +24,7 @@ import {
   HelpHeartbeatBody,
   HelpReleaseBody,
   RunParams,
+  SignInBody,
 } from './runner.schemas.js'
 import { RunnerService } from './runner.service.js'
 
@@ -122,6 +124,7 @@ export function registerRunner(instance: FastifyInstance): void {
         context_ceiling_tokens: stored.context_ceiling_tokens,
         board_project_key: stored.board_project_key,
         allow_untested: stored.claude_allow_untested,
+        claude_accounts: true,
       }
     }
     const own = await app.db
@@ -135,8 +138,64 @@ export function registerRunner(instance: FastifyInstance): void {
       context_ceiling_tokens: stored.context_ceiling_tokens,
       board_project_key: member ? key : null,
       allow_untested: own?.allow_untested === true,
+      claude_accounts: false,
     }
   })
+
+  /**
+   * How a project's Claude Code processes sign in. The one route that returns a token, so: a
+   * local board only, the runner's key only, never cached, and the token is decrypted here and
+   * nowhere else. The runner asks before each process and keeps nothing.
+   */
+  app.post(
+    '/api/runner/claude-sign-in',
+    {
+      onRequest: async () => {
+        if (hosted) throw new NotFoundError('Route not found')
+      },
+      preValidation: runnerKey,
+      schema: { body: SignInBody },
+    },
+    async (request, reply) => {
+      void reply.header('cache-control', 'no-store')
+      const project = await app.db
+        .selectFrom('projects')
+        .leftJoin('claude_accounts', 'claude_accounts.id', 'projects.claude_account_id')
+        .select([
+          'projects.claude_signin',
+          'claude_accounts.name as account_name',
+          'claude_accounts.token_enc',
+        ])
+        .where('projects.key', '=', request.body.project)
+        .executeTakeFirst()
+      if (project === undefined) throw new NotFoundError(`No project ${request.body.project}`)
+      if (project.claude_signin === 'machine') return { approach: 'machine' as const }
+      if (project.claude_signin === null || project.account_name === null) {
+        return { approach: 'unset' as const }
+      }
+      const key = app.config.secretsKey
+      if (key === undefined || project.token_enc === null) {
+        return {
+          approach: 'unavailable' as const,
+          account: project.account_name,
+          reason: 'no_secrets_key' as const,
+        }
+      }
+      try {
+        return {
+          approach: 'account' as const,
+          account: project.account_name,
+          token: decryptSecret(project.token_enc, key),
+        }
+      } catch {
+        return {
+          approach: 'unavailable' as const,
+          account: project.account_name,
+          reason: 'undecryptable' as const,
+        }
+      }
+    },
+  )
 
   app.post(
     '/api/runner/claim',

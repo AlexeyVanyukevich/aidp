@@ -39,6 +39,7 @@ describe('GET /api/runner/settings (AC6)', () => {
       context_ceiling_tokens: 90000,
       board_project_key: 'AIDP',
       allow_untested: true,
+      claude_accounts: true,
     })
   })
 
@@ -55,6 +56,7 @@ describe('GET /api/runner/settings (AC6)', () => {
       .where('id', '=', allowed.id)
       .execute()
     expect((await ask(hosted, allowed.auth)).json()).toMatchObject({
+      claude_accounts: false,
       allow_untested: true,
       board_project_key: 'AIDP',
     })
