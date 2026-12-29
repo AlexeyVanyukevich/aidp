@@ -1,4 +1,6 @@
+import { availableParallelism } from 'node:os'
 import { defineConfig } from 'vitest/config'
+import { workerCount } from './tests/workers.js'
 
 export default defineConfig({
   test: {
@@ -8,7 +10,7 @@ export default defineConfig({
     testTimeout: 30_000,
     hookTimeout: 120_000,
     pool: 'forks',
-    // One database, truncated between cases.
-    fileParallelism: false,
+    // Each file has a database and a home of its own (`tests/setup-file.ts`).
+    maxWorkers: workerCount(availableParallelism()),
   },
 })
