@@ -6,11 +6,11 @@ import { sql } from 'kysely'
 import { Migrator } from 'kysely/migration'
 import { createDb } from '../../src/db/client.js'
 import { migrations } from '../../src/db/migrations/index.js'
+import { fileDatabaseUrl } from './file-database.js'
 import { closeTestDb, getTestDb, TEST_RUNNER_KEY } from './helpers.js'
-import { inject } from 'vitest'
 
-/** The suite's own database name: each database here is named after it, so runs never collide. */
-const SUITE = new URL(inject('databaseUrl')).pathname.slice(1)
+/** This file's database name: each database here is named after it, so runs never collide. */
+const OWN = new URL(fileDatabaseUrl()!).pathname.slice(1)
 const SUFFIXES = [
   'pending',
   'gh_bin',
@@ -24,7 +24,7 @@ const SUFFIXES = [
 afterAll(async () => {
   // On a server shared between runs, nothing of this file may stay behind.
   for (const suffix of SUFFIXES)
-    await sql`drop database if exists ${sql.id(`${SUITE}_${suffix}`)} with (force)`.execute(
+    await sql`drop database if exists ${sql.id(`${OWN}_${suffix}`)} with (force)`.execute(
       getTestDb(),
     )
   await closeTestDb()
@@ -47,9 +47,9 @@ async function pendingDatabase(
   suffix: (typeof SUFFIXES)[number],
   breakLatest: boolean,
 ): Promise<string> {
-  const name = `${SUITE}_${suffix}`
+  const name = `${OWN}_${suffix}`
   await sql`create database ${sql.id(name)}`.execute(getTestDb())
-  const url = new URL(inject('databaseUrl'))
+  const url = new URL(fileDatabaseUrl()!)
   url.pathname = `/${name}`
   const db = createDb(url.toString())
   try {

@@ -1,8 +1,9 @@
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
 import { sql } from 'kysely'
 import pg from 'pg'
 import { publish } from '../../src/shared/bus.js'
+import { fileDatabaseUrl } from './file-database.js'
 import { buildTestApp, closeTestDb, getTestDb } from './helpers.js'
 
 let app: FastifyInstance
@@ -20,7 +21,7 @@ afterAll(async () => {
  * unhandled `error` from any of them would stop the process, which Vitest reports as a failure.
  */
 async function endEveryOtherConnection(): Promise<void> {
-  const client = new pg.Client({ connectionString: inject('databaseUrl') })
+  const client = new pg.Client({ connectionString: fileDatabaseUrl() })
   await client.connect()
   await client.query(
     'select pg_terminate_backend(pid) from pg_stat_activity where pid <> pg_backend_pid() and datname = current_database()',

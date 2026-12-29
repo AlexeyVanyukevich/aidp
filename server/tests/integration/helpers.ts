@@ -1,6 +1,4 @@
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { inject } from 'vitest'
 import type { FastifyInstance } from 'fastify'
 import { sql, type Kysely } from 'kysely'
 import { buildApp, type AppDeps } from '../../src/app.js'
@@ -14,6 +12,7 @@ import type { PathRules } from '../../src/modules/projects/repo-path.js'
 import { newToken } from '../../src/shared/tokens.js'
 import { hashPassword } from '../../src/shared/password.js'
 import type { TaskState } from '../../src/shared/vocabulary.js'
+import { fileDatabaseUrl, onFileEnd } from './file-database.js'
 import { insertRawProject, seedTask, TEST_MACHINE_ID } from './fixtures.js'
 
 export { TEST_MACHINE_ID }
@@ -32,7 +31,12 @@ export const ANY_FOLDER: PathRules = {
 let cached: Kysely<Database> | undefined
 
 export function getTestDb(): Kysely<Database> {
-  cached ??= createDb(inject('databaseUrl'))
+  if (cached === undefined) {
+    const url = fileDatabaseUrl()
+    if (url === undefined) throw new Error('only an integration test file has a database')
+    cached = createDb(url)
+    onFileEnd(closeTestDb)
+  }
   return cached
 }
 
@@ -77,7 +81,8 @@ export const TEST_RUNNER_KEY = 'r'.repeat(40)
 
 export function testConfig(overrides: Partial<Config> = {}): Config {
   return {
-    databaseUrl: inject('databaseUrl'),
+    // A unit file has no database, and a config it builds is never connected to.
+    databaseUrl: fileDatabaseUrl() ?? 'postgres://unit.invalid/none',
     port: 0,
     host: '127.0.0.1',
     allowedHosts: ['localhost', '127.0.0.1'],
@@ -89,7 +94,7 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     ghBin: 'gh',
     authMode: 'local',
     githubApiUrl: FAKE_GITHUB_URL,
-    home: join(tmpdir(), 'aidp-test-home'),
+    home: join(process.env.BOARD_HOME!, 'aidp-test-home'),
     machineId: TEST_MACHINE_ID,
     cloneBase: 'https://github.com',
     ...overrides,
