@@ -2,7 +2,7 @@ import { homedir } from 'node:os'
 import { isAbsolute, join, relative } from 'node:path'
 import { expect, inject, it } from 'vitest'
 
-it('runs with a BOARD_HOME of its own in the suite’s temporary home, not ~/.aidp', () => {
+it('runs with a temporary BOARD_HOME, not the owner’s ~/.aidp', () => {
   const home = process.env.BOARD_HOME
   const suiteHome = inject('suiteHome')
   expect(home).toBeDefined()
