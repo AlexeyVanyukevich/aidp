@@ -32,7 +32,7 @@ describe('a Claude Code newer than the tested series (AC12)', () => {
     expect(blocked).toMatchObject({ state: 'blocked' })
     expect(JSON.stringify(blocked.block)).toContain('2.2.0')
     expect(JSON.stringify(blocked.block)).toContain('Settings')
-    expect(JSON.stringify(blocked.block)).not.toContain('CLAUDE_ALLOW_UNTESTED')
+    expect(JSON.stringify(blocked.block)).not.toContain('_ALLOW_UNTESTED')
 
     await db.updateTable('board_settings').set({ claude_allow_untested: true }).execute()
     await api('POST', `/api/tasks/${taskId}/actions/resume`)
