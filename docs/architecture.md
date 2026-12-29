@@ -1231,13 +1231,18 @@ the mounted code, whose fingerprint equals the runner's.
 
 **Environment.** A process gets the image's own environment plus a listed set, and nothing else of
 the runner's. Claude Code gets the phase's board variables, its two Claude settings,
-`CLAUDE_CODE_OAUTH_TOKEN` (the value of the runner's `BOARD_CLAUDE_TOKEN`) and the names in
-`container_env` with the runner's values. A setup or test command gets those names, a temporary
-`BOARD_HOME` and, for a test command, `BOARD_TESTS_PASSED_AT`, and never the token. The values go
-to the launcher in the container (`runner/src/container/launch.ts`) on stdin, so none is in a
-`docker` command line. `BOARD_CLAUDE_TOKEN` reaches no process the runner starts on its own
-machine: the daemon takes it out of its own environment before it starts one. An agent's own Bash
-calls are part of its Claude Code process and see the token.
+`CLAUDE_CODE_OAUTH_TOKEN` (on a local board the token of the project's Claude account, asked for
+from the board before each process; on a hosted board the registered runner's own
+`BOARD_CLAUDE_TOKEN`, never sent to the board) and the names in `container_env` with the runner's
+values. A setup or test command gets those names, a temporary `BOARD_HOME` and, for a test
+command, `BOARD_TESTS_PASSED_AT`, and never a token. The values go to the launcher in the
+container (`runner/src/container/launch.ts`) on stdin, so none is in a `docker` command line. A
+local board ignores `BOARD_CLAUDE_TOKEN`: the runner daemon prints one line saying so, and takes
+the variable out of its own environment, so it reaches no process the runner starts on its own
+machine. An isolated run on a local board whose project signs in with the machine's login blocks:
+it needs a Claude account. An agent's own Bash calls are part of its Claude Code process and see
+the token, so an agent that prints its environment can put the token in an event; the board and
+the runner write it nowhere themselves.
 
 Commits made in the container carry the author name and email git resolves for the project's
 repository on the runner's machine. The container's git configuration alone rewrites
@@ -1263,8 +1268,8 @@ images stay. A removal that fails is logged and changes no outcome. A starting d
 running containers of this `BOARD_HOME`'s runs that it does not take over.
 
 **When a run cannot be isolated** it blocks, naming the cause, and Resume tries again; it never
-runs on the runner's machine instead. The causes: no Linux container engine, `BOARD_CLAUDE_TOKEN`
-unset, a listed name with no value, an image that cannot be built, pulled or used, a socket path
+runs on the runner's machine instead. The causes: no Linux container engine, no Claude account
+chosen (a hosted runner: its `BOARD_CLAUDE_TOKEN` unset), a listed name with no value, an image that cannot be built, pulled or used, a socket path
 that is too long, and a mirror or clone that cannot be made.
 
 **The container suite.** `runner/tests/integration/containers/` runs real containers with a
@@ -2543,7 +2548,8 @@ bytes in base64) from the server's environment: a set value of another shape sto
 with `details.reason` `no_secrets_key`. A saved token that no longer decrypts is `502 gh_failed`
 naming `SECRETS_KEY`. `./run dev` makes `SECRETS_KEY` in `.env` when it is blank. `DELETE` on the same path clears it and answers `204`. In `hosted` mode both
 are for the project's owner (another member gets `403`). `GET /api/projects` says only
-`has_github_token`; no route returns a token. The project's Settings page has a "GitHub token"
+`has_github_token`; no route returns a token, apart from the runner's Claude sign-in route (see
+"Agents on a hosted board"). The project's Settings page has a "GitHub token"
 section: whether one is saved, a password field, Save token and Remove token; a member who is not
 the owner sees only the first. It carries no AI help, as it commits nothing GitHub does not check.
 
@@ -3963,12 +3969,24 @@ AIDP-309). The hosted board neither offers nor holds a claude.ai login, and offe
 rate limits: the Agent SDK's documentation, as
 the task quotes it, says third-party products may not offer them without Anthropic's approval. The
 local install will not rely on the CLI's own login: how Claude signs in is a setting of each
-project. AIDP-385 adds the setting, with a Claude subscription's token from `claude setup-token` or
-the machine's login to choose from, and AIDP-303 adds API keys to it. The board never falls back
+project. On a local board each project's Settings page has "How Claude signs in": a Claude account
+or the machine's login. A new project starts with nothing chosen and its runs block until the owner
+chooses. Accounts are board-wide and named (`claude_accounts`), made on the board's Settings page,
+each holding a token from `claude setup-token` encrypted under `SECRETS_KEY`; one a project still
+uses cannot be removed. The one place a token leaves the database is `POST
+/api/runner/claude-sign-in`: it takes a project key with the runner's key, answers `machine`,
+`unset`, `account` with the name and token, or `unavailable`, with `Cache-Control: no-store`, and
+the runner asks it before each Claude Code process and keeps the answer only in that process's
+environment. A hosted board has no accounts: the routes answer `404` and `GET /api/runner/settings`
+says `claude_accounts` false. A process on an account gets `ANTHROPIC_API_KEY`,
+`ANTHROPIC_AUTH_TOKEN` and the inherited `CLAUDE_CODE_OAUTH_TOKEN` removed and the account's token
+set; each process records the account's name (or `machine`) in the event field `claude_account`.
+AIDP-303 adds API keys to the setting. The board never falls back
 from the chosen approach to another. A task or a run overriding its project's choice is AIDP-386's.
 That a local install may also choose an API key for a process is decided under keys below.
 A registered runner spends its machine's own Claude Code login, which never
-reaches the board, and it carries only its owner's runs, plus helps, resumes and cleanups on
+reaches the board, and for isolated runs its own `BOARD_CLAUDE_TOKEN`, read at the daemon's start and
+never sent to the board, and it carries only its owner's runs, plus helps, resumes and cleanups on
 worktrees it holds. Anthropic's current terms are to be checked before the hosted board is offered
 to anyone else.
 
@@ -3988,8 +4006,8 @@ that follows the first of them (see "GitHub").
   AIDP-283's continuation at a usage limit need this.
 - On either edition a key never reaches a project's test command, a project process or any other
   process. In an isolated run the Claude token reaches the Claude Code process alone (see
-  "Isolated runs").
-- Not decided here: where a subscription's token is kept (AIDP-385), how a task or a run overrides
+  "Isolated runs"); what an agent's own tools print of their environment is outside this rule.
+- Not decided here: how a task or a run overrides
   its project's account (AIDP-386) and the billing kind (AIDP-186). Today's runner environment
   passes any `ANTHROPIC_*` variable to every process; that is what AIDP-186 changes.
 
@@ -4021,7 +4039,7 @@ chosen.
 | AIDP-308 | The owner's runner serving a hosted board | done             | editions, Build and Verify                                                                                                      |
 | AIDP-309 | Users, sessions and project membership    | done             | account, keys                                                                                                                   |
 | AIDP-310 | Hosted sandbox for Build and Verify       | backlog          | editions, Build and Verify (a sandbox is not chosen)                                                                            |
-| AIDP-385 | How Claude signs in, per project          | backlog          | account                                                                                                                         |
+| AIDP-385 | How Claude signs in, per project          | done             | account                                                                                                                         |
 | AIDP-386 | A task's or run's own choice of account   | backlog          | account                                                                                                                         |
 
 ## Security

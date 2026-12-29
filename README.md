@@ -118,9 +118,11 @@ notes what holds the board's ports.
 A project runs one task at a time unless its Settings page sets "Runs at once" above 1. Each new
 run of such a project is then isolated: a clone of its own and a Linux container of its own, where
 the agent and the project's setup and test commands run. That needs, on the runner's machine,
-Docker with Linux containers that may run privileged (Docker Desktop, or Docker Engine on Ubuntu)
-and `BOARD_CLAUDE_TOKEN` in `.env`, a token made with `claude setup-token`; restart the runner
-after setting it. The first such run builds the board's default image, which takes several
+Docker with Linux containers that may run privileged (Docker Desktop, or Docker Engine on Ubuntu),
+and a Claude account chosen on the project's Settings page. Accounts are made on the board's
+Settings page, each holding a token from `claude setup-token`. (A registered runner on a hosted
+board uses its own `BOARD_CLAUDE_TOKEN` in `.env` instead, a hosted-only credential; a local board
+ignores it.) The first such run builds the board's default image, which takes several
 minutes. A project's own image must be built `FROM aidp-run-default`, and rebuilt when the board
 rebuilds that one. The variables a project lists for its containers take their values from the
 runner's environment. See "Isolated runs" in `docs/architecture.md`.
