@@ -52,7 +52,7 @@ export interface ProcessDeps extends ProcessTiming {
   claudeBin: string
   boardUrl: string
   /**
-   * `CLAUDE_ALLOW_UNTESTED`: when false, a process whose `init` line reports a Claude Code newer
+   * The board's untested-Claude setting, read before this work: when false, a process whose `init` line reports a Claude Code newer
    * than the tested series is ended and the step fails with a `StartFailure`.
    */
   allowUntested: boolean
@@ -167,7 +167,7 @@ export const VERSION_CHECK_COMMAND = 'claude version check'
 export function untestedVersionOutput(version: string): string {
   return [
     `Claude Code ${version} is newer than the tested series ${TESTED_CLAUDE_SERIES}, so its process was ended.`,
-    `Install a ${TESTED_CLAUDE_SERIES} version, or set CLAUDE_ALLOW_UNTESTED=true and restart the runner, then Resume.`,
+    `Install a ${TESTED_CLAUDE_SERIES} version, or allow it in the board's Settings (on a hosted board, on this runner's switch on the Runners page), then press Resume.`,
   ].join('\n')
 }
 

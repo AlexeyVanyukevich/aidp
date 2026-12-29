@@ -704,7 +704,6 @@ export function harness(script: Script) {
       claudeBin: 'claude',
       ghBin: 'gh',
       home,
-      testTimeoutMs: 1000,
       claimWaitMs: 1,
       heartbeatMs: 1000,
       pauseGraceMs: 1000,

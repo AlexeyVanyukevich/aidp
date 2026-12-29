@@ -14,66 +14,48 @@ describe('loadRunnerConfig', () => {
       claudeBin: 'claude',
       ghBin: null,
       home: join(homedir(), '.aidp'),
-      testTimeoutMs: 1_800_000,
       claimWaitMs: 30_000,
       heartbeatMs: 30_000,
       pauseGraceMs: 60_000,
       stopGraceMs: 10_000,
       markerPollMs: 500,
-      contextCeilingTokens: 150_000,
-      boardProjectKey: 'AIDP',
-      allowUntested: false,
     })
   })
 
-  const UNTESTED_ROWS: { name: string; value: string | undefined; allowed: boolean | 'refused' }[] =
-    [
-      { name: 'unset', value: undefined, allowed: false },
-      { name: 'empty', value: '', allowed: false },
-      { name: 'false', value: 'false', allowed: false },
-      { name: 'true', value: 'true', allowed: true },
-      { name: 'padded true', value: ' true ', allowed: true },
-      { name: 'yes', value: 'yes', allowed: 'refused' },
-      { name: '1', value: '1', allowed: 'refused' },
-      { name: 'TRUE', value: 'TRUE', allowed: 'refused' },
-    ]
-  it.each(UNTESTED_ROWS)('reads CLAUDE_ALLOW_UNTESTED $name', ({ value, allowed }) => {
-    const env = value === undefined ? BASE : { ...BASE, CLAUDE_ALLOW_UNTESTED: value }
-    if (allowed === 'refused') {
-      expect(() => loadRunnerConfig(env)).toThrow(ConfigurationError)
-      expect(() => loadRunnerConfig(env)).toThrow(
-        'Invalid configuration: CLAUDE_ALLOW_UNTESTED must be true or false',
+  // The board holds these settings now: a variable still set has no effect on the runner.
+  const MOVED: { name: string; value: string }[] = [
+    { name: 'TEST_TIMEOUT_MS', value: '60000' },
+    { name: 'CONTEXT_CEILING_TOKENS', value: '90000' },
+    { name: 'BOARD_PROJECT_KEY', value: 'BRD' },
+    { name: 'CLAUDE_ALLOW_UNTESTED', value: 'true' },
+    { name: 'CLAUDE_ALLOW_UNTESTED', value: 'yes' },
+    { name: 'TEST_TIMEOUT_MS', value: '0' },
+  ]
+  it.each(MOVED)('AC7: ignores $name=$value', ({ name, value }) => {
+    const loaded = loadRunnerConfig({ ...BASE, [name]: value })
+    expect(loaded).toEqual(loadRunnerConfig(BASE))
+    for (const field of [
+      'testTimeoutMs',
+      'contextCeilingTokens',
+      'boardProjectKey',
+      'allowUntested',
+    ])
+      expect(loaded).not.toHaveProperty(field)
+  })
+
+  it('AC22: reads the timings it keeps, with their defaults', () => {
+    const rows = [
+      { name: 'HEARTBEAT_MS', field: 'heartbeatMs', value: 1000, fallback: 30_000 },
+      { name: 'PAUSE_GRACE_MS', field: 'pauseGraceMs', value: 2000, fallback: 60_000 },
+      { name: 'STOP_GRACE_MS', field: 'stopGraceMs', value: 3000, fallback: 10_000 },
+      { name: 'MARKER_POLL_MS', field: 'markerPollMs', value: 40, fallback: 500 },
+    ] as const
+    for (const row of rows) {
+      expect(loadRunnerConfig({ ...BASE, [row.name]: String(row.value) })[row.field]).toBe(
+        row.value,
       )
-    } else expect(loadRunnerConfig(env).allowUntested).toBe(allowed)
-  })
-
-  it.each([
-    ['absent', undefined, 'AIDP'],
-    ['empty', '', 'AIDP'],
-    ['padded', '  BRD  ', 'BRD'],
-  ])('reads the board project key when %s', (_n, value, expected) => {
-    const env = value === undefined ? BASE : { ...BASE, BOARD_PROJECT_KEY: value }
-    expect(loadRunnerConfig(env).boardProjectKey).toBe(expected)
-  })
-
-  it.each([
-    ['no override', {}, 1_800_000],
-    ['an override', { TEST_TIMEOUT_MS: '60000' }, 60_000],
-  ])('takes the test timeout from %s', (_name, extra, expected) => {
-    expect(loadRunnerConfig({ ...BASE, ...extra }).testTimeoutMs).toBe(expected)
-  })
-
-  it.each([
-    ['no override', {}, 150_000],
-    ['an override', { CONTEXT_CEILING_TOKENS: '90000' }, 90_000],
-  ])('takes the context ceiling from %s', (_name, extra, expected) => {
-    expect(loadRunnerConfig({ ...BASE, ...extra }).contextCeilingTokens).toBe(expected)
-  })
-
-  it.each(['0', 'abc'])('refuses a context ceiling of %s', (value) => {
-    expect(() => loadRunnerConfig({ ...BASE, CONTEXT_CEILING_TOKENS: value })).toThrow(
-      'Invalid configuration: CONTEXT_CEILING_TOKENS must be a positive integer',
-    )
+      expect(loadRunnerConfig(BASE)[row.field]).toBe(row.fallback)
+    }
   })
 
   it('ignores a RUN_SLOTS still set (AC4)', () => {
@@ -132,9 +114,9 @@ describe('loadRunnerConfig', () => {
   it.each([
     ['no runner key', {}, 'Invalid configuration: RUNNER_KEY is required'],
     [
-      'a test timeout of zero',
-      { ...BASE, TEST_TIMEOUT_MS: '0' },
-      'Invalid configuration: TEST_TIMEOUT_MS must be a positive integer',
+      'a heartbeat of zero',
+      { ...BASE, HEARTBEAT_MS: '0' },
+      'Invalid configuration: HEARTBEAT_MS must be a positive integer',
     ],
   ])('refuses %s', (_name, env, message) => {
     expect(() => loadRunnerConfig(env)).toThrow(ConfigurationError)

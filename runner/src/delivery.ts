@@ -3,6 +3,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { PlanData, ReportData, Work } from './contract.js'
 import type { RunnerConfig } from './config.js'
+import { commandTimeoutMs } from './settings.js'
 import { GitError, type Git } from './git.js'
 import { boardRefusal } from './failure.js'
 import { foldBuildReports } from './build-reports.js'
@@ -346,7 +347,7 @@ export async function carryOut(
     const passedAt = existsSync(passedFile) ? readFileSync(passedFile, 'utf8').trim() : ''
     const head = await deps.git.head(worktree)
     const result = await deps.runTests(project.test_command, worktree, {
-      timeoutMs: deps.config.testTimeoutMs,
+      timeoutMs: commandTimeoutMs(project),
       ...(passedAt === '' ? {} : { env: { BOARD_TESTS_PASSED_AT: passedAt } }),
       ...(deps.shutdown === undefined ? {} : { signal: deps.shutdown }),
       ...(deps.box === undefined ? {} : { box: deps.box }),

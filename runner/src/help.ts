@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isRefusedKey, type BoardApi } from './api.js'
-import type { RunnerConfig } from './config.js'
+import type { WorkConfig } from './config.js'
 import type { HelpWork, IdeasWork, MockupWork, SessionTotals } from './contract.js'
 import type { Git } from './git.js'
 import {
@@ -347,7 +347,7 @@ export function helpLeftovers(home: string): string[] {
 export interface HelpDeps {
   api: BoardApi
   git: Git
-  config: RunnerConfig
+  config: WorkConfig
   /** The runner's code fingerprint at its start: the guard compares it with its own. */
   runnerCode: string
   /** Aborted when the board stops this help, or the daemon stops. */

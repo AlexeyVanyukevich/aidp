@@ -11,7 +11,13 @@ import {
   RunContainer,
   sweepContainers,
 } from './container/run-container.js'
-import { ConfigurationError, loadRunnerConfig, type RunnerConfig } from './config.js'
+import {
+  ConfigurationError,
+  loadRunnerConfig,
+  type RunnerConfig,
+  type WorkConfig,
+} from './config.js'
+import { SettingsReader } from './settings.js'
 import type { RunKind, Work } from './contract.js'
 import { carryOut, cleanUp, type Outcome, type Phases } from './delivery.js'
 import { draftSpec } from './drafting.js'
@@ -81,6 +87,8 @@ const PHASES: Phases = {
 
 export class Daemon {
   private readonly api: BoardApi
+  /** The board's settings, read before each piece of work. */
+  private readonly settings: SettingsReader
   private readonly git: Git
   private readonly engine: ContainerEngine
   private readonly fingerprint: () => string
@@ -145,6 +153,7 @@ export class Daemon {
     this.startCode = this.fingerprint()
     this.handoffPath = overrides.handoffPath ?? join(config.home, 'handoff.json')
     this.api = overrides.api ?? new BoardApi(config.boardUrl, config.runnerKey)
+    this.settings = new SettingsReader(this.api)
     this.git =
       overrides.git ??
       new Git(realExec, config.ghBin, undefined, undefined, {
@@ -191,6 +200,11 @@ export class Daemon {
       console.error(REFUSED_LINE)
     }
     await this.backOff()
+  }
+
+  /** The start's configuration with the board's settings read now, for one piece of work. */
+  private async workConfig(): Promise<WorkConfig> {
+    return { ...this.config, ...(await this.settings.read()) }
   }
 
   private async claim(kinds: readonly RunKind[]): Promise<Work | null> {
@@ -559,7 +573,7 @@ export class Daemon {
           this.overrides.checkCommand ??
           ((command, worktree, env, _shell, contained) =>
             checkTestCommand(command, worktree, env, this.config.projectShell ?? 'sh', contained)),
-        config: this.config,
+        config: await this.workConfig(),
         runnerCode: this.startCode,
         currentCode: this.fingerprint,
         signal: controller.signal,
@@ -719,8 +733,8 @@ export class Daemon {
           return help === null ? null : helpWithOwnClones(help, this.config.home)
         },
         release: (work) => this.api.releaseHelp(work.id, this.config.runnerId),
-        carry: (work) =>
-          carryHelp(work, deps).catch((error: unknown) => {
+        carry: async (work) =>
+          carryHelp(work, { ...deps, config: await this.workConfig() }).catch((error: unknown) => {
             console.error(
               `board-cli: help ${work.id}: ${error instanceof Error ? error.message : String(error)}`,
             )
@@ -735,8 +749,8 @@ export class Daemon {
           return ideas === null ? null : ideasWithOwnClones(ideas, this.config.home)
         },
         release: (work) => this.api.releaseIdeas(work.run.id, this.config.runnerId),
-        carry: (work) =>
-          carryIdeas(work, deps).catch((error: unknown) => {
+        carry: async (work) =>
+          carryIdeas(work, { ...deps, config: await this.workConfig() }).catch((error: unknown) => {
             console.error(
               `board-cli: ideas run ${work.run.id}: ${error instanceof Error ? error.message : String(error)}`,
             )
@@ -753,15 +767,17 @@ export class Daemon {
           return mockup === null ? null : mockupWithOwnClones(mockup, this.config.home)
         },
         release: (work) => this.api.releaseMockup(work.run.id, this.config.runnerId),
-        carry: (work) =>
-          carryMockup(work, deps).catch((error: unknown) => {
-            console.error(
-              `board-cli: mockup run ${work.run.id}: ${error instanceof Error ? error.message : String(error)}`,
-            )
-            return this.api
-              .failMockup(work.run.id, 'the mockup session could not run')
-              .catch(() => undefined)
-          }),
+        carry: async (work) =>
+          carryMockup(work, { ...deps, config: await this.workConfig() }).catch(
+            (error: unknown) => {
+              console.error(
+                `board-cli: mockup run ${work.run.id}: ${error instanceof Error ? error.message : String(error)}`,
+              )
+              return this.api
+                .failMockup(work.run.id, 'the mockup session could not run')
+                .catch(() => undefined)
+            },
+          ),
       }),
     ])
     // The code moved: a help in hand cannot finish, so it ends now rather than at the exit.
@@ -859,9 +875,7 @@ export async function main(): Promise<void> {
       ghBin: gh.bin,
       projectShell: projectShell(where),
     }
-    untestedLine = await checkClaudeVersion(config.claudeBin, {
-      allowUntested: config.allowUntested,
-    })
+    untestedLine = await checkClaudeVersion(config.claudeBin)
     // Last of the checks, and before the daemon writes anything of its own into the home.
     claimHome(config.home, config.boardUrl)
     // Only now is the home this board's to write in; no claim has been sent yet.

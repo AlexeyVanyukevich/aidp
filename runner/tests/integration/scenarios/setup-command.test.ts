@@ -14,6 +14,7 @@ import {
   base,
   builds,
   daemon,
+  db,
   draftingTask,
   eventsOf,
   fleet,
@@ -101,17 +102,66 @@ describe('the setup command', () => {
     expect(f.calls().length).toBeGreaterThan(0)
   })
 
-  it('kills a setup command that outlives the timeout, and blocks the run', async () => {
-    await setSetup('echo started; sleep 30')
-    const taskId = await approvedTask()
-    const f = fleet({ planner: [[{ tool: 'save_plan', args: PLAN }]] }, { TEST_TIMEOUT_MS: '500' })
-    expect(await f.daemon().runOnce()).toBe('released')
-    expect(await task(taskId)).toMatchObject({
-      state: 'blocked',
-      block: { cause: 'step_failed', stage: 'prepare' },
-    })
-    const sent = (await eventsOf('tool_call')).find((e) => e.tool === 'setup_command')
-    expect(sent).toMatchObject({ status: 'error', payload: { timed_out: true } })
-    expect(f.calls()).toHaveLength(0)
-  })
+  // The project's own timeout bounds both commands; no environment variable is set here.
+  const TIMEOUTS: {
+    name: string
+    setup: string
+    test: string
+    seconds: number
+    tool: 'setup_command' | 'test_command'
+    ended: boolean
+  }[] = [
+    {
+      name: 'setup, 1 s project',
+      setup: 'sleep 5',
+      test: 'true',
+      seconds: 1,
+      tool: 'setup_command',
+      ended: true,
+    },
+    {
+      name: 'setup, default project',
+      setup: 'sleep 5',
+      test: 'true',
+      seconds: 60,
+      tool: 'setup_command',
+      ended: false,
+    },
+    {
+      name: 'test, 1 s project',
+      setup: 'true',
+      test: 'sleep 5; true',
+      seconds: 1,
+      tool: 'test_command',
+      ended: true,
+    },
+    {
+      name: 'test, default project',
+      setup: 'true',
+      test: 'sleep 5; true',
+      seconds: 60,
+      tool: 'test_command',
+      ended: false,
+    },
+  ]
+  it.each(TIMEOUTS)(
+    'AC10: bounds the command by the project’s timeout ($name)',
+    async ({ setup, test, seconds, tool, ended }) => {
+      await setSetup(setup)
+      await db.updateTable('projects').set({ test_timeout_seconds: seconds }).execute()
+      await db.updateTable('project_test_commands').set({ command: test }).execute()
+      await approvedTask()
+      const f = fleet({
+        planner: [[{ tool: 'save_plan', args: PLAN }]],
+        builder: [builds('export const delays = [1, 2, 4]\n')],
+        verifier: [[report('pass')]],
+      })
+      await f.daemon().runOnce()
+      const sent = (await eventsOf('tool_call')).filter((e) => e.tool === tool)
+      expect(sent.some((e) => (e.payload as { timed_out?: boolean }).timed_out === true)).toBe(
+        ended,
+      )
+    },
+    60_000,
+  )
 })

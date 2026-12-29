@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { projectShell } from '@board/platform'
 import {
+  setBoardProject,
   useScenarioBoard,
   ASK,
   PLAN,
@@ -38,6 +39,7 @@ let origins: string
 let savedBase: string | undefined
 
 beforeEach(async () => {
+  await setBoardProject('PAY')
   origins = mkdtempSync(join(tmpdir(), 'isolated-origins-'))
   execFileSync('git', ['clone', '--bare', target.remote, join(origins, 'owner', 'pay.git')], {
     stdio: 'ignore',

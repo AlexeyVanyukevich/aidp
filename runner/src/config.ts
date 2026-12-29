@@ -20,7 +20,6 @@ export interface RunnerConfig {
   projectShell?: string
   /** Worktrees and run directories live here, outside every repository. */
   home: string
-  testTimeoutMs: number
   claimWaitMs: number
   heartbeatMs: number
   /** How long a paused process has to end its turn before the runner ends it. */
@@ -29,13 +28,23 @@ export interface RunnerConfig {
   stopGraceMs: number
   /** How often a running process's directory is checked for the paused marker. */
   markerPollMs: number
+}
+
+/**
+ * What the board says before each piece of work, held for all of it: the settings the owner
+ * chooses in the app, which are no longer environment variables.
+ */
+export interface WorkSettings {
   /** A Build session whose context reaches this ends at its next clean commit. */
   contextCeilingTokens: number
   /** The key of the board's own project; a run on any other project is a managed project's. */
   boardProjectKey: string
-  /** `CLAUDE_ALLOW_UNTESTED=true`: the runner starts and runs with a Claude Code newer than the tested series. */
+  /** Whether a Claude Code newer than the tested series may carry this work. */
   allowUntested: boolean
 }
+
+/** The configuration a piece of work is carried with: the start's, and the board's settings. */
+export type WorkConfig = RunnerConfig & WorkSettings
 
 /**
  * A refusal of the start configuration: the daemon reports it in one line and exits 1. It lives in
@@ -50,13 +59,6 @@ function positiveInt(env: NodeJS.ProcessEnv, key: string, fallback: number): num
   if (!Number.isInteger(value) || value <= 0)
     throw new ConfigurationError(`Invalid configuration: ${key} must be a positive integer`)
   return value
-}
-
-function allowUntested(env: NodeJS.ProcessEnv): boolean {
-  const raw = env.CLAUDE_ALLOW_UNTESTED?.trim()
-  if (raw === undefined || raw === '' || raw === 'false') return false
-  if (raw === 'true') return true
-  throw new ConfigurationError('Invalid configuration: CLAUDE_ALLOW_UNTESTED must be true or false')
 }
 
 /** Plain http would carry the runner's key in the clear to any board but this machine's. */
@@ -84,14 +86,10 @@ export function loadRunnerConfig(env: NodeJS.ProcessEnv): RunnerConfig {
     ghBin: env.GH_BIN?.trim() || null,
     ...(env.GITHUB_API_URL?.trim() ? { githubApiUrl: env.GITHUB_API_URL.trim() } : {}),
     home: runnerHome(env, homedir()),
-    testTimeoutMs: positiveInt(env, 'TEST_TIMEOUT_MS', 1_800_000),
     claimWaitMs: positiveInt(env, 'CLAIM_WAIT_MS', 30_000),
     heartbeatMs: positiveInt(env, 'HEARTBEAT_MS', 30_000),
     pauseGraceMs: positiveInt(env, 'PAUSE_GRACE_MS', 60_000),
     stopGraceMs: positiveInt(env, 'STOP_GRACE_MS', 10_000),
     markerPollMs: positiveInt(env, 'MARKER_POLL_MS', 500),
-    contextCeilingTokens: positiveInt(env, 'CONTEXT_CEILING_TOKENS', 150_000),
-    boardProjectKey: env.BOARD_PROJECT_KEY?.trim() || 'AIDP',
-    allowUntested: allowUntested(env),
   }
 }
