@@ -35,6 +35,8 @@ export interface TestCommand {
 }
 export interface ProjectWithLinks extends ProjectView {
   run_limit: number
+  /** Seconds a setup or test command may run. */
+  test_timeout_seconds: number
   run_image: string | null
   container_env: string[]
   batch_suggest: BatchSuggest
@@ -205,7 +207,7 @@ export interface Block {
   api_status?: number | null
   window?: 'five_hour' | 'seven_day' | null
   resets_at?: string | null
-  /** When the board resumes the run by itself; present only with RESUME_AT_RESET on. */
+  /** When the board resumes the run by itself; present only with resume after a usage limit on in Settings. */
   resumes_at?: string
 }
 export interface ApprovalOption {
@@ -606,4 +608,16 @@ export interface RunnerView extends RunnerInput {
   last_seen_at: string | null
   /** The unfinished runs it holds, which removing it would fail. */
   unfinished_runs: number
+  /** Whether its runs may go on an untested Claude Code; absent counts as off. */
+  allow_untested?: boolean
+}
+
+/** The board-wide settings the owner chooses in the app. */
+export interface BoardSettings {
+  resume_at_reset: boolean
+  context_ceiling_tokens: number
+  claude_allow_untested: boolean
+  /** On a hosted board, null for a user outside the project. */
+  board_project_key: string | null
+  board_project_set: boolean
 }

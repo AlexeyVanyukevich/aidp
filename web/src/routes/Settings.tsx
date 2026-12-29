@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Field, Input, Notice, Radio, RadioGroup } from '@zellige/react'
@@ -40,6 +40,19 @@ export function Settings() {
       <Notice className="announce">{status}</Notice>
       <Loaded query={commands} failure="This project could not be loaded.">
         {(list) => <TestCommands projectKey={key} list={list} announce={setStatus} />}
+      </Loaded>
+      <Loaded query={projects} failure="This project could not be loaded.">
+        {(list) => {
+          const project = list.find((entry) => entry.key === key)
+          return project === undefined ? null : (
+            <CommandTimeout
+              key={key}
+              projectKey={key}
+              saved={project.test_timeout_seconds}
+              announce={setStatus}
+            />
+          )
+        }}
       </Loaded>
       <Loaded query={projects} failure="This project could not be loaded.">
         {(list) => {
@@ -305,6 +318,76 @@ function GithubToken({
         </form>
       )}
     </>
+  )
+}
+
+/** Why a timeout was not saved, naming what was sent. */
+export function timeoutProblem(error: unknown, sent: string): string {
+  if (invalidField(error) === 'test_timeout_seconds')
+    return `${sent} is not a number of seconds. Enter a whole number from 1 to 86400.`
+  return 'The command timeout could not be saved. Try again.'
+}
+
+/**
+ * How long the project's setup and test commands may run. A save that works says so in the page's
+ * status region and leaves focus on the button; one that fails says so in an alert, which takes
+ * focus.
+ */
+export function CommandTimeout({
+  projectKey,
+  saved,
+  announce,
+}: {
+  projectKey: string
+  saved: number
+  announce: (text: string) => void
+}) {
+  const client = useQueryClient()
+  const heading = useId()
+  const [seconds, setSeconds] = useState(String(saved))
+  const alert = useRef<HTMLDivElement>(null)
+  const save = useMutation({
+    mutationFn: (sent: string) => api.setTestTimeout(projectKey, Number(sent)),
+    onMutate: () => announce(''),
+    onSuccess: async () => {
+      announce('Command timeout saved.')
+      await client.invalidateQueries({ queryKey: ['projects'] })
+    },
+  })
+  useEffect(() => {
+    if (save.isError) alert.current?.focus()
+  }, [save.isError])
+  return (
+    <section aria-labelledby={heading}>
+      <h2 id={heading}>Command timeout</h2>
+      <Notice tone="danger" className="announce" ref={alert} tabIndex={-1}>
+        {save.isError ? timeoutProblem(save.error, save.variables) : ''}
+      </Notice>
+      <form
+        className="register"
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault()
+          save.mutate(seconds)
+        }}
+      >
+        <Field
+          label="Timeout (seconds)"
+          hint="How long this project's setup command or a test command may run before it is ended. The default is 1800 (30 minutes)."
+        >
+          <Input
+            type="number"
+            min={1}
+            max={86400}
+            value={seconds}
+            onChange={(e) => setSeconds(e.target.value)}
+          />
+        </Field>
+        <Button type="submit" variant="primary" busy={save.isPending}>
+          Save timeout
+        </Button>
+      </form>
+    </section>
   )
 }
 
