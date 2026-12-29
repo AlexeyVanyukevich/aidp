@@ -156,8 +156,8 @@ describe.skipIf(suite === null)('a phase and a test command in a container', () 
   it('gives a test command the listed names and a temporary home, not the token (AC20)', async () => {
     const run = suiteRun({
       isolation: { run_image: null, container_env: ['NPM_TOKEN'] },
+      hostedClaude: { token: 'suite-token', blankMessage: 'blank' },
       env: {
-        BOARD_CLAUDE_TOKEN: 'suite-token',
         RUNNER_KEY: 'runner-key',
         HOME_ONLY: 'here',
         NPM_TOKEN: 'npm-value',

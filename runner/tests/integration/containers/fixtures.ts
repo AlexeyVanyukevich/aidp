@@ -76,7 +76,7 @@ export function suiteRun(overrides: Partial<RunContainerOptions> = {}): SuiteRun
     linked: () => [{ key: 'KIT', path: linked }],
     isolation: { run_image: standInTag, container_env: [] },
     boardUrl: 'http://127.0.0.1:1',
-    env: { BOARD_CLAUDE_TOKEN: 'suite-token' },
+    env: {},
     identity: () => Promise.resolve({ name: 'Owner', email: 'owner@example.com' }),
     ...(process.platform === 'linux' && getuid !== undefined && getgid !== undefined
       ? { user: { uid: getuid(), gid: getgid() } }

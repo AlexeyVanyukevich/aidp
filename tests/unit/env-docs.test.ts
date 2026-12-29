@@ -54,6 +54,25 @@ describe('.env.example and the README (AC21)', () => {
   })
 })
 
+describe('BOARD_CLAUDE_TOKEN belongs to a hosted runner (AC21)', () => {
+  it.each(['.env.example', 'README.md'])('%s names it only on lines that say hosted', (file) => {
+    const lines = read(file)
+      .split('\n')
+      .filter((line) => line.includes('BOARD_CLAUDE_TOKEN'))
+    expect(lines.length).toBeGreaterThan(0)
+    for (const line of lines) expect(line).toContain('hosted')
+  })
+  it('is named in the server not at all and in the runner only by the daemon', () => {
+    const named = (dir: string) =>
+      files(join(ROOT, dir))
+        .filter((file) => /\.(ts|tsx)$/.test(file))
+        .filter((file) => readFileSync(file, 'utf8').includes('BOARD_CLAUDE_TOKEN'))
+        .map((file) => relative(ROOT, file).split('\\').join('/'))
+    expect(named('server/src')).toEqual([])
+    expect(named('runner/src')).toEqual(['runner/src/daemon.ts'])
+  })
+})
+
 /** The test files that assert a moved variable is absent, ignored or noticed (AC25). */
 const ALLOWED = [
   'runner/tests/unit/config.test.ts',
