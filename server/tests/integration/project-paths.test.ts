@@ -125,7 +125,7 @@ describe('AC6: the board’s clone counts as a path of the machine that has no r
     const link = join(root, 'link')
     const real = join(root, 'real-home')
     mkdirSync(join(real, 'repos', 'KK'), { recursive: true })
-    symlinkSync(real, link)
+    symlinkSync(real, link, 'junction')
     mkdirSync(join(homes.b, 'repos', 'KK'), { recursive: true })
     await seedOn('KK', { b: '/elsewhere/kk' })
     const onA = await buildTestApp({
