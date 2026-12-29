@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { projectShell } from '@board/platform'
 import {
   setBoardProject,
+  useAccount,
   useScenarioBoard,
   ASK,
   PLAN,
@@ -47,6 +48,8 @@ beforeEach(async () => {
   savedBase = process.env.GIT_CLONE_BASE
   process.env.GIT_CLONE_BASE = origins
   await db.updateTable('projects').set({ run_limit: 2 }).execute()
+  // An isolated run on a local board signs in with an account, never the runner's own token.
+  await useAccount()
 })
 afterEach(() => {
   if (savedBase === undefined) delete process.env.GIT_CLONE_BASE
@@ -155,7 +158,7 @@ function isolated(script: object, engine: FakeEngine, env: NodeJS.ProcessEnv = {
     daemon: () =>
       f.daemonWith(
         { CLAUDE_BIN: join(tmpdir(), 'no-such-claude') },
-        { engine, env: { ...isolatedEnv(), BOARD_CLAUDE_TOKEN: 'token', ...env } },
+        { engine, env: { ...isolatedEnv(), ...env } },
       ),
   }
 }
@@ -424,12 +427,21 @@ const CAUSES: Cause[] = [
     said: 'Linux containers',
   },
   {
-    name: 'no Claude token',
-    arrange: async (_, env) => {
-      delete env.BOARD_CLAUDE_TOKEN
-      return async () => (env.BOARD_CLAUDE_TOKEN = 'token')
+    name: 'no Claude account chosen',
+    arrange: async () => {
+      await db
+        .updateTable('projects')
+        .set({ claude_signin: 'machine', claude_account_id: null })
+        .execute()
+      return async () => {
+        const [account] = await api<{ id: string }[]>('GET', '/api/claude-accounts')
+        await api('PATCH', '/api/projects/PAY', {
+          claude_signin: 'account',
+          claude_account_id: account!.id,
+        })
+      }
     },
-    said: 'BOARD_CLAUDE_TOKEN',
+    said: 'An isolated run needs a Claude account',
   },
   {
     name: 'a default image that does not build',
@@ -481,7 +493,7 @@ const CAUSES: Cause[] = [
 describe('AC28: an isolated run that cannot be isolated', () => {
   it.each(CAUSES)('blocks on $name, and goes on at Resume', async ({ arrange, said }) => {
     const engine = new StandInEngine()
-    const env: NodeJS.ProcessEnv = { ...isolatedEnv(), BOARD_CLAUDE_TOKEN: 'token' }
+    const env: NodeJS.ProcessEnv = isolatedEnv()
     const mend = await arrange(engine, env)
     const taskId = await approvedTask()
     const f = fleet(DELIVERY())
@@ -491,7 +503,7 @@ describe('AC28: an isolated run that cannot be isolated', () => {
     expect((await task(taskId)).block).toMatchObject({ cause: 'step_failed' })
     const errors = await eventsOf('error')
     expect(JSON.stringify(errors.map((e) => e.payload))).toContain(said)
-    expect(engine.execs).toEqual([])
+    expect(engine.claudes()).toEqual([])
     expect(f.calls()).toEqual([])
 
     await mend()
