@@ -70,6 +70,15 @@ describe('the agents', () => {
     expect(prompt).toContain('<plan_answers_left_out>')
   })
 
+  it('tells the planner what a revision and a build answer are', () => {
+    const prompt = AGENTS.planner!.prompt
+    expect(prompt).toContain('names the <previous_plan> of that run and revision')
+    expect(prompt).toContain('applies to that plan and not to the newest')
+    expect(prompt).toContain('<build_answer> is what the owner decided in an earlier run’s Build')
+    expect(prompt).toContain('no withdrawal quotes it')
+    expect(prompt).toContain('<build_answers_left_out>')
+  })
+
   it('tells the builder to follow the commit rules and never bypass hooks', () => {
     const prompt = AGENTS.builder!.prompt
     expect(prompt).toContain('CLAUDE.md')

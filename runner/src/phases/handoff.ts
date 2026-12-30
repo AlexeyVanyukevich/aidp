@@ -29,13 +29,40 @@ export interface HandoffInput {
   plan?: string
   /** A planner starting again: the plans of earlier runs, newest first. Never a `<plan>`. */
   previousPlans?:
-    | { run: number; spec_version?: number | undefined; accepted: boolean; text: string }[]
+    | {
+        run: number
+        spec_version?: number | undefined
+        accepted: boolean
+        text: string
+        /** The plan's revision within its run; absent when unknown. */
+        revision?: number | undefined
+        /** Shown only because an answer refers to it; written when a kept answer names it. */
+        referenced?: boolean | undefined
+      }[]
     | undefined
   /** Spec phase: the base branch and the commit the worktree reads. Build phase: the same, the commit being the merge-base of HEAD with the base. */
   base?: { branch: string; commit?: string }
   /** The owner's words at plan gates on this spec version, oldest first; Plan and Verify only. */
   planAnswers?:
-    | { run: number; spec_version?: number | undefined; approved: boolean; text: string }[]
+    | {
+        run: number
+        spec_version?: number | undefined
+        approved: boolean
+        text: string
+        /** The revision of the plan the answer was written against; Plan handoffs only. */
+        revision?: number | null | undefined
+      }[]
+    | undefined
+  /** Plan only: the owner's Build-time answers of earlier runs, oldest first. */
+  buildAnswers?:
+    | {
+        run: number
+        spec_version?: number | undefined
+        kind: string
+        decision: string
+        request: string
+        text: string
+      }[]
     | undefined
   /** Spec phase of a run queued from Failed: the delivery run that failed, and why. */
   failedRun?: { run: number; reason: string } | null | undefined
@@ -181,11 +208,13 @@ const PLAN_ANSWERS_MAX = 20_000
 const versionAttr = (version: number | undefined) =>
   version === undefined ? '' : ` spec_version="${version}"`
 
+type PlanAnswerInput = NonNullable<HandoffInput['planAnswers']>[number]
+
 /** The newest answers that fit whole in the bound; the first that does not fit ends the walk. */
-function planAnswerTags(
-  answers: { run: number; spec_version?: number | undefined; approved: boolean; text: string }[],
-  own: number | undefined,
-): string[] {
+function splitPlanAnswers(answers: PlanAnswerInput[]): {
+  shown: PlanAnswerInput[]
+  left: PlanAnswerInput[]
+} {
   let total = 0
   let kept = answers.length
   for (let i = answers.length - 1; i >= 0; i--) {
@@ -196,16 +225,53 @@ function planAnswerTags(
     }
     kept = i
   }
-  const tags = answers
-    .slice(kept)
-    .map(
-      (a) =>
-        `<plan_answer run="${a.run}"${versionAttr(a.spec_version ?? own)} approved="${a.approved ? 'yes' : 'no'}">\n${escape(a.text)}\n</plan_answer>`,
-    )
-  const left = answers.slice(0, kept)
+  return { shown: answers.slice(kept), left: answers.slice(0, kept) }
+}
+
+const revisionAttr = (revision: number | null | undefined) =>
+  revision === undefined || revision === null ? '' : ` revision="${revision}"`
+
+function planAnswerTags(
+  shown: PlanAnswerInput[],
+  left: PlanAnswerInput[],
+  own: number | undefined,
+  withRevision: boolean,
+): string[] {
+  const tags = shown.map(
+    (a) =>
+      `<plan_answer run="${a.run}"${versionAttr(a.spec_version ?? own)}${withRevision ? revisionAttr(a.revision) : ''} approved="${a.approved ? 'yes' : 'no'}">\n${escape(a.text)}\n</plan_answer>`,
+  )
   if (left.length > 0) {
     const runs = [...new Set(left.map((a) => a.run))].sort((a, b) => a - b)
     tags.push(`<plan_answers_left_out count="${left.length}" runs="${runs.join(',')}"/>`)
+  }
+  return tags
+}
+
+type BuildAnswerInput = NonNullable<HandoffInput['buildAnswers']>[number]
+
+/** The newest Build answers whose trimmed request and text fit the bound; same walk as above. */
+function buildAnswerTags(answers: BuildAnswerInput[], own: number | undefined): string[] {
+  let total = 0
+  let kept = answers.length
+  for (let i = answers.length - 1; i >= 0; i--) {
+    const a = answers[i]!
+    total += a.request.trim().length + a.text.trim().length
+    if (total > PLAN_ANSWERS_MAX) {
+      kept = i + 1
+      break
+    }
+    kept = i
+  }
+  const tags = answers.slice(kept).map((a) => {
+    const text = a.text.trim()
+    const body = text === '' ? a.request.trim() : `${a.request.trim()}\n\n${text}`
+    return `<build_answer run="${a.run}"${versionAttr(a.spec_version ?? own)} kind="${attr(a.kind)}" decision="${attr(a.decision)}">\n${escape(body)}\n</build_answer>`
+  })
+  const left = answers.slice(0, kept)
+  if (left.length > 0) {
+    const runs = [...new Set(left.map((a) => a.run))].sort((a, b) => a - b)
+    tags.push(`<build_answers_left_out count="${left.length}" runs="${runs.join(',')}"/>`)
   }
   return tags
 }
@@ -342,12 +408,42 @@ export function buildHandoff(input: HandoffInput): string {
         )
         .join('\n')}\n</build_reports>`,
     )
-  for (const previous of input.previousPlans ?? [])
+  const answerSplit =
+    input.phase === 'plan' || input.phase === 'verify'
+      ? splitPlanAnswers(input.planAnswers ?? [])
+      : { shown: [], left: [] }
+  const named = (p: {
+    run: number
+    spec_version?: number | undefined
+    revision?: number | undefined
+  }) =>
+    p.revision !== undefined &&
+    input.phase === 'plan' &&
+    answerSplit.shown.some(
+      (a) =>
+        a.run === p.run &&
+        (a.spec_version ?? input.specVersion) === (p.spec_version ?? input.specVersion) &&
+        a.revision === p.revision,
+    )
+  const previous = input.previousPlans ?? []
+  for (const plan of [
+    ...previous.filter((p) => p.referenced !== true),
+    ...previous.filter((p) => p.referenced === true && named(p)),
+  ])
     parts.push(
-      `<previous_plan run="${previous.run}"${versionAttr(previous.spec_version ?? input.specVersion)} accepted="${previous.accepted ? 'yes' : 'no'}">\n${escape(cut('previous plan', previous.text, 20_000))}\n</previous_plan>`,
+      `<previous_plan run="${plan.run}"${versionAttr(plan.spec_version ?? input.specVersion)}${revisionAttr(input.phase === 'plan' ? plan.revision : undefined)} accepted="${plan.accepted ? 'yes' : 'no'}">\n${escape(cut('previous plan', plan.text, 20_000))}\n</previous_plan>`,
     )
   if (input.phase === 'plan' || input.phase === 'verify')
-    parts.push(...planAnswerTags(input.planAnswers ?? [], input.specVersion))
+    parts.push(
+      ...planAnswerTags(
+        answerSplit.shown,
+        answerSplit.left,
+        input.specVersion,
+        input.phase === 'plan',
+      ),
+    )
+  if (input.phase === 'plan')
+    parts.push(...buildAnswerTags(input.buildAnswers ?? [], input.specVersion))
   if (input.plan !== undefined) parts.push(`<plan>\n${escape(input.plan)}\n</plan>`)
   if (
     (input.phase === 'build' || input.phase === 'verify') &&
