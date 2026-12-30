@@ -50,6 +50,7 @@ import {
   type PlanReviewResult,
   type ReviewResult,
   type Choice,
+  NO_RUN_OPTION,
 } from './approvals'
 import { BatchForm } from './BatchForm'
 import { decisionMode, decisionRenderers, HelpButtons, HelpPanel, HelpResults } from './HelpPanel'
@@ -224,8 +225,10 @@ function GateForm({
             ))}
           </RadioGroup>
           {options.map(
-            (option) =>
-              option.disabled !== undefined && (
+            (option, index) =>
+              option.disabled !== undefined &&
+              // Options may share one reason: it is written once, under its id.
+              options.findIndex((o) => o.disabled?.id === option.disabled?.id) === index && (
                 <span key={option.disabled.id} id={option.disabled.id} className="muted">
                   {option.disabled.reason}
                 </span>
@@ -447,11 +450,15 @@ function SpecGate({
   })
   const send = useMutation({
     mutationFn: async (what: Extract<SpecSend, { send: true }>) => {
-      if (what.action === 'approve') await api.approve(latest.id, what.note)
+      if (what.action === 'approve') await api.approve(latest.id, what.note, what.queueRun)
       else await api.redraft(task.id, what.note)
     },
     onMutate: () => setRefused(undefined),
-    onSuccess: onDecided,
+    onSuccess: (_done, what) => {
+      onDecided()
+      if (what.action === 'approve' && what.queueRun === false)
+        onAnnounce(`${task.key}: spec v${latest.version} approved; no run was queued.`)
+    },
     onError: (error, what) => {
       const refusal = specRefusal(what.action, error)
       if ('field' in refusal) {
@@ -505,6 +512,17 @@ function SpecGate({
           {
             id: 'approve',
             name: 'Approve spec',
+            disabled: approvable ? undefined : { reason: APPROVE_REASON, id: reasonId },
+          },
+          {
+            id: NO_RUN_OPTION,
+            name: 'Approve spec, start no run',
+            ...(approvable
+              ? {
+                  description:
+                    'Approves the spec and leaves the card in Ready with no run. Start run or Mark done comes after.',
+                }
+              : {}),
             disabled: approvable ? undefined : { reason: APPROVE_REASON, id: reasonId },
           },
         ]}
