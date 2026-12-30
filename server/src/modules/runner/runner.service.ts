@@ -1,7 +1,7 @@
 import { chosenCommand, startCommands } from './chosen-command.js'
 import { filedMockup } from '../mockups/mockup.repository.js'
 import { SpecRepository } from '../specs/spec.repository.js'
-import { claimPaths } from '../projects/project.repository.js'
+import { claimPaths, lessonsOf } from '../projects/project.repository.js'
 import { parseProjectCommands } from '../specs/project-commands.js'
 import { sql, type Kysely, type Transaction } from 'kysely'
 import type { Database } from '../../db/schema.js'
@@ -48,6 +48,8 @@ export interface RunWork {
   spec_version: number | null
   /** What the owner asked a redraft to change. */
   note: string | null
+  /** A spec run's: the project's spec lessons as they stand at claim; absent when it has none. */
+  lessons?: string[]
   /**
    * A spec run queued from Failed: the task's newest delivery run and why it failed; else null.
    * Such a run's base version is approved.
@@ -711,6 +713,7 @@ export class RunnerService {
         : null
     const mockup =
       row.kind === 'spec' && row.mockup_id !== null ? await filedMockup(trx, row.mockup_id) : null
+    const lessons = row.kind === 'spec' ? await lessonsOf(trx, row.project_id) : []
     return {
       id: row.id,
       number: row.run_number,
@@ -719,6 +722,7 @@ export class RunnerService {
       ...(row.start ? { start: true } : {}),
       spec_version: row.spec_version,
       note: row.note,
+      ...(lessons.length === 0 ? {} : { lessons: lessons.map((lesson) => lesson.text) }),
       failed_run: failedRun,
       base_md: row.base_md,
       task: {
