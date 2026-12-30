@@ -139,6 +139,22 @@ Backlog → (Draft spec, or the owner saves a spec) → Spec draft → Spec revi
 → (the runner claims) → Running → Review → (the pull request merges, or the owner marks it done)
 → Done. A task in Backlog, Spec review or Failed goes straight to Done on Mark done, or on
 `PATCH /api/tasks/:id` `{ state: 'done' }`, with no pull request involved: a fix made outside a run.
+A Ready card goes to Done the same way: its queued delivery runs end as cancelled in the same
+transaction, so no runner claims one. A Ready card whose queued run continues a pull request (a
+sent-back card) is refused with `409`, so no pull request is left open; the task view's
+`continuing_pr` is true there and the card hides Mark done.
+
+**Approving without a run.** The approve body also takes an optional boolean `queue_run`; any other
+type answers `400 validation_error` naming `queue_run`. With `queue_run: false` the version is
+approved, the note is stored as above and the card moves to Ready, but no run is queued and the
+response's `run_id` is null. Without the field, or with `true`, one delivery run is queued. Such a
+card is idle: the task view carries `awaiting_start`, true for a card in Ready with no queued
+delivery run. `POST /api/tasks/:id/actions/start-run` queues one delivery run of the latest
+approved version for an idle Ready card and leaves the card in Ready, for the runner's claim to
+move; the run reads the version's approval note. It locks the task row first and answers `409`
+for any other card or one with a queued, running, paused or blocked delivery run. The spec gate
+offers "Approve spec, start no run" beside Approve spec; an idle Ready card offers Start run and
+Mark done, and not Cancel run.
 
 - Backlog → Spec draft on **Draft spec**, which needs a description; Spec review → Spec draft on
   **Redraft**, which needs a note. Spec draft → Spec review when the spec run ends having saved a
