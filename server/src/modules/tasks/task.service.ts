@@ -1,4 +1,5 @@
-import type { Kysely } from 'kysely'
+import type { Kysely, Transaction } from 'kysely'
+import { endRunWithFailure, plainFailure } from '../runs/run-failure.repository.js'
 import type { Database } from '../../db/schema.js'
 import { publish } from '../../shared/bus.js'
 import { ConflictError, NotFoundError, ValidationError } from '../../shared/errors.js'
@@ -16,6 +17,41 @@ import type { TaskCard, TaskRepository, TaskView } from './task.repository.js'
 
 /** Where the description and the title may change: before a draft, and between drafts (slice 3 spec, §8). */
 export const DESCRIBABLE: readonly TaskState[] = ['backlog', 'spec_review']
+
+/**
+ * Mark done on a Ready card ends its queued delivery runs, so no runner claims one. A queued run
+ * that continues a pull request is refused: the card would be Done with that pull request open.
+ */
+async function cancelQueuedRuns(trx: Transaction<Database>, taskId: string, now: Date) {
+  const task = await trx
+    .selectFrom('tasks')
+    .select('state')
+    .where('id', '=', taskId)
+    .forUpdate()
+    .executeTakeFirstOrThrow()
+  // A card that is no longer Ready is refused by the move, with its usual 409.
+  if (task.state !== 'ready') return
+  const queued = await trx
+    .selectFrom('runs')
+    .select(['id', 'branch', 'pr_number'])
+    .where('task_id', '=', taskId)
+    .where('kind', '=', 'delivery')
+    .where('status', '=', 'queued')
+    .execute()
+  if (queued.some((run) => run.branch !== null && run.pr_number !== null))
+    throw new ConflictError('This run continues a pull request; cancel it or send it on', {
+      reason: 'continues_pull_request',
+    })
+  const reason = 'the task was marked done'
+  for (const run of queued) {
+    await trx
+      .updateTable('runs')
+      .set({ status: 'cancelled', ended_at: now, queued_at: null, failure_reason: reason })
+      .where('id', '=', run.id)
+      .execute()
+    await endRunWithFailure(trx, run.id, plainFailure('cancelled', reason), null, now)
+  }
+}
 
 export class TaskService {
   constructor(
@@ -51,6 +87,7 @@ export class TaskService {
           .executeTakeFirstOrThrow()
         if (state === 'done') return
       }
+      if (task.state === 'ready') await cancelQueuedRuns(trx, task.id, this.clock())
       await moveTask(trx, task.id, dragged ? 'drag_done' : 'mark_done')
       if (reading !== undefined) await settleStartResult(trx, task.id, reading)
     })

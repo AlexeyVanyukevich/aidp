@@ -75,7 +75,7 @@ const TABLE: Record<
   rerun: { from: ['failed'], to: 'ready' },
   merge: { from: ['review'], to: 'done' },
   drag_done: { from: ['review'], to: 'done' },
-  mark_done: { from: ['backlog', 'spec_review', 'failed'], to: 'done' },
+  mark_done: { from: ['backlog', 'spec_review', 'failed', 'ready'], to: 'done' },
   close_pr: { from: ['review'], to: 'failed' },
   send_back: { from: ['review'], to: 'ready' },
   draft_spec: { from: ['backlog'], to: 'spec_draft' },

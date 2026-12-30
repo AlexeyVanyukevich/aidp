@@ -15,7 +15,7 @@ import { nextState } from './transitions.js'
 import { latestTitleRun } from './task.repository.js'
 import { DESCRIBABLE } from './task.service.js'
 
-export const ACTIONS = ['cancel', 'rerun', 'resume', 'draft-spec'] as const
+export const ACTIONS = ['cancel', 'rerun', 'resume', 'draft-spec', 'start-run'] as const
 export type Action = (typeof ACTIONS)[number]
 
 /** What a resumed agent reads after a block (spec §6). */
@@ -199,6 +199,47 @@ export async function sendBackCard(
     .execute()
 }
 
+/**
+ * Start run: an idle Ready card gets one delivery run of its latest approved version; the card
+ * stays in Ready, for the runner's claim to move. The task row is locked first, so a second
+ * Start run waits and then finds the run this one queued.
+ */
+async function startRun(
+  trx: Transaction<Database>,
+  taskId: string,
+  now: Date,
+  startedBy: string | null,
+): Promise<void> {
+  const task = await trx
+    .selectFrom('tasks')
+    .select('state')
+    .where('id', '=', taskId)
+    .forUpdate()
+    .executeTakeFirst()
+  if (task === undefined) throw new NotFoundError('No such task')
+  if (task.state !== 'ready')
+    throw new ConflictError(`A run cannot start from ${task.state}`, { state: task.state })
+  await lockProjectOfTask(trx, taskId)
+  const active = await trx
+    .selectFrom('runs')
+    .select('id')
+    .where('task_id', '=', taskId)
+    .where('kind', '=', 'delivery')
+    .where('status', 'in', ['queued', 'running', 'paused', 'blocked'])
+    .executeTakeFirst()
+  if (active !== undefined)
+    throw new ConflictError('This card already has a run', { reason: 'run_exists' })
+  const spec = await trx
+    .selectFrom('specs')
+    .select('version')
+    .where('task_id', '=', taskId)
+    .where('status', '=', 'approved')
+    .orderBy('version', 'desc')
+    .executeTakeFirst()
+  if (spec === undefined) throw new ConflictError('This task has no approved spec to run')
+  await queueDeliveryRun(trx, taskId, spec.version, now, startedBy)
+}
+
 export async function performAction(
   db: Kysely<Database>,
   taskId: string,
@@ -227,6 +268,11 @@ export async function performAction(
           field: 'description_md',
         })
       await queueSpecRun(trx, taskId, { baseVersion: null, note: null }, now, startedBy)
+      return
+    }
+
+    if (action === 'start-run') {
+      await startRun(trx, taskId, now, startedBy)
       return
     }
 

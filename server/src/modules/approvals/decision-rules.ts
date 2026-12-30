@@ -83,7 +83,7 @@ export function offered(decision: Decision, facts: DecisionFacts): boolean {
     case 'stopped_run':
       return stopped(facts)
     case 'mark_done':
-      return ['backlog', 'spec_review', 'review', 'failed'].includes(facts.taskState)
+      return ['backlog', 'spec_review', 'ready', 'review', 'failed'].includes(facts.taskState)
     case 'proposal':
       return facts.openProposals.length > 0
     case 'pull_request':

@@ -40,6 +40,7 @@ const ALLOWED: [TaskState, Move, TaskState, Facts?][] = [
   ['backlog', 'mark_done', 'done'],
   ['spec_review', 'mark_done', 'done'],
   ['failed', 'mark_done', 'done'],
+  ['ready', 'mark_done', 'done'],
   // Slice 2: pause, block, resume, and Cancel from the two new waiting states.
   ['running', 'request_approval', 'needs_approval'],
   ['needs_approval', 'answer', 'running'],

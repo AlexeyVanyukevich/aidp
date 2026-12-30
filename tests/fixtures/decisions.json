@@ -42,7 +42,7 @@
     "plan_to_keep": false,
     "checkpoint": false,
     "approval_current": false,
-    "offered": [],
+    "offered": ["mark_done"],
     "stopped_run_actions": [],
     "recommendable_actions": [],
     "has_pull_request": false
