@@ -328,6 +328,12 @@ export interface Block {
   missing?: CannotRunMissing
   command?: string
   output?: string
+  /** A `step_failed` block on a setup or test command: how it ended, and the limit it ran under. */
+  exit_code?: number | null
+  timed_out?: boolean
+  timeout_seconds?: number
+  /** A block on a setup or test command's result: how long the machine slept while it ran. */
+  slept_ms?: number
   /** A `refused` block: something outside the run refused it. */
   refusal?: RefusalKind
   /** A `sign_in` refusal while a Claude account was chosen: the account's name, never its token. */
