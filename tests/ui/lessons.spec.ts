@@ -271,7 +271,12 @@ test('a long lesson wraps inside a narrow window', async ({ page, request }) => 
   const long = 'x'.repeat(500)
   const s = await projectWith(page, request, [long])
   await s.heading(1).click()
-  const box = await s.item.getByText(long).boundingBox()
-  expect(box!.x + box!.width).toBeLessThanOrEqual(360)
+  // The text's own extent: a paragraph's box stays in the window while unwrapped text runs out.
+  const textEnd = await s.item.getByText(long).evaluate((element) => {
+    const range = document.createRange()
+    range.selectNodeContents(element)
+    return range.getBoundingClientRect().right
+  })
+  expect(textEnd).toBeLessThanOrEqual(360)
   await expectAccessible(page)
 })
