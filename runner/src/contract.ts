@@ -270,10 +270,38 @@ export interface RunWork {
    * board, for one carried on this machine.
    */
   isolation?: Isolation | null
-  /** Earlier plans for a planner starting again; absent from an older board. */
-  previous_plans?: { run: number; spec_version?: number; accepted: boolean; body_md: string }[]
-  /** The owner's words at earlier plan gates on this spec version; absent from an older board. */
-  plan_answers?: { run: number; spec_version?: number; approved: boolean; text: string }[]
+  /**
+   * Earlier plans for a planner starting again, plus those a worded answer refers to
+   * (`referenced`); absent from an older board. Answers count on every spec version.
+   */
+  previous_plans?: {
+    run: number
+    spec_version?: number
+    accepted: boolean
+    body_md: string
+    revision?: number
+    referenced?: boolean
+  }[]
+  /**
+   * The owner's words at plan gates, with the revision of the plan each was written against;
+   * absent from an older board. Given on every spec version.
+   */
+  plan_answers?: {
+    run: number
+    spec_version?: number
+    approved: boolean
+    text: string
+    revision?: number | null
+  }[]
+  /** The owner's Build-time answers on every spec version; absent from an older board. */
+  build_answers?: {
+    run: number
+    spec_version?: number
+    kind: string
+    decision: string
+    request: string
+    text: string
+  }[]
   /** The owner's note on the approved plan, given with Approve plan; absent from an older board. */
   plan_note?: string | null
   /** The plan a Re-run copied into this run: no planner starts. Absent from an older board. */

@@ -495,6 +495,55 @@ describe('a re-planning run', () => {
   })
 })
 
+describe('a re-planning run with revisions and build answers', () => {
+  it('AC12: passes revision and referenced on, and only earlier runs’ build answers', async () => {
+    const h = harness({ confidence: ['medium'] })
+    const entry = (run: number, text: string) => ({
+      run,
+      spec_version: 1,
+      kind: 'question',
+      decision: 'answered',
+      request: 'Which?',
+      text,
+    })
+    const work = {
+      kind: 'start',
+      run: {
+        ...RUN,
+        previous_plans: [
+          {
+            run: 1,
+            spec_version: 1,
+            accepted: false,
+            body_md: 'newest',
+            revision: 2,
+            referenced: false,
+          },
+          {
+            run: 1,
+            spec_version: 1,
+            accepted: false,
+            body_md: 'first',
+            revision: 1,
+            referenced: true,
+          },
+        ],
+        plan_answers: [{ run: 1, spec_version: 1, approved: false, text: 'fix', revision: 1 }],
+        build_answers: [entry(1, 'from run one'), entry(RUN.number, 'from this run')],
+      },
+    } as Extract<Work, { kind: 'start' }>
+    await carryOut(work, h.deps)
+    const plan = h.handoffs['plan-1'] ?? ''
+    expect(plan).toContain('<previous_plan run="1" spec_version="1" revision="2" accepted="no">')
+    expect(plan).toContain('<previous_plan run="1" spec_version="1" revision="1" accepted="no">')
+    expect(plan).toContain('<plan_answer run="1" spec_version="1" revision="1" approved="no">')
+    expect(plan).toContain('from run one')
+    expect(plan).not.toContain('from this run')
+    expect(h.handoffs['verify-1'] ?? '').not.toContain('<build_answer')
+    expect(h.handoffs['verify-1'] ?? '').not.toContain('revision=')
+  })
+})
+
 describe('a run with a plan note', () => {
   const ELEMENT = '<plan_note>\nKeep tests in tests/unit.\n</plan_note>'
   it('AC7: both Build handoffs and the Verify handoff carry it, through a failed Verify', async () => {

@@ -502,9 +502,12 @@ export async function carryOut(
           spec_version: p.spec_version,
           accepted: p.accepted,
           text: p.body_md,
+          revision: p.revision,
+          referenced: p.referenced,
         })),
         // The planner's resume message already carries the run's own answers.
         planAnswers: (run.plan_answers ?? []).filter((a) => a.run !== run.number),
+        buildAnswers: (run.build_answers ?? []).filter((a) => a.run !== run.number),
       })
     const plan = state.planId === null ? undefined : await artifact('plan', { id: state.planId })
     if (plan === undefined)
@@ -577,9 +580,9 @@ export async function carryOut(
       ...(testsSince === null ? {} : { testsSince }),
       diff: { text: diff, path: resolve(runDir, VERIFY_DIFF_FILE) },
       // Verify relies only on the answers given on the version it checks.
-      planAnswers: (run.plan_answers ?? []).filter(
-        (a) => a.spec_version === undefined || a.spec_version === run.spec_version,
-      ),
+      planAnswers: (run.plan_answers ?? [])
+        .filter((a) => a.spec_version === undefined || a.spec_version === run.spec_version)
+        .map(({ revision: _revision, ...a }) => a),
     })
   }
 

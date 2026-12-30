@@ -1016,3 +1016,112 @@ describe('the mockup file of a spec run (AC25)', () => {
     }
   })
 })
+
+describe('buildHandoff with revisions and referenced plans', () => {
+  const PLANNER = { ...BASE, phase: 'plan' as const, attempt: 1, summaries: [], specVersion: 1 }
+  const plan = (revision: number | undefined, referenced: boolean, text = 'p') => ({
+    run: 1,
+    spec_version: 1,
+    accepted: false,
+    text,
+    revision,
+    referenced,
+  })
+  const answer = (revision: number | null | undefined, size = 10) => ({
+    run: 1,
+    spec_version: 1,
+    approved: false,
+    text: 'a'.repeat(size),
+    revision,
+  })
+
+  it('AC7: revisions are written, the referenced plan after the unflagged ones', () => {
+    const text = buildHandoff({
+      ...PLANNER,
+      previousPlans: [plan(3, false), plan(1, true)],
+      planAnswers: [answer(1), answer(3)],
+    })
+    const at = [
+      '<previous_plan run="1" spec_version="1" revision="3" accepted="no">',
+      '<previous_plan run="1" spec_version="1" revision="1" accepted="no">',
+      '<plan_answer run="1" spec_version="1" revision="1" approved="no">',
+      '<plan_answer run="1" spec_version="1" revision="3" approved="no">',
+    ].map((t) => text.indexOf(t))
+    expect(at.every((i) => i >= 0)).toBe(true)
+    expect(at).toEqual([...at].sort((a, b) => a - b))
+  })
+
+  it('AC7: a referenced plan whose only answer was left out is not written', () => {
+    const answers = [answer(1, 4_000), ...[3, 3, 3, 3, 3].map((r) => answer(r, 4_000))]
+    const text = buildHandoff({
+      ...PLANNER,
+      previousPlans: [plan(3, false), plan(1, true)],
+      planAnswers: answers,
+    })
+    expect(text).toContain('<plan_answers_left_out count="1" runs="1"/>')
+    expect(text).toContain('revision="3" accepted')
+    expect(text).not.toContain('<previous_plan run="1" spec_version="1" revision="1"')
+  })
+
+  it('AC8: with no revision every tag is as before and a referenced plan is not written', () => {
+    const text = buildHandoff({
+      ...PLANNER,
+      previousPlans: [plan(undefined, false), plan(undefined, true, 'ref')],
+      planAnswers: [answer(undefined), answer(null)],
+    })
+    expect(text).toContain('<previous_plan run="1" spec_version="1" accepted="no">')
+    expect(text).toContain('<plan_answer run="1" spec_version="1" approved="no">')
+    expect(text).not.toContain('revision=')
+    expect(text).not.toContain('ref\n</previous_plan>')
+  })
+
+  it('AC15: a verify handoff leaves the revision off, a plan handoff has it', () => {
+    const answers = [answer(2)]
+    const verify = buildHandoff({ ...BASE, phase: 'verify', specVersion: 1, planAnswers: answers })
+    expect(verify).toContain('<plan_answer run="1" spec_version="1" approved="no">')
+    expect(verify).not.toContain('revision=')
+    expect(buildHandoff({ ...PLANNER, planAnswers: answers })).toContain('revision="2"')
+  })
+})
+
+describe('buildHandoff with build answers', () => {
+  const PLANNER = { ...BASE, phase: 'plan' as const, attempt: 1, summaries: [], specVersion: 1 }
+  const built = (run: number, text: string, request = 'src/a.ts') => ({
+    run,
+    spec_version: 1,
+    kind: 'out_of_plan',
+    decision: 'allow',
+    request,
+    text,
+  })
+
+  it('AC11: escaped tags follow the plan answers and precede the constraints', () => {
+    const text = buildHandoff({
+      ...PLANNER,
+      planAnswers: [{ run: 1, approved: false, text: 'w' }],
+      buildAnswers: [built(1, 'use <b> & c'), built(2, '', 'x.ts')],
+    })
+    expect(text).toContain(
+      '<build_answer run="1" spec_version="1" kind="out_of_plan" decision="allow">\nsrc/a.ts\n\nuse &lt;b&gt; &amp; c\n</build_answer>',
+    )
+    expect(text).toContain('decision="allow">\nx.ts\n</build_answer>')
+    const at = ['</plan_answer>', '<build_answer', '<constraints>'].map((t) => text.indexOf(t))
+    expect(at.every((i) => i >= 0)).toBe(true)
+    expect(at).toEqual([...at].sort((a, b) => a - b))
+  })
+
+  it('AC11: over the bound the newest stay whole and the left-out tag ends the list', () => {
+    const list = [1, 2, 3, 4].map((r) => built(r, 'x'.repeat(9_000), ''))
+    const text = buildHandoff({ ...PLANNER, buildAnswers: list })
+    expect(text).toContain('<build_answers_left_out count="2" runs="1,2"/>')
+    expect(text.match(/<build_answer run=/g)).toHaveLength(2)
+    expect(text.indexOf('<build_answers_left_out')).toBeGreaterThan(
+      text.lastIndexOf('</build_answer>'),
+    )
+  })
+
+  it.each(['build', 'verify'] as const)('AC11: a %s handoff carries none', (phase) => {
+    const text = buildHandoff({ ...BASE, phase, buildAnswers: [built(1, 'w')] })
+    expect(text).not.toContain('<build_answer')
+  })
+})
