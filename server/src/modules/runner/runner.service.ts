@@ -25,7 +25,7 @@ import {
 import { allowedFiles, approvedMigrations, type Answer } from '../approvals/approval-rules.js'
 import { openApproval } from '../approvals/approval.service.js'
 import { planAnswers, planNote, previousPlans } from '../tasks/plan-history.js'
-import { loadPlanHistory } from '../tasks/plan-history.queries.js'
+import { loadBuildAnswers, loadPlanHistory } from '../tasks/plan-history.queries.js'
 import { claimableRun, localRun, lockClaimant } from '../runners/eligibility.js'
 import { REMOVAL_CAUSES } from '../runners/endings.js'
 import { moveFacts, moveTask } from '../tasks/task.moves.js'
@@ -109,10 +109,38 @@ export interface RunWork {
   }[]
   /**
    * A delivery run's earlier plans for a planner starting again: the newest on this spec
-   * version, and the newest accepted one when that was not. Empty for a run holding a copied plan.
+   * version, and the newest accepted one when that was not, then each earlier plan a worded
+   * answer refers to (`referenced`). Empty for a run holding a copied plan. Each carries its
+   * revision within its run; answers count on every spec version.
    */
-  previous_plans: { run: number; spec_version: number; accepted: boolean; body_md: string }[]
-  plan_answers: { run: number; spec_version: number; approved: boolean; text: string }[]
+  previous_plans: {
+    run: number
+    spec_version: number
+    accepted: boolean
+    body_md: string
+    revision?: number
+    referenced?: boolean
+  }[]
+  /**
+   * The owner's words at plan gates, each with the revision of the plan it was written against
+   * (null when none matches), given on every spec version.
+   */
+  plan_answers: {
+    run: number
+    spec_version: number
+    approved: boolean
+    text: string
+    revision?: number | null
+  }[]
+  /** The owner's Build-time answers of every spec version; never plan-gate answers. */
+  build_answers?: {
+    run: number
+    spec_version: number
+    kind: string
+    decision: string
+    request: string
+    text: string
+  }[]
   /**
    * A spec or delivery run carried in a clone and a container of its own, with the project's
    * current image and variable names; null for every other run.
@@ -612,6 +640,7 @@ export class RunnerService {
         : undefined
     let previous: RunWork['previous_plans'] = []
     let answers: RunWork['plan_answers'] = []
+    let buildAnswerList: NonNullable<RunWork['build_answers']> = []
     let note: string | null = null
     let failedRun: RunWork['failed_run'] = null
     if (row.kind === 'spec' && row.spec_status === 'approved') {
@@ -629,18 +658,29 @@ export class RunnerService {
       const { plans, approvals } = await loadPlanHistory(trx, row.task_id)
       if (kept === undefined)
         previous = previousPlans(plans, approvals, row.spec_version, runId).map(
-          ({ plan, accepted, specVersion }) => ({
+          ({ plan, accepted, specVersion, revision, referenced }) => ({
             run: plan.runNumber,
             spec_version: specVersion ?? row.spec_version!,
             accepted,
             body_md: plan.bodyMd,
+            revision,
+            referenced,
           }),
         )
-      answers = planAnswers(approvals).map((a) => ({
+      answers = planAnswers(approvals, plans).map((a) => ({
         run: a.run,
         spec_version: a.specVersion ?? row.spec_version!,
         approved: a.approved,
         text: a.text,
+        revision: a.revision,
+      }))
+      buildAnswerList = (await loadBuildAnswers(trx, row.task_id)).map((b) => ({
+        run: b.run,
+        spec_version: b.specVersion ?? row.spec_version!,
+        kind: b.kind,
+        decision: b.decision,
+        request: b.request,
+        text: b.text,
       }))
       note = planNote(plans, approvals, runId)
     }
@@ -728,6 +768,7 @@ export class RunnerService {
             },
       previous_plans: previous,
       plan_answers: answers,
+      build_answers: buildAnswerList,
       plan_note: note,
       kept_plan:
         kept === undefined || kept.copied_from_run === null

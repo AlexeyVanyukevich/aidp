@@ -1,5 +1,6 @@
 import type { Kysely } from 'kysely'
 import type { Database } from '../../db/schema.js'
+import { buildAnswers, type BuildAnswer, type BuildApprovalRecord } from './build-answers.js'
 import { planToKeep, type PlanApprovalRecord, type PlanRecord } from './plan-history.js'
 
 function withdrawnOf(data: unknown): { criterion: string; answer: string }[] {
@@ -76,6 +77,51 @@ export async function loadPlanHistory(
       answeredAt: row.answered_at ?? new Date(0),
     })),
   }
+}
+
+/**
+ * The owner's answers to every `out_of_plan`, `migration`, `question` and `questions` request
+ * raised in a Build phase of a delivery run of this task, oldest answered first.
+ */
+export async function loadBuildAnswers(
+  db: Kysely<Database>,
+  taskId: string,
+): Promise<BuildAnswer[]> {
+  const rows = await db
+    .selectFrom('approval_requests')
+    .innerJoin('runs', 'runs.id', 'approval_requests.run_id')
+    .innerJoin('phases', 'phases.id', 'approval_requests.phase_id')
+    .select([
+      'approval_requests.id',
+      'approval_requests.kind',
+      'approval_requests.question',
+      'approval_requests.options',
+      'approval_requests.files',
+      'approval_requests.questions',
+      'approval_requests.answer',
+      'approval_requests.answered_at',
+      'runs.number',
+      'runs.spec_version',
+    ])
+    .where('runs.task_id', '=', taskId)
+    .where('runs.kind', '=', 'delivery')
+    .where('phases.name', '=', 'build')
+    .where('approval_requests.kind', 'in', ['out_of_plan', 'migration', 'question', 'questions'])
+    .where('approval_requests.status', '=', 'answered')
+    .execute()
+  const records: BuildApprovalRecord[] = rows.map((row) => ({
+    id: row.id,
+    runNumber: row.number,
+    specVersion: row.spec_version,
+    kind: row.kind as BuildApprovalRecord['kind'],
+    question: row.question,
+    options: row.options as BuildApprovalRecord['options'],
+    files: row.files,
+    questions: row.questions as BuildApprovalRecord['questions'],
+    answer: row.answer,
+    answeredAt: row.answered_at ?? new Date(0),
+  }))
+  return buildAnswers(records)
 }
 
 /** The plan a Re-run of this task would keep, on the spec version its new run would carry. */

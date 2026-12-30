@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
 import {
@@ -1687,7 +1688,16 @@ describe('claiming a re-run', () => {
     expect(work.run).toMatchObject({
       number: 2,
       kept_plan: null,
-      previous_plans: [{ run: 1, spec_version: 1, accepted: true, body_md: 'plan one' }],
+      previous_plans: [
+        {
+          run: 1,
+          spec_version: 1,
+          accepted: true,
+          body_md: 'plan one',
+          revision: 1,
+          referenced: false,
+        },
+      ],
     })
   })
 
@@ -1712,8 +1722,126 @@ describe('claiming a re-run', () => {
     expect((await rerun(taskId, 'again')).statusCode).toBe(200)
     const work = (await claim()).json().work
     expect(work.run.plan_answers).toEqual([
-      { run: 1, spec_version: 1, approved: false, text: 'keep tests in tests/unit' },
+      { run: 1, spec_version: 1, approved: false, text: 'keep tests in tests/unit', revision: 1 },
     ])
+  })
+
+  it('AC5: hands a re-planning run the revision of each answer and the plans they name', async () => {
+    const { taskId, runId } = await failedRun1()
+    const t = (n: number) => new Date(now.getTime() + n * 1000)
+    await db()
+      .deleteFrom('artifacts')
+      .where('run_id', '=', runId)
+      .where('kind', '=', 'plan')
+      .execute()
+    for (const [n, body] of [
+      [1, 'plan A'],
+      [2, 'plan B'],
+      [3, 'plan C'],
+    ] as const)
+      await db()
+        .insertInto('artifacts')
+        .values({
+          run_id: runId,
+          phase_id: null,
+          kind: 'plan',
+          body_md: body,
+          data: JSON.stringify({ ...PLAN, confidence: 'medium' }),
+          created_at: t(n),
+        })
+        .execute()
+    for (const [n, body, text] of [
+      [10, 'plan A', 'Remove step 5'],
+      [11, 'plan C', 'Rename it'],
+    ] as const)
+      await db()
+        .insertInto('approval_requests')
+        .values({
+          run_id: runId,
+          kind: 'plan',
+          question: 'Approve?',
+          options: '[]',
+          context_md: body,
+          status: 'answered',
+          answer: JSON.stringify({ text }),
+          answered_at: t(n),
+        })
+        .execute()
+    expect((await rerun(taskId, 'again')).statusCode).toBe(200)
+    const run = (await claim()).json().work.run
+    expect(
+      run.previous_plans.map((p: { revision: number; referenced: boolean }) => [
+        p.revision,
+        p.referenced,
+      ]),
+    ).toEqual([
+      [3, false],
+      [1, true],
+    ])
+    expect(run.plan_answers.map((a: { revision: number }) => a.revision)).toEqual([1, 3])
+  })
+
+  it('AC10: hands a run the Build-time answers, apart from the plan answers', async () => {
+    const { taskId, runId } = await failedRun1()
+    const phase = async (name: 'plan' | 'build') => {
+      const id = randomUUID()
+      await db()
+        .insertInto('phases')
+        .values({
+          id,
+          run_id: runId,
+          name,
+          attempt: 1,
+          agent: 'x',
+          model: 'sonnet',
+          status: 'succeeded',
+          started_at: now,
+        })
+        .execute()
+      return id
+    }
+    const build = await phase('build')
+    const planPhase = await phase('plan')
+    const ask = (kind: 'out_of_plan' | 'question', phaseId: string, answer: object, n: number) =>
+      db()
+        .insertInto('approval_requests')
+        .values({
+          run_id: runId,
+          phase_id: phaseId,
+          kind,
+          question: 'Which?',
+          options: JSON.stringify([{ id: 'x', label: 'Xs' }]),
+          status: 'answered',
+          answer: JSON.stringify(answer),
+          files: kind === 'out_of_plan' ? JSON.stringify(['src/z.ts']) : null,
+          answered_at: new Date(now.getTime() + n * 1000),
+        })
+        .execute()
+    await ask('out_of_plan', build, { option_id: 'allow', text: 'ok' }, 20)
+    await ask('question', build, { option_id: 'x' }, 21)
+    await ask('question', planPhase, { option_id: 'x' }, 22)
+    await answerPlanGate(runId, 'plan words')
+    expect((await rerun(taskId, 'again')).statusCode).toBe(200)
+    const run = (await claim()).json().work.run
+    expect(run.build_answers).toEqual([
+      {
+        run: 1,
+        spec_version: 1,
+        kind: 'out_of_plan',
+        decision: 'allow',
+        request: 'src/z.ts',
+        text: 'ok',
+      },
+      {
+        run: 1,
+        spec_version: 1,
+        kind: 'question',
+        decision: 'answered',
+        request: 'Which?',
+        text: 'Xs',
+      },
+    ])
+    expect(run.plan_answers.map((a: { text: string }) => a.text)).toEqual(['plan words'])
   })
 
   it('hands a run that keeps its plan the answers, and no previous plans', async () => {
@@ -1722,7 +1850,7 @@ describe('claiming a re-run', () => {
     expect((await rerun(taskId, 'keep')).statusCode).toBe(200)
     const run = (await claim()).json().work.run
     expect(run.plan_answers).toEqual([
-      { run: 1, spec_version: 1, approved: false, text: 'keep tests in tests/unit' },
+      { run: 1, spec_version: 1, approved: false, text: 'keep tests in tests/unit', revision: 1 },
     ])
     expect(run.previous_plans).toEqual([])
   })
@@ -1783,8 +1911,8 @@ describe('claiming a re-run', () => {
     const resumed = (await claim()).json().work
     expect(resumed.kind).toBe('resume')
     expect(resumed.run.plan_answers).toEqual([
-      { run: 1, spec_version: 1, approved: false, text: 'from run one' },
-      { run: 2, spec_version: 1, approved: false, text: 'from run two' },
+      { run: 1, spec_version: 1, approved: false, text: 'from run one', revision: 1 },
+      { run: 2, spec_version: 1, approved: false, text: 'from run two', revision: null },
     ])
   })
 })
