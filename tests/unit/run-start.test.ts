@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { background, foreground, type Machine, OUTPUT_LOST, type Part } from '../../scripts/run.js'
@@ -200,6 +200,132 @@ describe('a start that comes up (background)', () => {
     })
     await background(m)
     expect(w.out.at(-1)).toBe('✓ Running in the background')
+  })
+})
+
+describe('watching that the parts are alive', () => {
+  const pidFiles = (w: World) => readdirSync(w.runDir).filter((f) => f.endsWith('.pid'))
+
+  it.each<{ name: string; parts: Part[] }>([
+    { name: 'the whole board', parts: ['server', 'web', 'runner'] },
+    { name: 'the runner alone', parts: ['runner'] },
+  ])('Windows, $name: the watch asks only whether each pid exists', async ({ parts }) => {
+    let from: { runs: number; kills: number } | undefined
+    let seen: { runs: World['runs']; kills: World['kills'] } | undefined
+    const { w, m } = boardWorld({
+      platform: 'win32',
+      ...UP,
+      tick: (self, elapsed) => {
+        if (from === undefined && elapsed >= 5_000)
+          from = { runs: self.runs.length, kills: self.kills.length }
+        if (seen === undefined && elapsed >= 60_000) {
+          // Taken before the signal, so the stop's own looks are not counted.
+          seen = { runs: self.runs.slice(from?.runs), kills: self.kills.slice(from?.kills) }
+          self.signals.emit('SIGINT')
+        }
+      },
+    })
+    expect(await foreground(m, parts)).toBe(130)
+    expect(seen?.runs).toEqual([])
+    const asked = new Set(seen?.kills.filter((k) => k.signal === 0).map((k) => k.pid))
+    expect([...asked].sort()).toEqual(parts.map((p) => PIDS[p]).sort())
+  })
+
+  it('Windows, --bg: PowerShell runs only for the start time of each part', async () => {
+    const { w, m } = boardWorld({
+      platform: 'win32',
+      answers: { [HEALTH]: { status: 200, from: 5_000 }, [WEB]: { status: 200, from: 5_000 } },
+      claimingAt: 1_000,
+    })
+    await background(m)
+    const asked = w.runs
+      .filter((r) => r.command.endsWith('powershell.exe'))
+      .map((r) => Number(/ProcessId=(\d+)/.exec(r.args.join(' '))?.[1]))
+    expect(asked).toEqual([PIDS.server, PIDS.web, PIDS.runner])
+  })
+
+  it('Windows: the start check gives up at once on a part that has exited', async () => {
+    const { w, m } = boardWorld({
+      platform: 'win32',
+      answers: { [HEALTH]: { status: 200 } },
+      claimingAt: 1_000,
+      tick: (self, elapsed) => {
+        if (elapsed >= 2_000) self.end(PIDS.web)
+      },
+    })
+    await expect(background(m)).rejects.toBeInstanceOf(Died)
+    expect(w.err.join('')).toContain('✗ The web app did not come up on port 5174.\n')
+    expect(w.endedAt[0]).toBeLessThan(35_000)
+  })
+
+  it.each<{ name: string; platform: NodeJS.Platform }>([
+    { name: 'Windows: its pid', platform: 'win32' },
+    { name: 'Ubuntu: its group id', platform: 'linux' },
+  ])('$name taken after a part exited does not bring it back', async ({ platform }) => {
+    const { w, m } = boardWorld({
+      platform,
+      ...UP,
+      tick: (self, elapsed) => {
+        if (elapsed === 5_000) self.end(PIDS.web)
+        if (elapsed === 6_000) {
+          self.procs.set(PIDS.web, { pid: PIDS.web, command: 'node.exe', startedAt: self.now() })
+          if (platform !== 'win32') self.groups.add(PIDS.web)
+        }
+        if (elapsed === 8_000) {
+          self.end(PIDS.server)
+          self.end(PIDS.runner)
+        }
+      },
+    })
+    expect(await foreground(m)).toBe(0)
+    expect(w.ends).toEqual([])
+    expect(pidFiles(w)).toEqual([])
+  })
+
+  it('Ubuntu: a part whose launcher has gone is alive while its group is', async () => {
+    const { w, m } = boardWorld({
+      platform: 'linux',
+      ...UP,
+      tick: (self, elapsed) => {
+        if (elapsed === 5_000) self.procs.delete(PIDS.web)
+        if (elapsed === 6_000) {
+          self.end(PIDS.server)
+          self.end(PIDS.runner)
+        }
+        if (elapsed === 10_000) self.groups.delete(PIDS.web)
+      },
+    })
+    expect(await foreground(m)).toBe(0)
+    expect(w.elapsed).toBeGreaterThanOrEqual(10_000)
+    expect(w.ends).toEqual([])
+    expect(pidFiles(w)).toEqual([])
+  })
+
+  it('Windows: parts whose pid files are gone are gone', async () => {
+    const { w, m } = boardWorld({
+      platform: 'win32',
+      ...UP,
+      tick: (self, elapsed) => {
+        if (elapsed === 5_000)
+          for (const file of pidFiles(self)) rmSync(join(self.runDir, file), { force: true })
+      },
+    })
+    expect(await foreground(m)).toBe(0)
+    expect(w.procs.size).toBe(3)
+  })
+
+  it('Windows: the stop ends nothing for a pid another process has taken', async () => {
+    const { w, m } = boardWorld({
+      platform: 'win32',
+      ...UP,
+      tick: (self, elapsed) => {
+        if (elapsed === 5_000)
+          self.procs.set(PIDS.web, { pid: PIDS.web, command: 'node.exe', startedAt: self.now() })
+        if (elapsed === 6_000) self.signals.emit('SIGINT')
+      },
+    })
+    expect(await foreground(m)).toBe(130)
+    expectAllStopped(w, ['server', 'runner'])
   })
 })
 

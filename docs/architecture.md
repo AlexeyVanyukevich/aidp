@@ -112,11 +112,18 @@ then `pg_isready -h 127.0.0.1` inside the container once a second for up to 60 s
 because the image's temporary init server on an empty volume answers on the socket only) and the
 migrations, `./run dev` starts the parts and checks them every 500 ms for up to 60 s: the server's
 `/api/health` answers 2xx, the web app answers at all, and `.run/runner.log` says `claiming from`.
-A part whose launcher has gone fails at once. A part that fails stops everything started, then
+A part that is no longer running fails at once. A part that fails stops everything started, then
 names the part and shows the last 20 lines of its log. With `--bg` it then reports "Running in
 the background". In the foreground it shows each log from its start, every line prefixed
 `[server]`, `[web]` or `[runner]`, looking every 250 ms, until every part has exited (exit 0) or
-a signal comes (exit 130): SIGINT, SIGTERM and SIGHUP on macOS and Ubuntu; SIGINT, SIGBREAK and
+a signal comes (exit 130). Whether a part is running, the start check and the foreground ask of
+the pid its record holds, read anew on each look: on Windows only whether that pid exists, which
+starts no process; on macOS and Ubuntu whether the part's group is alive. A part whose pid file
+is gone, or whose record is not one `./run` wrote with a start time, counts as gone. The
+foreground checks every part on each look, and one once seen gone stays gone. On Windows a pid
+that another process takes within one look of the part's exit still reads as the part, so `./run`
+waits for a signal instead of ending by itself; the stop that follows still ends nothing that is
+not the part. The signals are SIGINT, SIGTERM and SIGHUP on macOS and Ubuntu; SIGINT, SIGBREAK and
 SIGHUP on Windows. Its own output closing counts as one, as when `./run dev | tee` ends: a write
 then fails with EPIPE, which would otherwise end `./run` and leave the board running. Either way
 it stops the board as `stop` does. From cmd, `run.cmd` then asks "Terminate batch job (Y/N)?"
