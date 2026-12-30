@@ -63,7 +63,7 @@ A gate with no blockers is ready, whatever the other findings are.
 - Lead with the verdict: ready, or changes needed, with the count of blockers.
 - When changes are needed, end the same reply with the note, ready to paste, without waiting to
   be asked for it. Write it for the agent that will act on it: self-contained, one numbered
-  point per finding, each saying what to change and why, and naming what must stay as it is.
+  point per finding, each saying what to change and why.
 - Give each point its evidence, as the place in the code (`path:line`), the command and the
   output line, or "not checked". The agent acting on the note can then check the point instead
   of taking it on trust, and the owner can see which points rest on a reading alone.
