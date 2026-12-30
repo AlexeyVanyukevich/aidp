@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -91,6 +92,74 @@ describe('runTestCommand', () => {
     expect(run).toMatchObject({ timedOut: true, exitCode: null })
     expect(run.output).toContain('started')
     expect(Date.now() - started).toBeLessThan(10_000)
+  })
+
+  describe('time the machine slept', () => {
+    const HOUR = 3_600_000
+    const withMarker = async (run: (marker: string, path: string) => Promise<void>) => {
+      const dir = mkdtempSync(join(tmpdir(), 'slept-'))
+      const marker = join(dir, 'marker')
+      try {
+        await run(marker, `"${marker.replaceAll('\\', '/')}"`)
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }
+    /** Real time, and an hour more from `afterMs` past the marker's writing on. */
+    const jumping = (marker: string, afterMs: number) => {
+      let jumped = false
+      return () => {
+        jumped ||= existsSync(marker) && Date.now() - statSync(marker).mtimeMs >= afterMs
+        return Date.now() + (jumped ? HOUR : 0)
+      }
+    }
+
+    it('AC1: a sleep uses up none of the timeout', async () => {
+      await withMarker(async (marker, path) => {
+        const run = await runTestCommand(`echo > ${path}; sleep 3`, tmpdir(), {
+          timeoutMs: 10_000,
+          clock: jumping(marker, 500),
+        })
+        expect(run).toMatchObject({ exitCode: 0, timedOut: false })
+        expect(run.sleptMs).toBeGreaterThanOrEqual(3_590_000)
+        expect(run.sleptMs).toBeLessThanOrEqual(3_610_000)
+        expect(run.durationMs).toBeGreaterThanOrEqual(run.sleptMs)
+      })
+    }, 30_000)
+
+    it('AC2: the command still times out on its awake time after a sleep', async () => {
+      await withMarker(async (marker, path) => {
+        const started = Date.now()
+        const run = await runTestCommand(`echo > ${path}; sleep 30`, tmpdir(), {
+          timeoutMs: 2_000,
+          clock: jumping(marker, 500),
+        })
+        expect(run.timedOut).toBe(true)
+        expect(Date.now() - started).toBeLessThan(15_000)
+        expect(run.sleptMs).toBeGreaterThanOrEqual(3_590_000)
+        expect(run.durationMs - run.sleptMs).toBeGreaterThanOrEqual(2_000)
+      })
+    }, 30_000)
+
+    it('AC3: a sleep just before the command ends is counted', async () => {
+      await withMarker(async (marker, path) => {
+        const run = await runTestCommand(`sleep 0.3; echo > ${path}`, tmpdir(), {
+          timeoutMs: 10_000,
+          clock: () => Date.now() + (existsSync(marker) ? HOUR : 0),
+        })
+        expect(run.timedOut).toBe(false)
+        expect(run.sleptMs).toBeGreaterThanOrEqual(3_590_000)
+      })
+    }, 30_000)
+
+    it('AC20: the timeout is counted on the clock it is given', async () => {
+      const from = Date.now()
+      const run = await runTestCommand('sleep 3', tmpdir(), {
+        timeoutMs: 2_000,
+        clock: () => from + (Date.now() - from) / 4,
+      })
+      expect(run).toMatchObject({ exitCode: 0, timedOut: false })
+    }, 30_000)
   })
 
   // AIDP-265: a node child and its own child, both holding stdout, each writing its pid to `dir`.

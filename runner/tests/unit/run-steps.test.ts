@@ -242,6 +242,7 @@ describe('setup bookkeeping', () => {
           output: '',
           truncated: false,
           durationMs: 1,
+          sleptMs: 0,
           stopped: o.stopping === true,
         }
       },

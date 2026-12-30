@@ -145,6 +145,46 @@ describe('what an isolated run’s processes are given (AC20)', () => {
     expect(result.timedOut).toBe(true)
     expect(run.engine.containers.get(`board-run-${run.runId}`)?.running).toBe(false)
   }, 20_000)
+
+  it('AC18: counts no time the container took to be made ready as slept', async () => {
+    const run = isolated()
+    let moved = 0
+    const ensure = run.box.ensure.bind(run.box)
+    run.box.ensure = () => {
+      moved += 3_600_000
+      return ensure()
+    }
+    const result = await runTestCommand('npm test', run.worktree, {
+      timeoutMs: 10_000,
+      box: run.box,
+      clock: () => Date.now() + moved,
+    })
+    expect(result).toMatchObject({ exitCode: 0, timedOut: false, sleptMs: 0 })
+    expect(result.durationMs).toBeGreaterThanOrEqual(3_600_000)
+  }, 20_000)
+
+  it.each([
+    { name: 'its timeout', timeoutMs: 500, stopAfterMs: null },
+    { name: 'the daemon’s stop', timeoutMs: 600_000, stopAfterMs: 300 },
+  ])(
+    'AC19: goes on reading the clock while $name ends a command',
+    async ({ timeoutMs, stopAfterMs }) => {
+      const stop = new AbortController()
+      const run = isolated(() => {
+        if (stopAfterMs !== null) setTimeout(() => stop.abort(), stopAfterMs)
+        return { cmd: process.execPath, args: ['-e', 'setTimeout(() => {}, 4000)'] }
+      })
+      const from = Date.now()
+      const result = await runTestCommand('npm test', run.worktree, {
+        timeoutMs,
+        box: run.box,
+        signal: stop.signal,
+        clock: () => from + (Date.now() - from) * 4,
+      })
+      expect(result).toMatchObject({ timedOut: stopAfterMs === null, sleptMs: 0 })
+    },
+    20_000,
+  )
 })
 
 describe('the context ceiling’s read of an isolated run’s clone (R14)', () => {

@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { AwakeTime } from './awake-time.js'
 import { childEnv } from './child-env.js'
 import type { RunContainer } from './container/run-container.js'
 import { endTree, nodeHost, projectShell } from '@board/platform'
@@ -26,7 +27,10 @@ export interface TestRun {
   timedOut: boolean
   output: string
   truncated: boolean
+  /** Wall-clock time, slept time included. */
   durationMs: number
+  /** How much of the command's time the machine slept; 0 when it did not run. */
+  sleptMs: number
   /**
    * The daemon had begun to stop by the time the command ended, whoever ended it: its result
    * says nothing about the code (AIDP-265).
@@ -38,12 +42,14 @@ export interface TestRun {
 const OUTPUT_WAIT_MS = 5_000
 /** How long a command's group has between SIGTERM and SIGKILL on macOS and Ubuntu. */
 const TREE_GRACE_MS = 5_000
+/** How often the clock is read while a command runs, so that a long gap means a sleep. */
+const READ_MS = 500
 
 /**
  * The project's own test command, run by the runner rather than an agent, so Verify always
  * sees what the suite says. Output and time are bounded: a flood keeps its tail, which is where
  * a test runner prints its summary, and a hang, or a daemon stop (`signal`), ends it with
- * everything it started.
+ * everything it started. The timeout counts only time the machine was awake.
  */
 export async function runTestCommand(
   command: string,
@@ -56,10 +62,12 @@ export async function runTestCommand(
     signal?: AbortSignal
     /** An isolated run's container: the command runs in its clone there. */
     box?: RunContainer
+    clock?: () => number
   },
 ): Promise<TestRun> {
   const maxBytes = options.maxBytes ?? 1_048_576
-  const started = Date.now()
+  const clock = options.clock ?? Date.now
+  const started = clock()
   if (options.signal?.aborted === true)
     return {
       exitCode: null,
@@ -67,6 +75,7 @@ export async function runTestCommand(
       output: 'The runner was stopping, so the command did not run.\n',
       truncated: false,
       durationMs: 0,
+      sleptMs: 0,
       stopped: true,
     }
   const { box } = options
@@ -83,7 +92,8 @@ export async function runTestCommand(
       timedOut: false,
       output: `No shell was found to run the command, so it did not run: ${message}\n`,
       truncated: false,
-      durationMs: Date.now() - started,
+      durationMs: clock() - started,
+      sleptMs: 0,
       stopped: false,
     }
   }
@@ -98,7 +108,8 @@ export async function runTestCommand(
       timedOut: false,
       output: `No temporary BOARD_HOME could be created, so the command did not run: ${message}\n`,
       truncated: false,
-      durationMs: Date.now() - started,
+      durationMs: clock() - started,
+      sleptMs: 0,
       stopped: false,
     }
   }
@@ -161,12 +172,15 @@ export async function runTestCommand(
         truncated = true
       }
       const output = buffer.toString('utf8').replace(/^�+/, '')
+      const now = clock()
+      time.read(now)
       resolve({
         exitCode: timedOut ? null : code,
         timedOut,
         output,
         truncated,
-        durationMs: Date.now() - started,
+        durationMs: now - started,
+        sleptMs: time.sleptMs,
         stopped: options.signal?.aborted === true,
       })
     }
@@ -191,10 +205,24 @@ export async function runTestCommand(
         }, OUTPUT_WAIT_MS).unref()
       })
     }
-    const timer = setTimeout(() => {
-      timedOut = true
-      end()
-    }, options.timeoutMs)
+    // Counted from here, once the command has been started: making a container ready is not in it.
+    const time = new AwakeTime(clock())
+    let timer: NodeJS.Timeout
+    const readLater = () => {
+      const left = options.timeoutMs - time.awakeMs
+      timer = setTimeout(
+        () => {
+          time.read(clock())
+          if (!timedOut && time.awakeMs >= options.timeoutMs) {
+            timedOut = true
+            end()
+          }
+          readLater()
+        },
+        timedOut ? READ_MS : Math.min(READ_MS, left),
+      )
+    }
+    readLater()
     const onStop = () => end()
     options.signal?.addEventListener('abort', onStop, { once: true })
     // A stop that came while the temporary home was made fired before the listener was there.

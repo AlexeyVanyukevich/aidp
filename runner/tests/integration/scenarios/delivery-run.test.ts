@@ -208,6 +208,7 @@ describe('a delivery run end to end', () => {
               output: '',
               truncated: false,
               durationMs: 360_000,
+              sleptMs: 0,
               stopped: false,
             }
           },
