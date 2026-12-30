@@ -395,6 +395,13 @@ export function CardDrawer() {
     onSettled: refresh,
   })
 
+  const start = useMutation({
+    mutationFn: () => api.startRun(taskId),
+    onMutate: () => setProblem(undefined),
+    onError: fail,
+    onSettled: refresh,
+  })
+
   const askDecision = useMutation({
     mutationFn: ({ decision, mode }: { decision: 'stopped_run' | 'mark_done'; mode: HelpMode }) =>
       api.askDecisionHelp(taskId, decision, mode),
@@ -506,7 +513,13 @@ export function CardDrawer() {
     >
       <Loaded query={task} failure="This card could not be loaded.">
         {(t) => {
-          const offered = actionsFor(t.state, t.block, t.plan_to_keep)
+          const offered = actionsFor(
+            t.state,
+            t.block,
+            t.plan_to_keep,
+            t.awaiting_start,
+            t.continuing_pr,
+          )
           const decisions = decisionsFor(t.state, t.block, openProposals, t.has_pull_request)
           const check = decisionMode(
             'check',
@@ -525,6 +538,7 @@ export function CardDrawer() {
               <p className="state-line" ref={stateLine} tabIndex={-1}>
                 {t.key} · {LABELS[t.state]}
               </p>
+              {t.awaiting_start && <p className="muted">Approved, no run queued.</p>}
               <WaitingLines lines={lines} />
               {t.state === 'blocked' && t.block !== null && (
                 <div className="block-reason">
@@ -575,6 +589,22 @@ export function CardDrawer() {
                     }
                   >
                     Resume
+                  </Button>
+                )}
+                {offered.startRun && (
+                  <Button
+                    variant="primary"
+                    busy={start.isPending}
+                    onClick={() =>
+                      start.mutate(undefined, {
+                        onSuccess: () => {
+                          leave()
+                          setMessage(`${t.key}: run queued.`)
+                        },
+                      })
+                    }
+                  >
+                    Start run
                   </Button>
                 )}
                 {offered.cancel && (
