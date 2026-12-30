@@ -23,6 +23,7 @@ import { fileURLToPath } from 'node:url'
 import {
   describeProcess,
   endTree,
+  isAlive,
   nodeHost,
   portHolders,
   runnerHome,
@@ -455,10 +456,14 @@ export function startBoard(m: Machine, parts: Part[] = START_ORDER): void {
   }
 }
 
-/** Whether a part started by `startBoard` is running still. */
+/**
+ * Whether a part started by `startBoard` is running still. On Windows, only whether its pid exists:
+ * the loops that ask end nothing on the answer, and the identity check starts PowerShell each time.
+ */
 function partAlive(m: Machine, part: Part): boolean {
   const record = readRecord(pidFile(m, part))
-  return record.kind === 'run' && record.startedAt !== null && stillThePart(m, part, record)
+  if (record.kind !== 'run' || record.startedAt === null) return false
+  return m.platform === 'win32' ? isAlive(record.pid, m.host) : stillThePart(m, part, record)
 }
 
 async function serverUp(m: Machine): Promise<boolean> {
@@ -641,7 +646,11 @@ export async function foreground(m: Machine, parts: Part[] = START_ORDER): Promi
         whole ? 'Ctrl-C stops the server, the web app and the runner' : 'Ctrl-C stops the runner',
       )
     }
-    while (!signalled && parts.some((part) => partAlive(m, part))) {
+    // A part once seen gone stays gone: its pid may since name another process.
+    const running = new Set(parts)
+    while (!signalled) {
+      for (const part of running) if (!partAlive(m, part)) running.delete(part)
+      if (running.size === 0) break
       logs.pump()
       await m.sleep(250)
     }
