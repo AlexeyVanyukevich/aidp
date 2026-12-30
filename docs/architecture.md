@@ -298,6 +298,40 @@ focus, and nothing is requested. An applied change makes one request and is anno
 figures show. The figures are text and tables; a null shows as `—`, and a time of a day or more in
 days and hours.
 
+## Spec lessons
+
+The owner keeps a short list of standing corrections per project, which every spec run and spec
+review of that project is given. They live in `project_lessons`, in the order added (an edit keeps a
+lesson's place), and go with their project's row. A lesson is 1 to 500 characters after trimming,
+line breaks inside it kept; a project holds at most 30, counted and inserted in one transaction
+holding the project's row. `GET /api/projects` gives each project `lessons`, a list of `{ id, text }`.
+`POST /api/projects/:key/lessons` with `{ text }` answers 201 with `{ id, text }`, `PATCH
+/api/projects/:key/lessons/:id` answers 200 with the lesson, and `DELETE` on that path answers 204. A
+blank or over-long text is a 400 `validation_error` naming `text`; a 31st lesson is one with details
+`{ field: "text", reason: "lesson_limit" }`; an unknown project or lesson id, or another project's,
+is a 404. A hosted board refuses a non-member as it does for the project's other routes. Only the
+owner curates them: no agent tool writes a lesson.
+
+On the Projects page each project has a section, closed at first, headed `Spec lessons of <KEY>
+(<count>)`: the lessons numbered, or "No spec lessons", each with `Edit lesson <n> of <KEY>` and
+`Remove lesson <n> of <KEY>`, above the field `New spec lesson for <KEY>` and `Add lesson`. At 30 a
+sentence saying the limit is reached replaces the field and its button. An add keeps focus in the
+emptied field, and the one that reaches 30 moves it to the new lesson's Edit button; Save and Cancel
+return it to the lesson's Edit button; a removal moves it to the Edit button, or the open edit
+field, of the lesson now in that position, else of the one before, else to the add field. The page's
+status region announces an add, a save and a removal. A refused text is marked on its field; a failed
+request is an alert that takes focus and leaves the typed text.
+
+A spec run's claim carries `lessons`, the texts in order as they stand at the claim; no other kind
+of run carries them, and a claim without the field, from an older board, means none. Its Spec
+handoff then holds `<lessons>`, one escaped `<lesson>` each, directly after `<task>` and before
+`<description>`. The spec-writer is told to follow them, that a lesson never overrides the task's
+description, the note, the owner's answers, the spec template or a standing check, and that they
+apply to the whole of a first draft. `get_decision` for a `spec_review` help in `review` mode
+carries `lessons`, as they stand at the call, when the project has any. The helper judges the spec
+against them and reports each breach as a finding of the fitting kind (else `risk`) that quotes the
+lesson, with the usual destinations.
+
 ## Linked projects
 
 A project can link to the projects it references, so the agents of its runs can read their code.
@@ -976,11 +1010,20 @@ lacks against the text.
 The runner (`runner/src/drafting.ts`) checks out a detached worktree of `origin/<base>` — no
 branch, nothing is pushed — then runs one phase, `spec`: the spec-writer on Sonnet at high effort,
 with Read, Grep, Glob and the board's `get_task`, `get_spec`, `list_projects`, `list_tasks`,
-`read_task`, `save_spec`, `save_prototype`, `get_prototype`, `log_step` and `request_approval`. Its handoff carries the task's description, and for a redraft the version and
+`read_task`, `save_spec`, `save_prototype`, `get_prototype`, `log_step` and `request_approval`. Its handoff carries the project's lessons when it has any (see "Spec lessons"), the task's description, and for a redraft the version and
 the note, then `<base branch="<base_branch>" commit="<sha>"/>`: the worktree's full HEAD when the
 handoff is built, at the first start and at a restart. Its instructions carry the Spec tab's
 template word for word and tell it to ask every open question in one batch. The phase pauses,
 blocks and resumes like any other.
+
+_The scope of a redraft._ One text, held by the spec-writer's and the Review spec helper's
+instructions, says that a redraft changes only what the note names, what the owner's answers in the
+writing run decide, what a named change makes necessary and what a standing check (citations,
+test-kind, live-code, could-fail) or the lint demands, with no rewording or tidying. The prototype
+rule still applies, every change the note does not name is named in the closing paragraph, and a fix
+that needs the owner's choice is still asked. On a redraft the lessons apply to the text written or
+changed: a breach elsewhere is listed in the closing paragraph and left, unless that text also fails
+a standing check.
 
 _The resume refresh._ Every resume whose checkpoint stage is `spec` — the owner's answer or the
 nudge after a block — first runs the Plan-stage refresh (see "The plan gate") before any
@@ -2312,8 +2355,8 @@ newest succeeded review of a lower version, retired or not, without `unsure`; el
 `answers` (the owner's answers to that run's questions as `{ question, option, text }`, in the order
 asked, kept whole up to 4,000 characters in all) with `answers_left_out`, the count of entries
 dropped after the cap. The helper's `review:` instructions turn these into a re-review: each note
-point is checked, a dropped one is a `missing` finding, an unasked change a `risk` finding, and a
-settled point is not raised again.
+point is checked, a dropped one is a `missing` finding, a change neither asked for nor allowed by
+the scope of a redraft (see "A spec run") a `risk` finding, and a settled point is not raised again.
 
 A `help` run never has status `running` and is never claimed through `POST /api/runner/claim`
 (which refuses `help` in `kinds`): it is `queued` with a null `queued_at`, and it ends in the
