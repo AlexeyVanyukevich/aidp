@@ -41,7 +41,7 @@ import { refusedReason } from './failure-reason.js'
 import { ApiError } from './api.js'
 import { boardRefusal, type EndFailure, type Failure, type FailureInput } from './failure.js'
 import { EventSink, newEvent } from './sink.js'
-import { runTestCommand, type TestRun } from './test-command.js'
+import { commandFacts, runTestCommand, type CommandFacts, type TestRun } from './test-command.js'
 import {
   deleteDirectory,
   guardPath,
@@ -405,7 +405,7 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
       output?: string
       missing?: 'prerequisite' | 'command'
       message?: string
-    } = {},
+    } & Partial<CommandFacts> = {},
   ): Promise<never> => {
     await checkpoint()
     await send('error', { payload: { blocks: true, cause, stage: state.stage, ...detail } })
@@ -416,7 +416,12 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
    * Blocks the run because something outside it refused a process: the checkpoint names the
    * phase and its session, and Resume continues that session.
    */
-  const blockRefused = async (refusal: Refusal, stage: Stage = state.stage): Promise<never> => {
+  const blockRefused = async (
+    refusal: Refusal,
+    stage: Stage = state.stage,
+    /** Set when the refusal was read from a command's output. */
+    sleptMs?: number,
+  ): Promise<never> => {
     await checkpoint()
     await send('error', {
       payload: {
@@ -429,6 +434,7 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
         api_status: refusal.api_status,
         window: refusal.window,
         resets_at: refusal.resets_at,
+        ...(sleptMs === undefined ? {} : { slept_ms: sleptMs }),
       },
     })
     throw new Release()
@@ -458,6 +464,7 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
         exit_code: result.exitCode,
         timed_out: result.timedOut,
         truncated: result.truncated,
+        slept_ms: result.sleptMs,
         output_tail: result.output.slice(-4_096),
       },
     })
@@ -478,7 +485,11 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
     const result = await execSetup(command)
     if (result.exitCode !== 0) {
       await beforeBlock?.()
-      await block('step_failed', { command, output: result.output.slice(-4_096) })
+      await block('step_failed', {
+        command,
+        output: result.output.slice(-4_096),
+        ...commandFacts(result, commandTimeoutMs(work.run.project)),
+      })
     }
     deps.box?.setupDone()
     // The commit setup ran on, so a later rebase of the branch is known to make setup owed.

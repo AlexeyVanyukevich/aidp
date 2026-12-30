@@ -42,7 +42,9 @@ import {
   readAllowed,
   readApproved,
   readExcluded,
+  readFailedCommand,
   readUndone,
+  writeFailedCommand,
   clearUndone,
   growIgnored,
   readIgnored,
@@ -91,6 +93,7 @@ import { newEvent } from './sink.js'
 import { removeCheckout, type LogContext } from './worktree-log.js'
 import {
   classifyTestRun,
+  commandFacts,
   failedBlockOutput,
   fixInstruction,
   notPassedBlockOutput,
@@ -371,6 +374,7 @@ export async function carryOut(
             exit_code: result.exitCode,
             timed_out: result.timedOut,
             truncated: result.truncated,
+            slept_ms: result.sleptMs,
             passed_at: passedAt === '' ? null : passedAt,
             output_tail: result.output.slice(-4_096),
             output: text,
@@ -411,9 +415,11 @@ export async function carryOut(
     if (verdict === 'passed') return true
     state.stage = 'tests'
     const { command, setup } = failedCommand()
+    const facts = commandFacts(result, commandTimeoutMs(project))
+    writeFailedCommand(runDir, facts)
     // Claude Code's own refusal in the output is no failure of the code: no report, no Build.
     const refusal = verdict === 'failed' ? refusalInTestOutput(result.output) : null
-    if (refusal !== null) return steps.blockRefused(refusal, 'tests')
+    if (refusal !== null) return steps.blockRefused(refusal, 'tests', result.sleptMs)
     // A machine that lacks Docker or Chromium is no failure of the code: no report, no Build.
     const lacking = verdict === 'failed' ? missingPrerequisite(result.output) : null
     if (lacking !== null)
@@ -421,6 +427,7 @@ export async function carryOut(
         missing: 'prerequisite',
         command,
         message: lacking,
+        slept_ms: result.sleptMs,
         output: namingSetup(prerequisiteBlockOutput(result.output), setup),
       })
     if (verdict === 'failed' && state.attempt < MAX_ATTEMPTS) {
@@ -439,7 +446,7 @@ export async function carryOut(
         : notPassedBlockOutput(result, fix(command)),
       setup,
     )
-    return steps.block('step_failed', { command, output })
+    return steps.block('step_failed', { command, output, ...facts })
   }
 
   const testCommandText = () => {
@@ -1232,6 +1239,7 @@ export async function carryOut(
             await steps.block('step_failed', {
               command,
               output: namingSetup(unchangedBlockOutput(fix(command)), setup),
+              ...readFailedCommand(runDir),
             })
           }
           break

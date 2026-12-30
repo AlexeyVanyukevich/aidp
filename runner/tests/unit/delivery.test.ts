@@ -3437,6 +3437,74 @@ describe('the test command’s result', () => {
     if (row.block.first.includes('changed nothing')) expect(phaseEnds).toEqual(['end build-2 ok'])
   })
 
+  const SLEPT = 954_000
+  const slept = (result: Result) => ({ ...result, sleptMs: SLEPT })
+  const failedWith = (exit_code: number | null, timed_out: boolean) => ({
+    exit_code,
+    timed_out,
+    timeout_seconds: 1800,
+    slept_ms: SLEPT,
+  })
+
+  it('AC5: the test command’s event carries the slept time', async () => {
+    const h = harness({ testResults: [slept(PASS)] })
+    await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)
+    const event = h.of('tool_call').find((e) => e.tool === 'test_command')
+    expect(event?.payload).toMatchObject({ slept_ms: SLEPT })
+  })
+
+  it.each([
+    { name: 'a timeout', results: [slept(KILLED)], says: failedWith(null, true) },
+    {
+      name: 'a failure on the last attempt',
+      results: [slept(FAIL), slept(FAIL), slept(FAIL)],
+      says: failedWith(1, false),
+    },
+    {
+      name: 'a Build that committed nothing',
+      results: [slept(FAIL)],
+      buildHeads: [],
+      says: failedWith(1, false),
+    },
+    {
+      name: 'a missing prerequisite',
+      results: [slept({ exitCode: 1, output: 'Docker is not installed.\n' })],
+      says: { cause: 'cannot_run', slept_ms: SLEPT },
+    },
+    {
+      name: 'a refusal line',
+      results: [slept({ exitCode: 1, output: "You've hit your session limit\n" })],
+      says: { cause: 'refused', slept_ms: SLEPT },
+    },
+  ])('AC7: the block after $name says how long the machine slept', async (row) => {
+    const h = harness({ testResults: row.results, buildHeads: row.buildHeads ?? HEADS })
+    expect(await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)).toBe('released')
+    expect(blocks(h)).toMatchObject([row.says])
+  })
+
+  it('AC8: the facts of the failed command outlive a release and a Resume', async () => {
+    const h = harness({ testResults: [slept(FAIL)], acts: { 'build-2': ['paused', 'ok'] } })
+    expect(await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)).toBe('released')
+    expect(blocks(h)).toEqual([])
+    const project = { ...RUN.project, test_timeout_seconds: 60 }
+    const work = { ...resumed(h.checkpoints().at(-1)!), run: { ...RUN, project } }
+    expect(await carryOut(work, h.deps)).toBe('released')
+    expect(blocks(h)).toMatchObject([failedWith(1, false)])
+  })
+
+  it('AC10: a failure after a sleep goes back to Build like any other', async () => {
+    const h = harness({
+      testResults: [slept(FAIL)],
+      acts: { 'build-2': ['paused'] },
+      buildHeads: HEADS,
+    })
+    await carryOut(START as Extract<Work, { kind: 'start' }>, h.deps)
+    expect(h.testRuns).toHaveLength(1)
+    expect(blocks(h)).toEqual([])
+    expect(starts(h)).toEqual(['plan-1', 'build-1', 'build-2'])
+    expect(h.handoffs['build-2']).toContain('The machine slept for 15 min 54 s')
+  })
+
   const LONG = 'FIRST-LINE\n' + 'x'.repeat(30_000) + '\nLAST-LINE'
   it('AC4: the report keeps the end of a long output and names the rules', async () => {
     const h = withPlan(
@@ -4644,6 +4712,7 @@ describe('a refusal in the test command’s output (AIDP-14, R8)', () => {
         api_status: null,
         window: null,
         resets_at: null,
+        slept_ms: 0,
       })
       expect(h.checkpoints().at(-1)).toMatchObject({ stage: 'tests', attempt: 1 })
       expect(starts(h).filter((s) => s.startsWith('build') && s !== 'build-1')).toEqual([])

@@ -102,6 +102,23 @@ describe('the setup command', () => {
     expect(f.calls().length).toBeGreaterThan(0)
   })
 
+  it('AC12: the blocked task says the setup command timed out, and at what limit', async () => {
+    await setSetup('sleep 5')
+    await db.updateTable('projects').set({ test_timeout_seconds: 1 }).execute()
+    const taskId = await approvedTask()
+    const f = fleet({ planner: [[{ tool: 'save_plan', args: PLAN }]] })
+    expect(await f.daemon().runOnce()).toBe('released')
+    expect(await task(taskId)).toMatchObject({
+      block: {
+        cause: 'step_failed',
+        exit_code: null,
+        timed_out: true,
+        timeout_seconds: 1,
+        slept_ms: 0,
+      },
+    })
+  }, 60_000)
+
   // The project's own timeout bounds both commands; no environment variable is set here.
   const TIMEOUTS: {
     name: string

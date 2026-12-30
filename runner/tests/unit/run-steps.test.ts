@@ -194,7 +194,14 @@ describe('setup bookkeeping', () => {
   const setupFile = (runDir: string) => join(runDir, 'setup-base.txt')
 
   function rig(
-    o: { setupExit?: number; uncommitted?: string[]; excluded?: string[]; stopping?: boolean } = {},
+    o: {
+      setupExit?: number
+      uncommitted?: string[]
+      excluded?: string[]
+      stopping?: boolean
+      /** What the setup command returns, over an exit of `setupExit` with nothing slept. */
+      result?: { exitCode?: number | null; timedOut?: boolean; sleptMs?: number }
+    } = {},
   ) {
     const shutdown = new AbortController()
     if (o.stopping === true) shutdown.abort()
@@ -244,15 +251,39 @@ describe('setup bookkeeping', () => {
           durationMs: 1,
           sleptMs: 0,
           stopped: o.stopping === true,
+          ...o.result,
         }
       },
       setToken: () => undefined,
       config: { home },
       shutdown: shutdown.signal,
     } as unknown as RunDeps
-    const steps = runSteps({ kind: 'start', run: RUN }, deps, { worktree, runDir, budgetUsd: null })
+    const project = { ...RUN.project, test_timeout_seconds: 1800 }
+    const run = { ...RUN, project }
+    const steps = runSteps({ kind: 'start', run }, deps, { worktree, runDir, budgetUsd: null })
     return { steps, runDir, events, undone, signals, shutdown: shutdown.signal }
   }
+
+  const FACTS = [
+    {
+      name: 'a timeout after a sleep',
+      result: { exitCode: null, timedOut: true, sleptMs: 954_000 },
+      said: { exit_code: null, timed_out: true, timeout_seconds: 1800, slept_ms: 954_000 },
+    },
+    {
+      name: 'exit 1 with nothing slept',
+      result: { exitCode: 1, timedOut: false, sleptMs: 0 },
+      said: { exit_code: 1, timed_out: false, timeout_seconds: 1800, slept_ms: 0 },
+    },
+  ]
+  it.each(FACTS)('AC5, AC6: setup sends what $name came to', async ({ result, said }) => {
+    const r = rig({ result })
+    await expect(r.steps.runSetup('npm ci', undefined, 'main')).rejects.toBeInstanceOf(Release)
+    const event = r.events.find((e) => e.tool === 'setup_command')
+    expect(event?.payload).toMatchObject({ slept_ms: said.slept_ms })
+    const block = r.events.find((e) => (e.payload as { cause?: string }).cause === 'step_failed')
+    expect(block?.payload).toMatchObject(said)
+  })
 
   // AC9: setup that ends while the daemon stops, however it ended, is never judged.
   it.each([
