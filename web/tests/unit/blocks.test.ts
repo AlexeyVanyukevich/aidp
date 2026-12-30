@@ -404,6 +404,113 @@ describe('blockText for a refused block', () => {
   })
 })
 
+const STEP: Block = { cause: 'step_failed', stage: 'tests', command: 'npm ci', output: 'o' }
+const timedOut = (timeout_seconds?: number): Block => ({
+  ...STEP,
+  exit_code: null,
+  timed_out: true,
+  ...(timeout_seconds === undefined ? {} : { timeout_seconds }),
+})
+
+describe('blockText for a setup or test command', () => {
+  it.each<{ name: string; block: Block; text: string }>([
+    {
+      name: 'a 30 min limit',
+      block: timedOut(1800),
+      text: 'This step timed out at its 30 min limit: npm ci',
+    },
+    {
+      name: 'a limit of minutes and seconds',
+      block: timedOut(90),
+      text: 'This step timed out at its 1 min 30 s limit: npm ci',
+    },
+    {
+      name: 'a 1 s limit',
+      block: timedOut(1),
+      text: 'This step timed out at its 1 s limit: npm ci',
+    },
+    {
+      name: 'a day’s limit',
+      block: timedOut(86_400),
+      text: 'This step timed out at its 24 h limit: npm ci',
+    },
+    { name: 'a timeout with no limit', block: timedOut(), text: 'This step failed: npm ci' },
+    {
+      name: 'an exit code',
+      block: { ...STEP, exit_code: 1, timed_out: false },
+      text: 'This step failed with exit code 1: npm ci',
+    },
+    {
+      name: 'no exit code and no timeout',
+      block: { ...STEP, exit_code: null, timed_out: false },
+      text: 'This step failed: npm ci',
+    },
+    { name: 'neither field', block: STEP, text: 'This step failed: npm ci' },
+    {
+      name: 'the Claude sign-in block',
+      block: { ...STEP, command: 'Claude sign-in', output: 'Choose how to sign in.' },
+      text: 'Choose how to sign in.',
+    },
+  ])('AC13: $name', ({ block, text }) => {
+    expect(blockText(block)).toBe(text)
+  })
+})
+
+describe('the announcement of a command’s block', () => {
+  const SLEPT = 'The machine slept for 15 min 54 s while the command ran.'
+  const slept = (block: Block): Block => ({ ...block, slept_ms: 954_000 })
+  const failed: Block = { ...STEP, exit_code: 1, timed_out: false, timeout_seconds: 1800 }
+  const cannotRun: Block = {
+    cause: 'cannot_run',
+    stage: 'tests',
+    missing: 'prerequisite',
+    command: 'npm test',
+    message: 'Docker is not installed.',
+  }
+  const refused: Block = {
+    cause: 'refused',
+    stage: 'tests',
+    refusal: 'usage_limit',
+    message: 'You hit your limit',
+    window: null,
+    resets_at: null,
+  }
+  const moved = 'PAY-1 is now in Blocked.'
+  it.each<{ name: string; block: Block; text: string }>([
+    {
+      name: 'a timeout',
+      block: timedOut(1800),
+      text: `${moved} This step timed out at its 30 min limit: npm ci`,
+    },
+    {
+      name: 'a timeout after a sleep',
+      block: slept(timedOut(1800)),
+      text: `${moved} This step timed out at its 30 min limit: npm ci. ${SLEPT}`,
+    },
+    { name: 'a failed step with nothing slept', block: failed, text: moved },
+    {
+      name: 'a failed step after a sleep',
+      block: slept(failed),
+      text: `${moved} This step failed with exit code 1: npm ci. ${SLEPT}`,
+    },
+    {
+      name: 'a command that cannot run, after a sleep',
+      block: slept(cannotRun),
+      text: `${moved} The test command \`npm test\` could not run during the tests: Docker is not installed. Fix this machine, then Resume. ${SLEPT}`,
+    },
+    {
+      name: 'a refusal after a sleep',
+      block: slept(refused),
+      text: `${moved} Claude Code refused the run during the tests: a limit was reached. Resume works once the limit has reset. Claude Code said: You hit your limit. ${SLEPT}`,
+    },
+  ])('AC15: $name', ({ block, text }) => {
+    const change = { key: 'PAY-1', from: 'running', to: 'blocked' } as const
+    expect(stateAnnouncement({ ...change, latestVersion: null, draftFailure: null, block })).toBe(
+      text,
+    )
+  })
+})
+
 describe('a block for a test command that cannot run', () => {
   interface Row {
     name: string

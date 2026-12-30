@@ -95,6 +95,38 @@ export const offersOutput = (block: Block): boolean =>
   block.output !== '' &&
   !(block.cause === 'step_failed' && block.command === SIGN_IN_COMMAND)
 
+/** A time in whole seconds, at least one, written in `h`, `min` and `s` with no zero unit. */
+function duration(ms: number): string {
+  const total = Math.max(1, Math.round(ms / 1000))
+  const units: [number, string][] = [
+    [Math.floor(total / 3600), 'h'],
+    [Math.floor(total / 60) % 60, 'min'],
+    [total % 60, 's'],
+  ]
+  return units
+    .filter(([value]) => value > 0)
+    .map(([value, unit]) => `${value} ${unit}`)
+    .join(' ')
+}
+
+/** The sentence about a sleep under a blocked card's reason; null when nothing was slept. */
+export const sleptText = (block: Block): string | null =>
+  block.slept_ms === undefined || block.slept_ms <= 0
+    ? null
+    : `The machine slept for ${duration(block.slept_ms)} while the command ran.`
+
+/** A failed step: it timed out, it exited with a code, or neither is known. */
+function failedStepText(block: Block): string {
+  const command = block.command ?? 'a git or gh command'
+  if (block.timed_out === true)
+    return block.timeout_seconds === undefined
+      ? `This step failed: ${command}`
+      : `This step timed out at its ${duration(block.timeout_seconds * 1000)} limit: ${command}`
+  if (typeof block.exit_code === 'number')
+    return `This step failed with exit code ${block.exit_code}: ${command}`
+  return `This step failed: ${command}`
+}
+
 /** Why a card is blocked, in the words of the slice 2 spec's §8. */
 export function blockText(block: Block, format: TimeFormat = {}): string {
   if (block.cause === 'refused') return refusedText(block, format)
@@ -109,8 +141,7 @@ export function blockText(block: Block, format: TimeFormat = {}): string {
   if (block.cause === 'runner_lost') return 'The runner stopped sending heartbeats.'
   if (block.cause === 'step_failed' && block.command === SIGN_IN_COMMAND && block.output)
     return block.output
-  if (block.cause === 'step_failed')
-    return `This step failed: ${block.command ?? 'a git or gh command'}`
+  if (block.cause === 'step_failed') return failedStepText(block)
   if (block.cause === 'runner_stopped')
     return `The runner was stopped ${block.stage === null ? 'mid-run' : DURING[block.stage]}.`
   return 'The question went unanswered for 48 hours. Answer it in Approvals.'
@@ -233,12 +264,20 @@ export function stateAnnouncement(change: {
 }): string {
   const { key, from, to } = change
   const moved = `${key} is now in ${LABELS[to]}.`
-  // A refusal, or a test command that cannot run, says why the card stopped.
-  if (
-    to === 'blocked' &&
-    (change.block?.cause === 'refused' || change.block?.cause === 'cannot_run')
-  )
-    return `${moved} ${blockText(change.block)}`
+  // A refusal, a test command that cannot run, a timeout or a sleep says why the card stopped.
+  const block = to === 'blocked' ? change.block : null
+  if (block) {
+    const slept = sleptText(block)
+    const says =
+      block.cause === 'refused' ||
+      block.cause === 'cannot_run' ||
+      (block.cause === 'step_failed' && block.timed_out === true)
+    if (slept !== null) {
+      const reason = blockText(block)
+      return `${moved} ${reason}${reason.endsWith('.') ? '' : '.'} ${slept}`
+    }
+    if (says) return `${moved} ${blockText(block)}`
+  }
   if (to === 'needs_approval') return `${moved} ${key} has a question waiting in Approvals.`
   if (from !== 'spec_draft') return moved
   if (change.draftFailure !== null)

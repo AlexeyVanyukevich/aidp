@@ -48,6 +48,7 @@ import {
   allowRefusal,
   blockParts,
   offersOutput,
+  sleptText,
   decisionsFor,
   filesOf,
   initialTab,
@@ -72,9 +73,11 @@ type Patch = { position: number } | { state: 'done' }
 /** A blocked card's reason: the paragraph, Claude Code's message or the command's output under it. */
 export function BlockReason({ block }: { block: Block }) {
   const { paragraph, message } = blockParts(block)
+  const slept = sleptText(block)
   return (
     <>
       <p>{paragraph}</p>
+      {slept !== null && <p className="block-slept">{slept}</p>}
       {message !== null && <pre className="block-message">{message}</pre>}
       {offersOutput(block) && (
         <details>
