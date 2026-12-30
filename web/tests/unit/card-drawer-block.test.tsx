@@ -49,3 +49,48 @@ describe('the drawer’s reason for a blocked card (AC16)', () => {
     expect(html).toContain('denied')
   })
 })
+
+const cannotRun: Block = {
+  cause: 'cannot_run',
+  stage: 'tests',
+  missing: 'prerequisite',
+  command: 'make test',
+  message: 'Docker is not installed.',
+  output: 'denied',
+}
+const SLEPT = 'The machine slept for 15 min 54 s while the command ran.'
+const BLOCKS = [
+  { name: 'a failed step', block: other },
+  { name: 'a command that cannot run', block: cannotRun },
+  { name: 'a refusal', block: refused },
+]
+
+describe('the drawer’s note of a sleep', () => {
+  it.each(BLOCKS)('AC14: stands right under the reason of $name', ({ block }) => {
+    const html = renderToStaticMarkup(<BlockReason block={{ ...block, slept_ms: 954_000 }} />)
+    expect(html).toMatch(
+      new RegExp(`^<p>[^<]*</p><p class="block-slept">${SLEPT}</p><(pre|details)`),
+    )
+  })
+
+  it.each(BLOCKS.flatMap((row) => [0, undefined].map((slept_ms) => ({ ...row, slept_ms }))))(
+    'AC14: is not written for $name with slept time $slept_ms',
+    ({ block, slept_ms }) => {
+      const shown = slept_ms === undefined ? block : { ...block, slept_ms }
+      expect(renderToStaticMarkup(<BlockReason block={shown} />)).not.toContain('machine slept')
+    },
+  )
+
+  it('AC14: a timed-out step with no output has its reason and no command output', () => {
+    const block: Block = {
+      ...other,
+      output: '',
+      exit_code: null,
+      timed_out: true,
+      timeout_seconds: 1800,
+    }
+    expect(renderToStaticMarkup(<BlockReason block={block} />)).toBe(
+      '<p>This step timed out at its 30 min limit: make test</p>',
+    )
+  })
+})

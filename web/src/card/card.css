@@ -174,14 +174,28 @@ td {
 }
 
 /* Why a Blocked card is blocked, and a failed step's output. */
+.block-reason {
+  min-inline-size: 0;
+}
+/* A command may be long, with nowhere of its own to break. */
 .block-reason p {
   margin: 0;
+  overflow-wrap: anywhere;
+}
+.block-reason p.block-slept {
+  margin-block-start: var(--zl-space-1);
+  color: var(--zl-ink-soft);
 }
 .block-reason pre {
   max-block-size: 16rem;
   overflow: auto;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--zl-font-mono);
   font-size: var(--zl-text-sm);
+}
+.block-reason details {
+  margin-block-start: var(--zl-space-2);
 }
 
 /* A batch: each question its own section, the form's one button at its end. */

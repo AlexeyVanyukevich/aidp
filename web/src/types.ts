@@ -219,6 +219,13 @@ export interface Block {
   missing?: 'prerequisite' | 'command'
   command?: string
   output?: string
+  /** A `step_failed` block on a setup or test command: how the command ended. */
+  exit_code?: number | null
+  timed_out?: boolean
+  /** The limit the command ran under. */
+  timeout_seconds?: number
+  /** How much of the command's time the machine slept. */
+  slept_ms?: number
   /** A `refused` block: something outside the run refused it. */
   refusal?: 'usage_limit' | 'sign_in' | 'billing' | 'api_error' | 'no_result'
   /** A refused sign-in under a Claude account: the account's name. */
