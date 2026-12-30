@@ -213,13 +213,13 @@ describe('previousPlans', () => {
   it.each(ACROSS)('$name', ({ plans, version, expected }) => {
     const found = previousPlans(plans, [], version)
     expect(found.map((p) => [p.plan.id, p.specVersion, p.accepted])).toEqual(expected)
-    expect(found.every((p) => !p.referenced)).toBe(true)
+    expect(found.every((p) => p.referenced === false)).toBe(true)
   })
 
   it.each(PREV)('$name', ({ plans, approvals, exclude, expected }) => {
     const found = previousPlans(plans, approvals, 1, exclude)
     expect(found.map((p) => [p.plan.id, p.accepted])).toEqual(expected)
-    expect(found.every((p) => !p.referenced)).toBe(true)
+    expect(found.every((p) => p.referenced === false)).toBe(true)
   })
 
   it('AC3: answers on revisions 1 and 2 bring them back after the newest, once each', () => {
