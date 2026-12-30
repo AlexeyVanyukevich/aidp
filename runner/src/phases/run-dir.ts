@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { IN_CONTAINER } from '../container/paths.js'
 import { CLI_PATH } from '../self.js'
+import type { CommandFacts } from '../test-command.js'
 import { AGENTS, helpModel, type HelpMode } from './agents.js'
 import { configDir, rulePath } from './config-dir.js'
 
@@ -315,6 +316,22 @@ export const BASE_CONFLICT_REPORT = 'base-conflict-report.md'
 /** What the runner wrote when the test command failed; the next Build reads it. */
 export const TEST_COMMAND_REPORT = 'test-command-report.md'
 const UNTESTED = 'untested-commits.json'
+
+const FAILED_COMMAND = 'failed-command.json'
+
+/** Keeps how the tests stage's last failed command ended, for a block raised after a Resume. */
+export function writeFailedCommand(dir: string, facts: CommandFacts): void {
+  writeFileSync(join(dir, FAILED_COMMAND), JSON.stringify(facts))
+}
+
+/** What was kept of it; nothing when there is no record or it cannot be read. */
+export function readFailedCommand(dir: string): Partial<CommandFacts> {
+  try {
+    return JSON.parse(readFileSync(join(dir, FAILED_COMMAND), 'utf8')) as CommandFacts
+  } catch {
+    return {}
+  }
+}
 
 export interface UntestedCommit {
   sha: string

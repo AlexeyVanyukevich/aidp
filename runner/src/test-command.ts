@@ -251,6 +251,27 @@ const OUT_OF_PLAN_ASK =
 const OUT_OF_PLAN_OTHER =
   'If the failure is not caused by your change, say so in your summary and change nothing for it.'
 
+/** What a block raised on a command's result says of how it ended. */
+export interface CommandFacts {
+  exit_code: number | null
+  timed_out: boolean
+  /** The limit the command ran under. */
+  timeout_seconds: number
+  slept_ms: number
+}
+
+export function commandFacts(
+  run: Pick<TestRun, 'exitCode' | 'timedOut' | 'sleptMs'>,
+  timeoutMs: number,
+): CommandFacts {
+  return {
+    exit_code: run.exitCode,
+    timed_out: run.timedOut,
+    timeout_seconds: timeoutMs / 1000,
+    slept_ms: run.sleptMs,
+  }
+}
+
 /** A time in whole seconds, at least one, written in `h`, `min` and `s` with no zero unit. */
 export function formatDuration(ms: number): string {
   const total = Math.max(1, Math.round(ms / 1000))

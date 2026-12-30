@@ -121,6 +121,7 @@ export interface Script {
     timedOut?: boolean
     output?: string
     truncated?: boolean
+    sleptMs?: number
   }[]
   /** Files the prepared worktree holds, by path: the directory is made only when this is set. */
   worktreeFiles?: Record<string, string>
@@ -135,6 +136,8 @@ export interface Script {
   setupCommand?: string
   /** The exit code of each run of the setup command, in turn; 0 when unlisted. */
   setupExits?: number[]
+  /** What each run of the setup command returns, in turn, over its exit code. */
+  setupResults?: NonNullable<Script['testResults']>
   /** The daemon begins to stop while the test command runs (AIDP-265). */
   stopDuringTests?: boolean
   /** The commit, commit count and paths the fast-forward moves the base by. */
@@ -679,7 +682,8 @@ export function harness(script: Script) {
         setupRan = true
         tree.uncommitted = [...(script.afterSetup ?? [])]
         ignoredNow = [...ignoredNow, ...(script.setupIgnores?.[setups] ?? [])]
-        return { ...runResult, exitCode: script.setupExits?.[setups++] ?? 0 }
+        const n = setups++
+        return { ...runResult, exitCode: script.setupExits?.[n] ?? 0, ...script.setupResults?.[n] }
       } else {
         testSaw.push([...tree.uncommitted])
         ignoredNow = [...ignoredNow, ...(script.testIgnores?.[tests] ?? [])]
