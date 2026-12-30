@@ -408,12 +408,20 @@ export const api = {
   },
   saveSpec: (taskId: string, body_md: string) =>
     request<SpecView>('POST', `/api/tasks/${taskId}/specs`, { body_md }),
-  approve: (specId: string, note?: string) =>
-    request<{ spec: SpecView; run_id: string }>(
+  /** Approve a version; `queueRun` false approves it and queues no run (`run_id` is then null). */
+  approve: (specId: string, note?: string, queueRun?: boolean) =>
+    request<{ spec: SpecView; run_id: string | null }>(
       'POST',
       `/api/specs/${specId}/approve`,
-      note === undefined ? undefined : { note },
+      note === undefined && queueRun === undefined
+        ? undefined
+        : {
+            ...(note === undefined ? {} : { note }),
+            ...(queueRun === false ? { queue_run: false } : {}),
+          },
     ),
+  /** Start run: queues the delivery run of an idle Ready card. */
+  startRun: (id: string) => request<TaskView>('POST', `/api/tasks/${id}/actions/start-run`),
   runs: (taskId: string) => request<RunView[]>('GET', `/api/tasks/${taskId}/runs`),
   approvals: (taskId: string) => request<ApprovalView[]>('GET', `/api/tasks/${taskId}/approvals`),
   openApprovals: () => request<OpenApproval[]>('GET', '/api/approvals?status=open'),

@@ -48,6 +48,31 @@ describe('api', () => {
     expect(JSON.parse(init.body as string)).toEqual({ note: 'Say how long.' })
   })
 
+  it.each<[string, unknown[], string | undefined]>([
+    ['no note and no flag', [], undefined],
+    ['a note', ['n'], '{"note":"n"}'],
+    ['no run', [undefined, false], '{"queue_run":false}'],
+    ['no run with a note', ['n', false], '{"note":"n","queue_run":false}'],
+  ])('sends an approve with %s as today or with queue_run', async (_name, args, body) => {
+    const fetchMock = vi.fn(
+      async () => new Response(JSON.stringify({ run_id: null }), { status: 200 }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    await (api.approve as (...a: unknown[]) => Promise<unknown>)('s', ...args)
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('/api/specs/s/approve')
+    expect(init.body as string | undefined).toBe(body)
+  })
+
+  it('sends a start-run action', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: 't' }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    await api.startRun('t')
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('/api/tasks/t/actions/start-run')
+    expect(init.method).toBe('POST')
+  })
+
   it('sends a reorder with no body and no content type', async () => {
     const fetchMock = vi.fn(
       async () => new Response(JSON.stringify({ reordered: 2 }), { status: 200 }),

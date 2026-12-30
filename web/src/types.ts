@@ -111,6 +111,10 @@ export interface TaskView {
   host_os: 'windows' | 'macos' | 'linux' | null
   /** Whether the latest delivery run opened a pull request. */
   has_pull_request: boolean
+  /** In Ready with no queued run: approved, waiting for Start run. */
+  awaiting_start: boolean
+  /** In Ready with a queued run that continues a pull request. */
+  continuing_pr: boolean
   id: string
   key: string
   number: number

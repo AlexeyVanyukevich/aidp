@@ -724,13 +724,16 @@ export const REVIEW_STEP_LABEL: Record<ReviewStep, string> = {
   redraft: 'Redraft with these findings',
 }
 
+/** The spec gate's second approving choice: approve and queue no run. */
+export const NO_RUN_OPTION = 'approve_no_run'
+
 export const NO_APPROVAL_NOTE =
   'Write the note for the planner, or choose Approve spec and press Send answer.'
 export const NO_SPEC_WORDS = 'Write what to change, or choose Approve spec.'
 
 /** What the spec gate's Send answer does, or why it sends nothing. */
 export type SpecSend =
-  | { send: true; action: 'approve'; note?: string }
+  | { send: true; action: 'approve'; note?: string; queueRun?: false }
   | { send: true; action: 'redraft'; note: string }
   | { send: false; message: string; notice?: true }
 
@@ -770,10 +773,12 @@ export function specGateAnswer(choice: Choice): SpecSend {
   const words = choice.text.trim()
   const tooLong = noteLimitProblem(words)
   if (tooLong !== undefined) return { send: false, message: tooLong }
-  if (choice.option !== undefined)
+  if (choice.option !== undefined) {
+    const noRun = choice.option === NO_RUN_OPTION ? { queueRun: false as const } : {}
     return words === ''
-      ? { send: true, action: 'approve' }
-      : { send: true, action: 'approve', note: words }
+      ? { send: true, action: 'approve', ...noRun }
+      : { send: true, action: 'approve', ...noRun, note: words }
+  }
   return words === ''
     ? { send: false, message: NO_SPEC_WORDS }
     : { send: true, action: 'redraft', note: words }
@@ -802,7 +807,10 @@ export function specFindings(
   const toNote = result.blockers === 0 && approveEnabled
   return toNote
     ? {
-        choice: { option: 'approve', text: fit.note },
+        choice: {
+          option: choice.option === NO_RUN_OPTION ? NO_RUN_OPTION : 'approve',
+          text: fit.note,
+        },
         message: `Findings put in Note for the planner.${fitSentence(fit)}`,
       }
     : { choice: { text: fit.note }, message: `Findings put in What to change.${fitSentence(fit)}` }

@@ -1103,6 +1103,16 @@ describe('specGateAnswer (R5, AC1)', () => {
       { send: true, action: 'approve', note: 'keep it small' },
     ],
     [
+      'no-run approve with blank words',
+      { option: 'approve_no_run', text: ' ' },
+      { send: true, action: 'approve', queueRun: false },
+    ],
+    [
+      'no-run approve with words',
+      { option: 'approve_no_run', text: '  keep it small  ' },
+      { send: true, action: 'approve', queueRun: false, note: 'keep it small' },
+    ],
+    [
       'words with no option',
       { text: '  split it  ' },
       { send: true, action: 'redraft', note: 'split it' },
@@ -1218,6 +1228,15 @@ describe('specFindings (R8, AC3)', () => {
       choice: { text: '' },
       enabled: false,
       expected: { choice: { text: nextLine }, message: 'Findings put in What to change.' },
+    },
+    {
+      name: 'next-gate findings only, no-run approve chosen',
+      result: res([NEXT], 0),
+      choice: { option: 'approve_no_run', text: '' },
+      expected: {
+        choice: { option: 'approve_no_run', text: nextLine },
+        message: 'Findings put in Note for the planner.',
+      },
     },
     {
       name: 'every finding left out, no option',
