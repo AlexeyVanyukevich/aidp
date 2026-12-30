@@ -101,6 +101,6 @@ test('a redraft with no prototype says the earlier version had one, and Approve 
   await expect(approvals.getByRole('heading', { name: 'Spec v2' })).toBeVisible(RUN)
   await expect(approvals.getByText('Spec v2 has no prototype; v1 had one.')).toBeVisible()
   await expect(approvals.getByRole('heading', { name: /^Prototype v/ })).toHaveCount(0)
-  await expect(approvals.getByRole('radio', { name: 'Approve spec' })).toBeEnabled()
+  await expect(approvals.getByRole('radio', { name: 'Approve spec', exact: true })).toBeEnabled()
   await expectAccessible(page)
 })

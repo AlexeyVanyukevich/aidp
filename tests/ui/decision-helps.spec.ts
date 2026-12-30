@@ -73,7 +73,7 @@ test('Review spec and Explain simply give results under their headings, announce
   const { card, gate } = await openGate(page, task.key, 'Help at Spec review')
   const review = gate.getByRole('button', { name: 'Review spec' })
   const plain = gate.getByRole('button', { name: 'Explain simply' })
-  const approve = gate.getByRole('radio', { name: 'Approve spec' })
+  const approve = gate.getByRole('radio', { name: 'Approve spec', exact: true })
   const approveEnabled = await approve.isEnabled()
   const note = gate.getByRole('textbox', { name: 'What to change' })
   const use = gate.getByRole('button', { name: 'Use these findings' })

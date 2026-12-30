@@ -72,7 +72,7 @@ test('a task goes from the board to a pull request, with its steps and costs on 
   )
   // The decision is made on the Approvals tab.
   await card.getByRole('button', { name: 'Go to Approvals' }).click()
-  await card.getByRole('radio', { name: 'Approve spec' }).check()
+  await card.getByRole('radio', { name: 'Approve spec', exact: true }).check()
   await card.getByRole('button', { name: 'Send answer' }).click()
 
   // The runner claims it, runs three phases with the fake claude, pushes and opens the PR; the

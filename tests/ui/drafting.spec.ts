@@ -91,7 +91,7 @@ test('a task drafted from its description, its questions answered, approved and 
   await expectAccessible(page)
 
   // The decision is made on the Approvals tab, in the plan gate's form.
-  await approvals.getByRole('radio', { name: 'Approve spec' }).check()
+  await approvals.getByRole('radio', { name: 'Approve spec', exact: true }).check()
   await approvals.getByRole('button', { name: 'Send answer' }).click()
   await expect(card.getByText(`${key} · Review`)).toBeVisible(RUN)
   await expectAccessible(page)
@@ -151,7 +151,7 @@ test('a note over 4,000 characters is refused where it was written', async ({ pa
   const approvals = card.getByRole('tabpanel', { name: 'Approvals' })
 
   // With Approve spec chosen the words are the note for the planner.
-  await approvals.getByRole('radio', { name: 'Approve spec' }).check()
+  await approvals.getByRole('radio', { name: 'Approve spec', exact: true }).check()
   const note = approvals.getByRole('textbox', { name: 'Note for the planner' })
   const posts: string[] = []
   await page.route('**/api/specs/*/approve', (route) => {
