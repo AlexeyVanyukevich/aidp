@@ -238,6 +238,7 @@ export function harness(script: Script) {
     output: 'tests ok',
     truncated: false,
     durationMs: 5,
+    sleptMs: 0,
     stopped: false,
   }
   const tree = {
