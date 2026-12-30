@@ -26,6 +26,11 @@ export interface ProjectLink {
   name: string
   note: string
 }
+/** A standing correction the owner keeps for a project's specs. */
+export interface Lesson {
+  id: string
+  text: string
+}
 /** What the list returns: a project with the projects it links to, ordered by key. */
 export interface TestCommand {
   id: string
@@ -54,6 +59,8 @@ export interface ProjectWithLinks extends ProjectView {
   /** Whether a GitHub token is saved; the token itself is never sent. */
   has_github_token: boolean
   links: ProjectLink[]
+  /** The spec lessons, in the order added. */
+  lessons: Lesson[]
   /** Every test command, ordered by lower-case name. */
   test_commands: TestCommand[]
 }

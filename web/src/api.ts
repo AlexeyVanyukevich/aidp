@@ -14,6 +14,7 @@ import type {
   PrFile,
   ProjectView,
   ProjectWithLinks,
+  Lesson,
   Platform,
   RunView,
   BoardSettings,
@@ -337,6 +338,12 @@ export const api = {
     ),
   removeLink: (key: string, target: string) =>
     request<void>('DELETE', `/api/projects/${key}/links/${target}`),
+  addLesson: (key: string, text: string) =>
+    request<Lesson>('POST', `/api/projects/${key}/lessons`, { text }),
+  updateLesson: (key: string, id: string, text: string) =>
+    request<Lesson>('PATCH', `/api/projects/${key}/lessons/${id}`, { text }),
+  removeLesson: (key: string, id: string) =>
+    request<void>('DELETE', `/api/projects/${key}/lessons/${id}`),
   board: (key: string) =>
     request<{ project: ProjectView; tasks: TaskCard[] }>('GET', `/api/projects/${key}/tasks`),
   createTask: (key: string, input: { title: string; description_md?: string }) =>
