@@ -71,7 +71,11 @@ describe('a run that is blocked', () => {
       'Build to start',
       DAEMON_WAIT_MS,
     )
-    await new Promise((done) => setTimeout(done, 1_000)) // the fake is sleeping in Build
+    await until(
+      async () => f.calls().some((c) => c.agent === 'builder'),
+      'the builder process to start',
+      DAEMON_WAIT_MS,
+    )
     await child.crash()
     await child.exited()
 
@@ -103,7 +107,11 @@ describe('a run that is blocked', () => {
       'Verify to start',
       DAEMON_WAIT_MS,
     )
-    await new Promise((done) => setTimeout(done, 1_000))
+    await until(
+      async () => f.calls().some((c) => c.agent === 'verifier'),
+      'the verifier process to start',
+      DAEMON_WAIT_MS,
+    )
     child.stop()
     await child.exited()
     expect(await task(taskId)).toMatchObject({

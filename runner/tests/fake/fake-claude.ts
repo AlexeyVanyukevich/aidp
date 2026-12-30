@@ -30,6 +30,8 @@ type Step =
   | { commit: string }
   | { bash: string; background?: boolean }
   | { sleep: number }
+  /** Goes on once this file exists, so a test decides how long the call lasts. */
+  | { waitForFile: string }
   | { exit: number }
   /** Ends the session with an error result carrying this text, as a usage limit does. */
   | { errorResult: string }
@@ -274,6 +276,9 @@ for (const step of steps) {
     execFileSync('git', ['commit', '-q', '--allow-empty', '-m', step.commit])
   } else if ('sleep' in step) {
     await new Promise((done) => setTimeout(done, step.sleep))
+  } else if ('waitForFile' in step) {
+    while (!interrupted && !existsSync(step.waitForFile))
+      await new Promise((done) => setTimeout(done, 50))
   } else if ('exit' in step) {
     process.exit(step.exit)
   } else if ('errorResult' in step) {

@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import {
   useScenarioBoard,
   ASK,
+  DAEMON_WAIT_MS,
   PLAN,
   SUGGESTION,
   answer,
@@ -92,12 +93,14 @@ describe('helps across a restart on moved code', () => {
     await until(
       async () => (await task(beta.taskId)).state === 'review',
       'the handed-on resume to reach Review',
+      DAEMON_WAIT_MS,
     )
     await until(
       async () => (await helpsOf(alpha)).find((h) => h.id === second.id)?.status === 'succeeded',
       'the queued help, claimed again',
+      DAEMON_WAIT_MS,
     )
     stopFresh.abort()
     await helping
-  }, 60_000)
+  }, 240_000)
 })
