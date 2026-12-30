@@ -27,7 +27,7 @@ import { statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { directoriesAmong } from './worktree-paths.js'
-import { ProjectRepository, type MachinePaths } from '../projects/project.repository.js'
+import { lessonsOf, ProjectRepository, type MachinePaths } from '../projects/project.repository.js'
 import { fetchMigrationBase, readMigrationSiblings } from '../projects/migration-siblings.js'
 import { openApproval } from '../approvals/approval.service.js'
 import { REGISTRIES, RUNTIMES, type Lookup } from '../lookup/lookup.js'
@@ -846,7 +846,13 @@ async function decisionRecord(ctx: TaskContext, helpId: string, head: HelpHead) 
   const task = await ctx.db
     .selectFrom('tasks')
     .innerJoin('projects', 'projects.id', 'tasks.project_id')
-    .select(['tasks.number', 'tasks.title', 'tasks.description_md', 'projects.key'])
+    .select([
+      'tasks.number',
+      'tasks.title',
+      'tasks.description_md',
+      'tasks.project_id',
+      'projects.key',
+    ])
     .where('tasks.id', '=', ctx.taskId)
     .executeTakeFirstOrThrow()
   const facts = await readSubjectFacts(ctx.db, ctx.taskId)
@@ -874,6 +880,7 @@ async function decisionRecord(ctx: TaskContext, helpId: string, head: HelpHead) 
       head.mode === 'review' && spec !== undefined
         ? await previousFor(ctx, spec.version, spec.body_md, spec.run_id)
         : undefined
+    const lessons = head.mode === 'review' ? await lessonsOf(ctx.db, task.project_id) : []
     const specs = new SpecRepository(ctx.db)
     const shown =
       spec === undefined
@@ -903,6 +910,7 @@ async function decisionRecord(ctx: TaskContext, helpId: string, head: HelpHead) 
       prototype: spec === undefined || page === null ? null : { version: spec.version, ...page },
       previous_version_had_prototype: earlier !== undefined && earlier !== null,
       ...(previous === undefined ? {} : { previous }),
+      ...(lessons.length === 0 ? {} : { lessons: lessons.map((lesson) => lesson.text) }),
       lint:
         parsed === null
           ? null
@@ -1254,7 +1262,7 @@ function registerHelpTools(server: McpServer, ctx: ToolContext, helpId: string):
     'get_decision',
     {
       description:
-        "Read the decision you were asked to help with: the decision, the mode, what it is about, the task, and what the decision reads (the spec and its lint, or the stopped run and its actions, or the spec and the delivery runs). For a pull request it returns the spec, the plan, the Verify report and the run's test command (`test_output`): `test_output` holds the command and its flags (exit_code, timed_out, truncated), and the text is in the file the first message names. For a spec review in review mode it also returns previous: the diff from the version before (or that version’s text), the redraft note, the owner’s answers in the writing run, and the newest earlier review.",
+        "Read the decision you were asked to help with: the decision, the mode, what it is about, the task, and what the decision reads (the spec and its lint, or the stopped run and its actions, or the spec and the delivery runs). For a pull request it returns the spec, the plan, the Verify report and the run's test command (`test_output`): `test_output` holds the command and its flags (exit_code, timed_out, truncated), and the text is in the file the first message names. For a spec review in review mode it also returns previous: the diff from the version before (or that version’s text), the redraft note, the owner’s answers in the writing run, and the newest earlier review. It also returns `lessons`, the project’s spec lessons, when it has any.",
     },
     async () => {
       const head = await helpHead(ctx, helpId)

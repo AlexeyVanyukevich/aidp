@@ -248,6 +248,40 @@ describe('POST /api/runner/claim', () => {
     expect(await stored(run.id)).toBeNull()
   })
 
+  it('gives a spec run its project’s lessons as they stand at claim, and no other run', async () => {
+    const db = getTestDb()
+    const project = await seedProject(db)
+    const task = await seedTask(db, project.id, { state: 'spec_draft' })
+    for (const text of ['Zebra first.', 'Apple second.'])
+      await db.insertInto('project_lessons').values({ project_id: project.id, text }).execute()
+    await db
+      .insertInto('runs')
+      .values({
+        task_id: task.id,
+        kind: 'spec',
+        number: 1,
+        spec_version: null,
+        status: 'queued',
+        queued_at: new Date(),
+      })
+      .execute()
+    await db
+      .updateTable('project_lessons')
+      .set({ text: 'Zebra, edited.' })
+      .where('text', '=', 'Zebra first.')
+      .execute()
+    const spec = (await claim()).json().work.run
+    expect(spec.kind).toBe('spec')
+    expect(spec.lessons).toEqual(['Zebra, edited.', 'Apple second.'])
+
+    // The spec run is now running: it ends, so the project has room for another.
+    await db.updateTable('runs').set({ status: 'succeeded' }).where('kind', '=', 'spec').execute()
+    await seedQueuedRun(db, { projectId: project.id, number: 2 })
+    const delivery = (await claim()).json().work.run
+    expect(delivery.kind).toBe('delivery')
+    expect(delivery).not.toHaveProperty('lessons')
+  })
+
   it('hands over the oldest queued run with everything the runner needs, once', async () => {
     const { taskId, runId } = await seedQueuedRun(getTestDb())
     const work = (await claim()).json().work

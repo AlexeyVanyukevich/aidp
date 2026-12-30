@@ -446,6 +446,26 @@ describe('save_help_result for a decision help', () => {
   })
 })
 
+describe('get_decision: lessons, for a spec review in review mode', () => {
+  const CASES = [
+    { mode: 'review', lessons: ['Zebra first.', 'Apple second.'], carried: true },
+    { mode: 'review', lessons: [], carried: false },
+    { mode: 'restate', lessons: ['Zebra first.'], carried: false },
+  ]
+  it.each(CASES)(
+    '$mode mode with $lessons.length lessons carries them: $carried',
+    async ({ mode, lessons, carried }) => {
+      const s = await seed({ state: 'spec_review' }, 'spec_review', mode)
+      for (const text of lessons)
+        await db().insertInto('project_lessons').values({ project_id: s.projectId, text }).execute()
+      const call = await tools(s.taskId, s.helpRunId, s.helpId)
+      const record = JSON.parse((await call('get_decision')).text) as Record<string, unknown>
+      if (carried) expect(record.lessons).toEqual(lessons)
+      else expect(record).not.toHaveProperty('lessons')
+    },
+  )
+})
+
 describe('a pull request review', () => {
   const REVIEWED = {
     state: 'review',
@@ -654,6 +674,7 @@ describe('a pull request review', () => {
     expect(text).toContain('the text is in the file the first message names')
     expect(text).not.toContain("the run's test output (`test_output`)")
     expect(text).not.toMatch(/test output's text|`text`/)
+    expect(text).toContain('`lessons`, the project’s spec lessons')
   })
 
   it('returns plan_to_keep when an accepted plan exists, and null when none (AC14)', async () => {
