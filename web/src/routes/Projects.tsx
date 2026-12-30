@@ -15,6 +15,7 @@ import { Loaded } from '../Loaded'
 import { useMe } from '../auth/AuthGate'
 import { usePage } from '../page'
 import type { ProjectView, ProjectWithLinks } from '../types'
+import { SpecLessons } from './SpecLessons'
 
 type FieldName = Exclude<keyof ProjectView, 'id' | 'repo_kept'>
 
@@ -157,6 +158,7 @@ export function Projects() {
                     <DefaultTestCommand project={project} />
                     <RepoPath project={project} announce={setAnnouncement} hosted={hosted} />
                     <SetupCommand project={project} />
+                    <SpecLessons project={project} announce={setAnnouncement} />
                     <Links project={project} all={list} announce={setAnnouncement} />
                   </li>
                 ))}

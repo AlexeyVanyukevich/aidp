@@ -33,12 +33,51 @@ body {
   list-style: none;
   padding: 0;
 }
-.projects li {
+.projects > li,
+.links li {
   display: flex;
   flex-wrap: wrap;
   gap: var(--zl-space-3);
   padding-block: var(--zl-space-2);
   border-block-end: 1px solid var(--zl-line);
+}
+/* A project's spec lessons take a line of its row, numbered, and wrap at any width. */
+.lessons {
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+.lessons summary {
+  cursor: pointer;
+  padding-block: var(--zl-space-2);
+  font-weight: 600;
+}
+.lessons ol {
+  list-style: decimal;
+  margin: 0 0 var(--zl-space-3);
+  padding-inline-start: var(--zl-space-5);
+}
+.lessons li {
+  padding-block: var(--zl-space-2);
+  border-block-end: 1px solid var(--zl-line);
+}
+.lesson-text {
+  margin: 0 0 var(--zl-space-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.lesson-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zl-space-2);
+}
+.lesson-form {
+  display: grid;
+  justify-items: start;
+  gap: var(--zl-space-2);
+}
+.lesson-form > .zl-field,
+.lesson-form > .zl-notice {
+  justify-self: stretch;
 }
 .register {
   display: grid;
