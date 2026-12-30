@@ -289,7 +289,7 @@ export function questionCount(approval: {
   return approval.kind === 'questions' ? (approval.questions ?? []).length : 1
 }
 
-const chosenText = (option: ApprovalOption | undefined) =>
+export const chosenText = (option: ApprovalOption | undefined) =>
   option === undefined
     ? undefined
     : option.impact

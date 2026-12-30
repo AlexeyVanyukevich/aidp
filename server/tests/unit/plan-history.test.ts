@@ -5,6 +5,7 @@ import {
   planAnswers,
   answersOn,
   planNote,
+  planRevisions,
   planToKeep,
   previousPlans,
   type PlanApprovalRecord,
@@ -212,11 +213,89 @@ describe('previousPlans', () => {
   it.each(ACROSS)('$name', ({ plans, version, expected }) => {
     const found = previousPlans(plans, [], version)
     expect(found.map((p) => [p.plan.id, p.specVersion, p.accepted])).toEqual(expected)
+    expect(found.every((p) => !p.referenced)).toBe(true)
   })
 
   it.each(PREV)('$name', ({ plans, approvals, exclude, expected }) => {
     const found = previousPlans(plans, approvals, 1, exclude)
     expect(found.map((p) => [p.plan.id, p.accepted])).toEqual(expected)
+    expect(found.every((p) => !p.referenced)).toBe(true)
+  })
+
+  it('AC3: answers on revisions 1 and 2 bring them back after the newest, once each', () => {
+    const t = (n: number) => new Date(2026, 2, 1, 0, 0, n)
+    const plans = [
+      plan({ id: 'p1', runId: 'r2', runNumber: 2, bodyMd: 'p1', createdAt: t(1) }),
+      plan({ id: 'p2', runId: 'r2', runNumber: 2, bodyMd: 'p2', createdAt: t(2) }),
+      plan({ id: 'p3', runId: 'r2', runNumber: 2, bodyMd: 'p3', createdAt: t(3) }),
+      plan({ id: 'x1', runId: 'r3', runNumber: 3, bodyMd: 'x1', createdAt: t(4) }),
+    ]
+    const approvals: PlanApprovalRecord[] = [
+      answer('i1', 2, {
+        runId: 'r2',
+        contextMd: 'p1',
+        answerText: 'Remove step 5',
+        answeredAt: t(10),
+      }),
+      answer('i2', 2, { runId: 'r2', contextMd: 'p2', answerText: 'Split it', answeredAt: t(11) }),
+      answer('i3', 2, {
+        runId: 'r2',
+        contextMd: 'p3',
+        optionId: 'approve',
+        answerText: null,
+        answeredAt: t(12),
+      }),
+      answer('i4', 3, { runId: 'r3', contextMd: 'x1', answerText: 'own', answeredAt: t(13) }),
+    ]
+    const found = previousPlans(plans, approvals, 1, 'r3')
+    expect(found.map((p) => [p.plan.id, p.revision, p.referenced])).toEqual([
+      ['p3', 3, false],
+      ['p1', 1, true],
+      ['p2', 2, true],
+    ])
+  })
+})
+
+interface RevisionCase {
+  name: string
+  plans: { id: string; runId: string; at: number }[]
+  expected: Record<string, number>
+}
+const REVISIONS: RevisionCase[] = [
+  {
+    name: 'AC1: numbering restarts for each run',
+    plans: [
+      { id: 'a1', runId: 'A', at: 1 },
+      { id: 'a2', runId: 'A', at: 2 },
+      { id: 'a3', runId: 'A', at: 3 },
+      { id: 'b1', runId: 'B', at: 4 },
+      { id: 'b2', runId: 'B', at: 5 },
+    ],
+    expected: { a1: 1, a2: 2, a3: 3, b1: 1, b2: 2 },
+  },
+  {
+    name: 'AC1: input order sets the order of equal times',
+    plans: [
+      { id: 'x', runId: 'A', at: 1 },
+      { id: 'y', runId: 'A', at: 1 },
+    ],
+    expected: { x: 1, y: 2 },
+  },
+  {
+    name: 'AC1: a run is numbered by time, not by input position',
+    plans: [
+      { id: 'late', runId: 'A', at: 9 },
+      { id: 'early', runId: 'A', at: 2 },
+    ],
+    expected: { early: 1, late: 2 },
+  },
+]
+describe('planRevisions', () => {
+  it.each(REVISIONS)('$name', ({ plans, expected }) => {
+    const records = plans.map((p) =>
+      plan({ id: p.id, runId: p.runId, createdAt: new Date(2026, 3, 1, 0, 0, p.at) }),
+    )
+    expect(Object.fromEntries(planRevisions(records))).toEqual(expected)
   })
 })
 
@@ -301,7 +380,50 @@ const ANSWERS: AnswerCase[] = [
 
 describe('planAnswers', () => {
   it.each(ANSWERS)('$name', ({ approvals, expected }) => {
-    expect(planAnswers(approvals)).toEqual(expected)
+    expect(planAnswers(approvals)).toEqual(expected.map((e) => ({ ...e, revision: null })))
+  })
+
+  it('AC2: revision by text within the run; null for another run, no match, or no plans', () => {
+    const t = (n: number) => new Date(2026, 4, 1, 0, 0, n)
+    const plans = [
+      plan({ id: 'p1', runId: 'run2', runNumber: 2, bodyMd: 'p1', createdAt: t(1) }),
+      plan({ id: 'p2', runId: 'run2', runNumber: 2, bodyMd: 'p2', createdAt: t(2) }),
+      plan({ id: 'p3', runId: 'run2', runNumber: 2, bodyMd: 'p3', createdAt: t(3) }),
+      plan({ id: 'o', runId: 'run9', runNumber: 9, bodyMd: 'other', createdAt: t(4) }),
+      plan({ id: 'd1', runId: 'run4', runNumber: 4, bodyMd: 'same', createdAt: t(10) }),
+      plan({ id: 'd2', runId: 'run4', runNumber: 4, bodyMd: 'same', createdAt: t(30) }),
+    ]
+    const approvals = [
+      answer('i1', 2, { contextMd: 'p1', answeredAt: t(11) }),
+      answer('i2', 2, { contextMd: 'p2', answeredAt: t(12) }),
+      answer('i3', 2, { contextMd: 'p3', answeredAt: t(13) }),
+      answer('i4', 2, { contextMd: 'other', answeredAt: t(14) }),
+      answer('i5', 2, { contextMd: 'nothing', answeredAt: t(15) }),
+      answer('i6', 4, { contextMd: 'same', answeredAt: t(20) }),
+      answer('i7', 4, { contextMd: 'same', answeredAt: t(40) }),
+      answer('i8', 4, { contextMd: null, answeredAt: t(41) }),
+    ]
+    expect(planAnswers(approvals, plans).map((a) => a.revision)).toEqual([
+      1,
+      2,
+      3,
+      null,
+      null,
+      1,
+      2,
+      null,
+    ])
+    expect(planAnswers(approvals).map((a) => a.revision)).toEqual(approvals.map(() => null))
+  })
+
+  it('AC2: equal texts all saved after the answer give the newest of them', () => {
+    const t = (n: number) => new Date(2026, 4, 1, 0, 0, n)
+    const plans = [
+      plan({ id: 'a', runId: 'run2', runNumber: 2, bodyMd: 's', createdAt: t(5) }),
+      plan({ id: 'b', runId: 'run2', runNumber: 2, bodyMd: 's', createdAt: t(6) }),
+    ]
+    const found = planAnswers([answer('i1', 2, { contextMd: 's', answeredAt: t(1) })], plans)
+    expect(found[0]?.revision).toBe(2)
   })
 
   it('AIDP-55: answers on v1 and v2, oldest first; answersOn keeps only the asked version', () => {
@@ -311,10 +433,12 @@ describe('planAnswers', () => {
     ]
     const all = planAnswers(approvals)
     expect(all).toEqual([
-      { run: 2, specVersion: 1, approved: true, text: 'on one' },
-      { run: 3, specVersion: 2, approved: false, text: 'on two' },
+      { run: 2, specVersion: 1, approved: true, text: 'on one', revision: null },
+      { run: 3, specVersion: 2, approved: false, text: 'on two', revision: null },
     ])
-    expect(answersOn(all, 2)).toEqual([{ run: 3, specVersion: 2, approved: false, text: 'on two' }])
+    expect(answersOn(all, 2)).toEqual([
+      { run: 3, specVersion: 2, approved: false, text: 'on two', revision: null },
+    ])
   })
 })
 
