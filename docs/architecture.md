@@ -1747,9 +1747,10 @@ with `sh -c` in the worktree (on Windows, `bash -c` with Git for Windows' bash; 
 shell"), bounded by the project's `test_timeout_seconds` (Command timeout on its Settings page), before any phase starts: it is how
 the repository's dependencies — and so the `charter` rules `CLAUDE.md` imports — are there when
 the agents' sessions begin. It is reported as a `tool_call` event named `setup_command`, with the
-test command's payload (exit code, timeout, the end of the output). A null command runs nothing.
-One that exits non-zero or times out blocks the run as `step_failed`, carrying the command and
-the last 4,096 characters of its output; the checkpoint stays in `prepare`, and Resume recreates
+test command's payload (exit code, timeout, slept time, the end of the output). A null command runs
+nothing. One that exits non-zero or times out blocks the run as `step_failed`, carrying the command,
+the last 4,096 characters of its output and how it ended (see "How a command ended" below); the
+checkpoint stays in `prepare`, and Resume recreates
 the worktree and runs the command again. On its timeout, and when the daemon stops while it runs,
 the setup command and the test command are ended with everything they started (the tree end of
 "Stopping a process"); 5 s later the runner stops reading their output, so a process left holding
@@ -1856,6 +1857,41 @@ block) bounds its setup and test commands; a project with a slower suite sets it
 page. The variable `TEST_TIMEOUT_MS` is ignored. On 2026-11-13, on the commit "test(runner): tidy the flaky block
 handoff test", `./run check` took 315 s and `./run test:ui` 238 s: 553 s together, below the
 default.
+
+**Awake time.** The limit counts only time the machine was awake, the same way on Windows, macOS
+and Ubuntu and in a run's container. `runTestCommand` takes the first read of its clock once the
+command has been started, so a container being made or started is neither awake nor slept time and
+uses none of the limit. From then until the result is settled it reads the clock at least once a
+second, on after a timeout or a stop while the command is being ended, and once more as it settles.
+A stretch of more than 10 s between two reads counts as 1 s awake and the rest slept; a stretch
+below zero counts as neither (`runner/src/awake-time.ts`). The command is ended when its awake time
+reaches the limit. A clock that jumps forward, or a runner stalled for more than 10 s, is counted
+as sleep. The duration on the command's event stays wall-clock time, slept time included, measured
+from before a container is made ready. Timeouts inside the project's own command still count sleep.
+
+**How a command ended.** The `setup_command` and `test_command` events carry `slept_ms` in their
+payload, 0 when nothing was slept or the command did not run. A `step_failed` block raised on the
+result of a setup or test command carries `exit_code` (an integer or null), `timed_out`,
+`timeout_seconds` (the limit the command ran under) and `slept_ms`; a `cannot_run` or `refused`
+block raised on such a result carries `slept_ms`. The tests stage keeps the four facts of its last
+failed command in the run directory (`failed-command.json`), so that a block raised after a pause
+or a Resume, such as the one for a Build that changed nothing, still has them. The server keeps
+these fields on the block, refuses an event with one of the wrong type (`exit_code` an integer or
+null, `timed_out` a boolean, `timeout_seconds` a positive integer, `slept_ms` an integer of 0 or
+more) and leaves off one that was not sent. After a failed command with slept time, the report
+Build reads holds the line `The machine slept for <duration> while the command ran.` Slept time
+changes no verdict and runs no command again.
+
+On the card, a `step_failed` block's paragraph is `This step timed out at its <duration> limit:
+<command>` for a timeout whose limit the block holds, `This step failed with exit code <n>:
+<command>` when it holds an exit code, and `This step failed: <command>` otherwise; the Claude
+sign-in block reads as its output. A block with `slept_ms` above 0 has a second paragraph directly
+under the reason, `The machine slept for <duration> while the command ran.` A `<duration>`, on the
+card and in the report, is the time in whole seconds (at least 1 s) written in `h`, `min` and `s`
+with zero units left out, such as `40 s`, `15 min 54 s` or `1 h 30 min`. A move to Blocked
+announces the reason for a timed-out step, as for a `refused` or `cannot_run` block; for any block
+with a slept paragraph it announces the reason and then that sentence, with a period between them
+when the reason does not end with one.
 
 **The affected-tests search, and the builder's journey runs.** The planner, the builder and the
 Review plan helper share one paragraph, `AFFECTED_TESTS_SEARCH` in `runner/src/phases/agents.ts`:
@@ -3667,8 +3703,8 @@ Off macOS nothing is spawned and the run goes on. On macOS, when the assertion c
 its log and changes nothing else: the run's outcome is as it would have been, and the card shows
 nothing.
 
-Limits: the assertion stops idle sleep only, so a closed lid still sleeps; and the runner's own
-setup and test timer still counts sleep (AIDP-184).
+Limits: the assertion stops idle sleep only, so a closed lid still sleeps. The runner's own setup
+and test timeout counts no slept time, on any platform (see "Awake time").
 
 ## Why a run failed
 
