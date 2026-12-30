@@ -2825,6 +2825,34 @@ characters; at most 4,000 can be sent." with `aria-invalid`, `aria-describedby` 
   say `accepted="no"` was never approved. Its new plan meets the plan gate like any plan. With no
   earlier plan on that version the handoff is unchanged.
 
+  A **revision** is the 1-based number of a plan among the plans one run saved, in the order
+  saved. The claim carries `revision` and `referenced` on each `previous_plans` entry and
+  `revision: number | null` on each `plan_answers` entry: an answer's revision is that of the
+  same-run plan whose text equals the approval's `context_md` (when several match, the newest
+  saved at or before the answer, else the newest of them; null when none). Besides the plans
+  above, the planner is shown each earlier plan a worded answer on any spec version refers to,
+  flagged `referenced`, ordered by run then revision, never twice and never from the current
+  run. The handoff writes `revision="<n>"` after `spec_version` on a `<previous_plan>` and a
+  `<plan_answer>` whose revision is known (Plan only; Verify's `<plan_answer>` tags carry no
+  revision), and writes a referenced plan, after the others, only when a `<plan_answer>` the
+  answer bound kept names its run, spec version and revision. An older board's absent fields
+  mean no attribute and no referenced plan.
+
+  The claim also carries `build_answers: { run, spec_version, kind, decision, request, text }[]`:
+  the answered `out_of_plan`, `migration`, `question` and `questions` approvals raised in a
+  Build phase of the task's delivery runs on every spec version, oldest answered first (ties by
+  approval id), kept apart from `plan_answers` so that Verify and a `save_plan` withdrawal never
+  read them. The Plan handoff writes one escaped
+  `<build_answer run="<n>" spec_version="<v>" kind="<kind>" decision="<decision>">` tag per
+  entry of earlier runs, after the `<plan_answer>` tags, its body the request and then the
+  words; their trimmed requests and texts total at most 20,000 characters (newest kept whole,
+  the first that does not fit ends the walk) and
+  `<build_answers_left_out count="<k>" runs="<r1>,<r2>,…"/>` follows the last tag. Build and
+  Verify carry none. The planner's instructions say a `revision` names the previous plan the
+  answer was written against, so a correction naming a step applies to that plan; that a
+  `<build_answer>` is kept unless the spec or the code rules it out; and that it is no
+  plan-gate answer, so no withdrawal quotes it.
+
   The claim also carries `plan_answers: { run, spec_version, approved, text }[]`, the owner's words
   at plan gates: the answered `plan` approvals of the task's delivery runs on every spec version
   whose answer text is not blank, the run's own included and a run that holds a kept plan
