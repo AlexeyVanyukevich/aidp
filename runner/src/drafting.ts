@@ -33,6 +33,7 @@ export async function draftSpec(
       description: task.description_md,
       ...(run.spec === null ? {} : { specVersion: run.spec.version, specMd: run.spec.body_md }),
       ...(run.note === null ? {} : { note: run.note }),
+      ...(run.lessons === undefined ? {} : { lessons: run.lessons }),
       ...mockupHandoffInput(run, runDir),
       failedRun: run.failed_run ?? null,
       startProject: run.start === true,

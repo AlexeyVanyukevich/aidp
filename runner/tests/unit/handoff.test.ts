@@ -1125,3 +1125,22 @@ describe('buildHandoff with build answers', () => {
     expect(text).not.toContain('<build_answer')
   })
 })
+
+describe('buildHandoff with the project’s spec lessons', () => {
+  const lessons = ['Say <why> & how.', 'Name the file.']
+
+  it('writes them after the task and before the description of a spec handoff', () => {
+    const text = buildHandoff({ ...BASE, phase: 'spec', description: 'd', lessons })
+    expect(text).toContain(
+      '</task>\n<lessons>\n<lesson>Say &lt;why&gt; &amp; how.</lesson>\n<lesson>Name the file.</lesson>\n</lessons>\n<description>',
+    )
+  })
+
+  it('writes no element for an empty list', () => {
+    expect(buildHandoff({ ...BASE, phase: 'spec', lessons: [] })).not.toContain('<lessons>')
+  })
+
+  it.each(['plan', 'build', 'verify'] as const)('writes none for %s', (phase) => {
+    expect(buildHandoff({ ...BASE, phase, lessons })).not.toContain('<lessons>')
+  })
+})
