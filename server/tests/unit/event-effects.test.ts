@@ -191,6 +191,34 @@ describe('effectOf', () => {
     })
   })
 
+  const STEP = { cause: 'step_failed', stage: 'tests', command: 'npm test', output: 'out' }
+  const CANNOT = {
+    cause: 'cannot_run',
+    stage: 'tests',
+    missing: 'prerequisite',
+    command: 'npm test',
+    message: 'Docker is not installed.',
+    output: 'out',
+  }
+  const FACTS = { exit_code: null, timed_out: true, timeout_seconds: 1800, slept_ms: 954_000 }
+  it.each([
+    { name: 'a timed-out step', sent: { ...STEP, ...FACTS }, kept: { ...STEP, ...FACTS } },
+    {
+      name: 'a step that failed with an exit code',
+      sent: { ...STEP, exit_code: 1, timed_out: false, timeout_seconds: 1, slept_ms: 0 },
+      kept: { ...STEP, exit_code: 1, timed_out: false, timeout_seconds: 1, slept_ms: 0 },
+    },
+    { name: 'a step with none of them', sent: STEP, kept: STEP },
+    {
+      name: 'a command that cannot run',
+      sent: { ...CANNOT, ...FACTS },
+      kept: { ...CANNOT, slept_ms: 954_000 },
+    },
+  ])('AC11: keeps what a command’s block says of $name', ({ sent, kept }) => {
+    const effect = effectOf(event('error', { blocks: true, ...sent }, { phase_id: null }))
+    expect(effect).toEqual({ kind: 'block', block: kept })
+  })
+
   const REFUSED = {
     blocks: true,
     cause: 'refused',
@@ -217,6 +245,23 @@ describe('effectOf', () => {
       window: expected.window,
       resets_at: expected.resets_at,
     })
+  })
+
+  it('AC11: keeps the slept time of a refused block', () => {
+    const effect = effectOf(event('error', { ...REFUSED, ...FACTS }, { phase_id: null }))
+    const { block } = effect as { block: object }
+    expect(block).toMatchObject({ cause: 'refused', slept_ms: 954_000 })
+    expect(block).not.toHaveProperty('timed_out')
+  })
+
+  it.each([
+    { field: 'exit_code', value: '1' },
+    { field: 'timed_out', value: 'yes' },
+    { field: 'timeout_seconds', value: 0 },
+    { field: 'slept_ms', value: -1 },
+  ])('AC11: refuses a block whose $field is $value', ({ field, value }) => {
+    const payload = { blocks: true, ...STEP, ...FACTS, [field]: value }
+    expect(() => effectOf(event('error', payload, { phase_id: null }))).toThrow(field)
   })
 
   it('AC6: keeps only the end of a long refusal message', () => {

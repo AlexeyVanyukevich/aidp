@@ -137,6 +137,36 @@ const isoTime = (value: string) =>
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(value) &&
   !Number.isNaN(Date.parse(value))
 
+type CommandFacts = Pick<Block, 'exit_code' | 'timed_out' | 'timeout_seconds' | 'slept_ms'>
+
+/** What a block says of the setup or test command it was raised on; a field not sent is left off. */
+function commandFactsOf(event: RunnerEvent): CommandFacts {
+  const { exit_code, timed_out, timeout_seconds, slept_ms } = event.payload
+  const facts: CommandFacts = {}
+  if (exit_code !== undefined) {
+    if (exit_code !== null && !Number.isInteger(exit_code))
+      bad(event, 'exit_code must be an integer or null')
+    facts.exit_code = exit_code as number | null
+  }
+  if (timed_out !== undefined) {
+    if (typeof timed_out !== 'boolean') bad(event, 'timed_out must be true or false')
+    facts.timed_out = timed_out
+  }
+  if (timeout_seconds !== undefined) {
+    if (!Number.isInteger(timeout_seconds) || (timeout_seconds as number) < 1)
+      bad(event, 'timeout_seconds must be a positive integer')
+    facts.timeout_seconds = timeout_seconds as number
+  }
+  return { ...facts, ...sleptOf(event, slept_ms) }
+}
+
+function sleptOf(event: RunnerEvent, value: unknown): Pick<Block, 'slept_ms'> {
+  if (value === undefined) return {}
+  if (!Number.isInteger(value) || (value as number) < 0)
+    bad(event, 'slept_ms must be an integer of 0 or more')
+  return { slept_ms: value as number }
+}
+
 /** The runner blocks a run for a failed step or for being stopped; the rest are the sweeper's. */
 function blockOf(event: RunnerEvent): Block {
   const p = event.payload
@@ -169,6 +199,7 @@ function blockOf(event: RunnerEvent): Block {
       api_status: status,
       window: window === null ? null : (window as 'five_hour' | 'seven_day'),
       resets_at: resets === null ? null : new Date(resets as string).toISOString(),
+      ...sleptOf(event, p.slept_ms),
     }
   }
   if (p.cause === 'cannot_run') {
@@ -186,6 +217,7 @@ function blockOf(event: RunnerEvent): Block {
       command,
       message: message.slice(-BLOCK_OUTPUT_LIMIT),
       output: output.slice(-BLOCK_OUTPUT_LIMIT),
+      ...sleptOf(event, p.slept_ms),
     }
   }
   if (p.cause !== 'step_failed')
@@ -193,7 +225,13 @@ function blockOf(event: RunnerEvent): Block {
   const command = text(p.command)
   const output = text(p.output)
   if (command === null || output === null) bad(event, 'a failed step needs its command and output')
-  return { cause: 'step_failed', stage, command, output: output.slice(-BLOCK_OUTPUT_LIMIT) }
+  return {
+    cause: 'step_failed',
+    stage,
+    command,
+    output: output.slice(-BLOCK_OUTPUT_LIMIT),
+    ...commandFactsOf(event),
+  }
 }
 
 /** The runner's `failure` object, checked: a cause outside the list is refused. */
