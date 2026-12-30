@@ -13,6 +13,8 @@ import { encryptSecret } from '../github/secrets.js'
 import {
   isTakenName,
   isTakenPath,
+  lessonsOf,
+  type LessonView,
   type MemberView,
   ProjectRepository,
   type ProjectView,
@@ -41,6 +43,21 @@ type Unregistered =
   | 'claude_signin'
   | 'claude_account'
   | keyof RunSettings
+
+const MAX_LESSONS = 30
+const MAX_LESSON_LENGTH = 500
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** A lesson's text as it is kept: trimmed, then 1 to 500 characters. */
+function lessonText(given: string): string {
+  const text = given.trim()
+  if (text.length === 0 || text.length > MAX_LESSON_LENGTH) {
+    throw new ValidationError(`A lesson must be 1 to ${MAX_LESSON_LENGTH} characters`, {
+      field: 'text',
+    })
+  }
+  return text
+}
 
 /** What saving a project's GitHub token needs. */
 export interface TokenDeps {
@@ -96,6 +113,45 @@ export class ProjectService {
   async removeGithubToken(key: string, ownerOnly?: string): Promise<void> {
     const project = await this.tokenProject(key, ownerOnly)
     await this.repository.setGithubToken(project.id, null)
+  }
+
+  /** The count and the insert are one transaction holding the project's row. */
+  async addLesson(key: string, given: string): Promise<LessonView> {
+    const text = lessonText(given)
+    const added = await this.repository.locked(key, async (trx, project) => {
+      if ((await lessonsOf(trx, project.id)).length >= MAX_LESSONS) {
+        throw new ValidationError(`${key} already holds ${MAX_LESSONS} lessons`, {
+          field: 'text',
+          reason: 'lesson_limit',
+        })
+      }
+      return this.repository.addLesson(trx, project, text)
+    })
+    if (added === undefined) throw new NotFoundError(`No project ${key}`)
+    return added
+  }
+
+  async updateLesson(key: string, id: string, given: string): Promise<LessonView> {
+    const text = lessonText(given)
+    const project = await this.lessonProject(key, id)
+    const updated = await this.repository.updateLesson(project, id, text)
+    if (updated === undefined) throw new NotFoundError(`No lesson ${id} in ${key}`)
+    return updated
+  }
+
+  async removeLesson(key: string, id: string): Promise<void> {
+    const project = await this.lessonProject(key, id)
+    if (!(await this.repository.deleteLesson(project, id))) {
+      throw new NotFoundError(`No lesson ${id} in ${key}`)
+    }
+  }
+
+  /** The project of a lesson's URL; an id that is no UUID names no lesson. */
+  private async lessonProject(key: string, id: string): Promise<ProjectView> {
+    const project = await this.repository.byKey(key)
+    if (project === undefined) throw new NotFoundError(`No project ${key}`)
+    if (!UUID.test(id)) throw new NotFoundError(`No lesson ${id} in ${key}`)
+    return project
   }
 
   private async tokenProject(key: string, ownerOnly?: string): Promise<ProjectView> {

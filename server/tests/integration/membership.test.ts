@@ -347,3 +347,39 @@ describe('members (AC15)', () => {
     await app.close()
   })
 })
+
+describe('spec lessons of a hosted project (AC5)', () => {
+  it('refuses a non-member who adds, edits or removes one', async () => {
+    const app = await buildTestApp(hosted)
+    const owner = await createUser('owner@x.io')
+    const stranger = await createUser('stranger@x.io')
+    await world('PAY', owner.id)
+    const cookieOwner = await signIn(app, owner.email)
+    const cookieStranger = await signIn(app, stranger.email)
+    const url = '/api/projects/PAY/lessons'
+
+    const added = await app.inject({
+      method: 'POST',
+      url,
+      headers: { cookie: cookieOwner },
+      payload: { text: 'Kept.' },
+    })
+    expect(added.statusCode).toBe(201)
+    const one = `${url}/${added.json().id}`
+    for (const request of [
+      { method: 'POST' as const, url, payload: { text: 'Sneaked.' } },
+      { method: 'PATCH' as const, url: one, payload: { text: 'Changed.' } },
+      { method: 'DELETE' as const, url: one },
+    ]) {
+      const refused = await app.inject({ ...request, headers: { cookie: cookieStranger } })
+      expect(refused.statusCode).toBe(404)
+    }
+    const list = await app.inject({
+      method: 'GET',
+      url: '/api/projects',
+      headers: { cookie: cookieOwner },
+    })
+    expect(list.json()[0].lessons).toEqual([added.json()])
+    await app.close()
+  })
+})

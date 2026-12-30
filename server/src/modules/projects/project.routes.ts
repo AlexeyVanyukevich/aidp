@@ -14,6 +14,8 @@ import {
   CreateProjectBody,
   GithubTokenBody,
   LinkBody,
+  LessonBody,
+  LessonParams,
   LinkParams,
   MemberParams,
   ProjectKeyParams,
@@ -154,6 +156,32 @@ export function registerProjects(instance: FastifyInstance): void {
     { schema: { params: TestCommandParams } },
     async (request, reply) => {
       await service.removeTestCommand(request.params.key, request.params.id)
+      reply.status(204)
+    },
+  )
+
+  app.post(
+    '/api/projects/:key/lessons',
+    { schema: { params: ProjectKeyParams, body: LessonBody } },
+    async (request, reply) => {
+      const added = await service.addLesson(request.params.key, request.body.text)
+      reply.status(201)
+      return added
+    },
+  )
+
+  app.patch(
+    '/api/projects/:key/lessons/:id',
+    { schema: { params: LessonParams, body: LessonBody } },
+    async (request) =>
+      service.updateLesson(request.params.key, request.params.id, request.body.text),
+  )
+
+  app.delete(
+    '/api/projects/:key/lessons/:id',
+    { schema: { params: LessonParams } },
+    async (request, reply) => {
+      await service.removeLesson(request.params.key, request.params.id)
       reply.status(204)
     },
   )

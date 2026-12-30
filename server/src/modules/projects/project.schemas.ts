@@ -81,3 +81,9 @@ export const UpdateTestCommandBody = Type.Object(
 export const TestCommandParams = Type.Object({ key: Type.String(), id: Uuid })
 
 export const MemberParams = Type.Object({ key: Type.String(), userId: Uuid })
+
+// Blankness and length are checked in the service, after trimming, so a refusal names the field.
+export const LessonBody = Type.Object({ text: Type.String() }, { additionalProperties: false })
+
+// The id is checked in the service: anything that is not one names no lesson.
+export const LessonParams = Type.Object({ key: Type.String(), id: Type.String() })
