@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures'
-import { appUrl, expectAccessible, registerProject, runtime, SPEC, tabTo } from './helpers'
+import { appUrl, expectAccessible, registerProject, runtime, tabTo } from './helpers'
 
 const project = () => ({ key: 'ASK', name: 'Asks', path: runtime().askPath, repo: 'owner/ask' })
 
@@ -66,13 +66,13 @@ test('a card that moved meanwhile gets the notice, with focus', async ({ page, r
   const card = page.getByRole('dialog', { name: 'Moves under the owner' })
   await expect(card.getByRole('button', { name: 'Mark done' })).toBeVisible()
 
-  // Another actor approves a spec before the owner's click reaches the server.
+  // Another actor starts drafting the spec before the owner's click reaches the server.
   await page.route(`**/api/tasks/${task.id}`, async (route) => {
     if (route.request().method() === 'PATCH') {
-      const spec = (await (
-        await request.post(appUrl(`/api/tasks/${task.id}/specs`), { data: { body_md: SPEC } })
-      ).json()) as { id: string }
-      await request.post(appUrl(`/api/specs/${spec.id}/approve`))
+      await request.patch(appUrl(`/api/tasks/${task.id}`), {
+        data: { description_md: 'Describe what to draft.' },
+      })
+      await request.post(appUrl(`/api/tasks/${task.id}/actions/draft-spec`))
     }
     await route.continue()
   })
