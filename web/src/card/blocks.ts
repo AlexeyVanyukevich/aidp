@@ -196,6 +196,10 @@ export function actionsFor(
   state: TaskState,
   block: Block | null,
   planToKeep: TaskView['plan_to_keep'] = null,
+  /** A Ready card with no queued run: it offers Start run, not Cancel run. */
+  awaitingStart = false,
+  /** A Ready card whose queued run continues a pull request: Mark done would leave it open. */
+  continuingPr = false,
 ): {
   markDone: boolean
   resume: boolean
@@ -203,12 +207,18 @@ export function actionsFor(
   rerun: boolean
   rerunKeep: boolean
   redraft: boolean
+  startRun: boolean
 } {
   return {
-    markDone: ['review', 'backlog', 'spec_review', 'failed'].includes(state),
+    markDone:
+      ['review', 'backlog', 'spec_review', 'failed'].includes(state) ||
+      (state === 'ready' && !continuingPr),
+    startRun: state === 'ready' && awaitingStart,
     // An expired question is answered in Approvals, not resumed past (spec §2).
     resume: state === 'blocked' && block?.cause !== 'approval_expired',
-    cancel: ['spec_draft', 'ready', 'running', 'needs_approval', 'blocked'].includes(state),
+    cancel:
+      (state === 'ready' ? !awaitingStart : false) ||
+      ['spec_draft', 'running', 'needs_approval', 'blocked'].includes(state),
     // "Re-run and plan again" is always there on a Failed card; keeping needs a plan to keep.
     rerun: state === 'failed',
     rerunKeep: state === 'failed' && planToKeep !== null,
@@ -231,7 +241,8 @@ export function decisionsFor(
   if (state === 'spec_review') found.push('spec_review')
   if (state === 'failed' || (state === 'blocked' && block?.cause !== 'approval_expired'))
     found.push('stopped_run')
-  if (['backlog', 'spec_review', 'review', 'failed'].includes(state)) found.push('mark_done')
+  if (['backlog', 'spec_review', 'ready', 'review', 'failed'].includes(state))
+    found.push('mark_done')
   if (openProposals > 0) found.push('proposal')
   if (state === 'review' && hasPullRequest) found.push('pull_request')
   return found

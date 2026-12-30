@@ -48,13 +48,15 @@ describe('actionsFor', () => {
     rerun: false,
     rerunKeep: false,
     redraft: false,
+    startRun: false,
   }
   it.each<[TaskState, Block | null, Partial<typeof none>]>([
     ['backlog', null, { markDone: true }],
     // A draft is cancelled as a run is; its card goes back where it came from (slice 3, §4).
     ['spec_draft', null, { cancel: true }],
     ['spec_review', null, { markDone: true }],
-    ['ready', null, { cancel: true }],
+    // A Ready card with a queued run (the default) offers Cancel run and Mark done.
+    ['ready', null, { cancel: true, markDone: true }],
     ['running', null, { cancel: true }],
     ['needs_approval', null, { cancel: true }],
     ['blocked', { cause: 'runner_lost', stage: 'build' }, { resume: true, cancel: true }],
@@ -67,6 +69,20 @@ describe('actionsFor', () => {
     ['done', null, {}],
   ])('offers on a %s card (%j)', (state, block, offered) => {
     expect(actionsFor(state, block)).toEqual({ ...none, ...offered })
+  })
+})
+
+// AC12: a Ready card that awaits a start offers Start run, not Cancel run.
+describe('actionsFor on a Ready card', () => {
+  it.each<[string, boolean, boolean, object]>([
+    ['a start awaited', true, false, { markDone: true, startRun: true, cancel: false }],
+    ['a queued run', false, false, { markDone: true, startRun: false, cancel: true }],
+    ['a queued run that continues a pull request', false, true, { markDone: false, cancel: true }],
+  ])('with %s offers %j', (_name, awaiting, continuing, expected) => {
+    expect(actionsFor('ready', null, null, awaiting, continuing)).toMatchObject(expected)
+  })
+  it.each([true, false])('decisionsFor offers mark_done on Ready (%s)', () => {
+    expect(decisionsFor('ready', null, 0, false)).toContain('mark_done')
   })
 })
 
