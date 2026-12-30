@@ -258,8 +258,9 @@ test('a card in Spec review opens on Approvals with the spec gate in the plan ga
   await expect(gate.getByText('The spec lints clean: 1 requirement, 1 criterion.')).toBeVisible()
   await expect(gate.getByText('No questions yet')).toHaveCount(0)
   const group = gate.getByRole('radiogroup', { name: 'Approve spec v1, or say what to change' })
-  await expect(group.getByRole('radio')).toHaveCount(1)
-  await expect(group.getByRole('radio', { name: 'Approve spec' })).toBeEnabled()
+  await expect(group.getByRole('radio')).toHaveCount(2)
+  await expect(group.getByRole('radio', { name: 'Approve spec, start no run' })).toBeEnabled()
+  await expect(group.getByRole('radio', { name: 'Approve spec', exact: true })).toBeEnabled()
   const words = gate.getByRole('textbox', { name: 'What to change' })
   await expect(words).toHaveAccessibleDescription(
     'The spec-writer redrafts from these words and the current version.',
@@ -273,7 +274,7 @@ test('a card in Spec review opens on Approvals with the spec gate in the plan ga
     await expect(gate.getByRole('button', { name })).toBeFocused()
   }
   await page.keyboard.press('Tab')
-  await expect(group.getByRole('radio', { name: 'Approve spec' })).toBeFocused()
+  await expect(group.getByRole('radio', { name: 'Approve spec', exact: true })).toBeFocused()
   await page.keyboard.press('Space')
   await expect(gate.getByRole('button', { name: 'Clear choice' })).toBeVisible()
   await expect(
@@ -317,7 +318,7 @@ test('a version that does not lint clean cannot be approved: the radio says why,
 }) => {
   const task = await newTask(request, 'Not approvable', '## Goal\nFailed deliveries back off.\n')
   const { gate } = await openApprovals(page, task.key, 'Not approvable')
-  const approve = gate.getByRole('radio', { name: 'Approve spec' })
+  const approve = gate.getByRole('radio', { name: 'Approve spec', exact: true })
   await expect(approve).toBeDisabled()
   await expect(approve).toHaveAccessibleDescription(
     /Approve needs the latest version linting clean, with no open questions\./,
@@ -333,7 +334,7 @@ test('Approve spec with a note approves the version with that note, and focus wa
 }) => {
   const task = await newTask(request, 'Approve from Approvals', SPEC)
   const { gate } = await openApprovals(page, task.key, 'Approve from Approvals')
-  await gate.getByRole('radio', { name: 'Approve spec' }).check()
+  await gate.getByRole('radio', { name: 'Approve spec', exact: true }).check()
   await gate.getByRole('textbox', { name: 'Note for the planner' }).fill('avoid the fake clock')
   await gate.getByRole('button', { name: 'Send answer' }).click()
   await expect.poll(() => focusedText(page)).toMatch(new RegExp(`^${task.key} · `))
@@ -355,6 +356,46 @@ test('Approve spec with a note approves the version with that note, and focus wa
       return shown.state
     })
     .toMatch(/^(ready|running)$/)
+})
+
+test('Approve spec, start no run approves with the note, leaves the card idle in Ready and Start run queues it', async ({
+  page,
+  request,
+}) => {
+  const task = await newTask(request, 'Approve without a run', SPEC)
+  const { card, gate } = await openApprovals(page, task.key, 'Approve without a run')
+  await gate.getByRole('radio', { name: 'Approve spec, start no run' }).check()
+  await gate.getByRole('textbox', { name: 'Note for the planner' }).fill('n')
+  await gate.getByRole('button', { name: 'Send answer' }).click()
+  await expect(card.getByRole('status').filter({ hasText: 'no run was queued' })).toBeVisible()
+  await expect.poll(() => focusedText(page)).toMatch(new RegExp(`^${task.key} · `))
+  const read = async () =>
+    (await (await request.get(appUrl(`/api/tasks/${task.id}`))).json()) as {
+      state: string
+      awaiting_start: boolean
+    }
+  expect(await read()).toMatchObject({ state: 'ready', awaiting_start: true })
+  await expect(card.getByRole('button', { name: 'Cancel run' })).toHaveCount(0)
+  await expect(card.getByRole('button', { name: 'Mark done' })).toBeVisible()
+  await card.getByRole('button', { name: 'Start run' }).click()
+  await expect(card.getByRole('status').filter({ hasText: 'run queued' })).toBeVisible()
+  await expect.poll(() => focusedText(page)).toMatch(new RegExp(`^${task.key} · `))
+})
+
+test('Mark done on an idle Ready card finishes it', async ({ page, request }) => {
+  const task = await newTask(request, 'Done by hand', SPEC)
+  const { card, gate } = await openApprovals(page, task.key, 'Done by hand')
+  await gate.getByRole('radio', { name: 'Approve spec, start no run' }).check()
+  await gate.getByRole('button', { name: 'Send answer' }).click()
+  await card.getByRole('button', { name: 'Mark done' }).click()
+  await expect
+    .poll(async () => {
+      const shown = (await (await request.get(appUrl(`/api/tasks/${task.id}`))).json()) as {
+        state: string
+      }
+      return shown.state
+    })
+    .toBe('done')
 })
 
 test('words with no option redraft the spec; nothing at all is refused where the words go', async ({
@@ -455,7 +496,7 @@ test('Use these findings chooses Approve spec and fills the note for the planner
   await expect(note).toHaveValue(
     'Keep it small.\n\n- next gate, risk (Context): Name the clock\n  Decision: Use the real clock',
   )
-  await expect(gate.getByRole('radio', { name: 'Approve spec' })).toBeChecked()
+  await expect(gate.getByRole('radio', { name: 'Approve spec', exact: true })).toBeChecked()
   await expect(note).toBeFocused()
   expect(
     await note.evaluate((el: HTMLTextAreaElement) => el.selectionStart === el.value.length),
@@ -474,7 +515,7 @@ test('Use these findings chooses Approve spec and fills the note for the planner
       hasText: 'Every finding is left out; Note for the planner is unchanged.',
     }),
   ).toBeVisible()
-  await expect(gate.getByRole('radio', { name: 'Approve spec' })).toBeChecked()
+  await expect(gate.getByRole('radio', { name: 'Approve spec', exact: true })).toBeChecked()
   expect(requests).toEqual([])
 })
 
@@ -495,7 +536,7 @@ test('Approve spec sends its words as the note, and blank words send no body', a
 }) => {
   const task = await newTask(request, 'Approve with a note', SPEC)
   const { gate } = await openApprovals(page, task.key, 'Approve with a note')
-  await gate.getByRole('radio', { name: 'Approve spec' }).check()
+  await gate.getByRole('radio', { name: 'Approve spec', exact: true }).check()
   const note = gate.getByRole('textbox', { name: NOTE_FIELD })
   const send = gate.getByRole('button', { name: 'Send answer' })
   await expect(note).toHaveAccessibleDescription(
@@ -529,7 +570,7 @@ test('a refusal naming the note is shown on the field, which holds focus, and an
       json: { error: 'validation_error', message: 'bad', details: { field: 'note' } },
     }),
   )
-  await gate.getByRole('radio', { name: 'Approve spec' }).check()
+  await gate.getByRole('radio', { name: 'Approve spec', exact: true }).check()
   const note = gate.getByRole('textbox', { name: NOTE_FIELD })
   await note.fill('x'.repeat(10))
   await gate.getByRole('button', { name: 'Send answer' }).click()
@@ -666,7 +707,7 @@ test('Approve with these findings chooses Approve spec and sends the picked line
   expect(body).toEqual({
     note: 'Keep it small.\n\n- next gate, risk (Context): Name the clock',
   })
-  await expect(gate.getByRole('radio', { name: 'Approve spec' })).toBeChecked()
+  await expect(gate.getByRole('radio', { name: 'Approve spec', exact: true })).toBeChecked()
   await expectAccessible(page)
 })
 
@@ -846,7 +887,7 @@ test('the approve steps are disabled with the radio, each described by why, and 
     next_step: 'approve_with_note',
   })
   const { gate } = await openApprovals(page, task.key, 'Step approve disabled')
-  await expect(gate.getByRole('radio', { name: 'Approve spec' })).toBeDisabled()
+  await expect(gate.getByRole('radio', { name: 'Approve spec', exact: true })).toBeDisabled()
   const step = gate.getByRole('button', { name: 'Approve with these findings' })
   await expect(step).toBeDisabled()
   await expect(step).toHaveAccessibleDescription(
@@ -911,6 +952,6 @@ test('a card that has left Spec review shows no spec gate on Approvals', async (
   const gate = card.getByRole('tabpanel', { name: 'Approvals' })
   await expect(gate.getByRole('heading', { name: 'Spec review' })).toHaveCount(0)
   await expect(gate.getByRole('button', { name: 'Approve with these findings' })).toHaveCount(0)
-  await expect(gate.getByRole('radio', { name: 'Approve spec' })).toHaveCount(0)
+  await expect(gate.getByRole('radio', { name: 'Approve spec', exact: true })).toHaveCount(0)
   await expectAccessible(page)
 })
