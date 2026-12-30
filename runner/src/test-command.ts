@@ -251,10 +251,24 @@ const OUT_OF_PLAN_ASK =
 const OUT_OF_PLAN_OTHER =
   'If the failure is not caused by your change, say so in your summary and change nothing for it.'
 
+/** A time in whole seconds, at least one, written in `h`, `min` and `s` with no zero unit. */
+export function formatDuration(ms: number): string {
+  const total = Math.max(1, Math.round(ms / 1000))
+  const units: [number, string][] = [
+    [Math.floor(total / 3600), 'h'],
+    [Math.floor(total / 60) % 60, 'min'],
+    [total % 60, 's'],
+  ]
+  return units
+    .filter(([value]) => value > 0)
+    .map(([value, unit]) => `${value} ${unit}`)
+    .join(' ')
+}
+
 /** The report the next Build reads when the test command failed. */
 export function testCommandReport(
   command: string,
-  run: Pick<TestRun, 'exitCode' | 'output' | 'truncated'>,
+  run: Pick<TestRun, 'exitCode' | 'output' | 'truncated' | 'sleptMs'>,
 ): string {
   const cut = run.truncated || run.output.length > REPORT_CHARS
   return [
@@ -262,6 +276,9 @@ export function testCommandReport(
     '',
     `Command: \`${command}\``,
     `exit code: ${String(run.exitCode)}`,
+    ...(run.sleptMs > 0
+      ? [`The machine slept for ${formatDuration(run.sleptMs)} while the command ran.`]
+      : []),
     ...(cut ? ['[output cut to its end]'] : []),
     '',
     run.output.slice(-REPORT_CHARS),

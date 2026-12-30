@@ -48,7 +48,8 @@ describe('refusalInTestOutput', () => {
 const REPORTS = [
   {
     name: 'testCommandReport',
-    text: () => testCommandReport('npm test', { exitCode: 1, output: 'x', truncated: false }),
+    text: () =>
+      testCommandReport('npm test', { exitCode: 1, output: 'x', truncated: false, sleptMs: 0 }),
   },
   { name: 'testCommandReportFallback', text: () => testCommandReportFallback('npm test') },
 ]
@@ -58,6 +59,26 @@ describe('what the builder is told about a failing file outside the plan', () =>
     const t = text()
     for (const word of ['request_approval', 'out_of_plan', 'say so', "only the plan's files"])
       expect(t).toContain(word)
+  })
+})
+
+const SLEPT = [
+  { name: '15 min 54 s', sleptMs: 954_000, said: '15 min 54 s' },
+  { name: 'less than a second', sleptMs: 1, said: '1 s' },
+  { name: 'seconds alone, rounded', sleptMs: 39_600, said: '40 s' },
+  { name: 'whole minutes', sleptMs: 1_800_000, said: '30 min' },
+  { name: 'hours and minutes', sleptMs: 5_400_000, said: '1 h 30 min' },
+  { name: 'whole hours', sleptMs: 86_400_000, said: '24 h' },
+  { name: 'nothing slept', sleptMs: 0, said: null },
+]
+
+describe('the slept time in the report Build reads', () => {
+  it.each(SLEPT)('AC9: $name', ({ sleptMs, said }) => {
+    const run = { exitCode: 1, output: 'x', truncated: false, sleptMs }
+    const lines = testCommandReport('npm test', run).split('\n')
+    expect(lines.filter((line) => line.includes('machine slept'))).toEqual(
+      said === null ? [] : [`The machine slept for ${said} while the command ran.`],
+    )
   })
 })
 
