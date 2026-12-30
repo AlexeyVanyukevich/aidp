@@ -24,12 +24,18 @@ describe('runTestCommand', () => {
 
   // Git for Windows' bash on Windows, sh elsewhere: either way the shell's usual tools are there.
   it(`AC11: runs the command in the platform's shell (${process.platform})`, async () => {
-    const run = await runTestCommand(
-      'ls . >/dev/null && echo found | grep -q found && exit 3',
-      tmpdir(),
-      { timeoutMs: 30_000 },
-    )
-    expect(run).toMatchObject({ exitCode: 3, timedOut: false })
+    // A directory of its own: listing the shared temporary one takes as long as it has entries.
+    const dir = mkdtempSync(join(tmpdir(), 'aidp-shell-'))
+    try {
+      const run = await runTestCommand(
+        'ls . >/dev/null && echo found | grep -q found && exit 3',
+        dir,
+        { timeoutMs: 30_000 },
+      )
+      expect(run).toMatchObject({ exitCode: 3, timedOut: false })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   interface FloodRow {
