@@ -53,6 +53,10 @@ export interface TaskView {
   rephrase: RephraseView | null
   /** Whether the latest delivery run opened a pull request. */
   has_pull_request: boolean
+  /** In Ready with no queued delivery run: approved, waiting for Start run. */
+  awaiting_start: boolean
+  /** In Ready with a queued run that continues a pull request, which Mark done would leave open. */
+  continuing_pr: boolean
   /**
    * The task whose run, in this project, holds back this task's queued spec or delivery run: the
    * one that has run longest when several could be named. Null when nothing waits.
@@ -269,6 +273,16 @@ export class TaskRepository {
       .orderBy('created_at', 'desc')
       .limit(1)
       .executeTakeFirst()
+    const queuedRuns =
+      row.state === 'ready'
+        ? await this.db
+            .selectFrom('runs')
+            .select(['branch', 'pr_number'])
+            .where('task_id', '=', id)
+            .where('kind', '=', 'delivery')
+            .where('status', '=', 'queued')
+            .execute()
+        : []
     const title = await latestTitleRun(this.db, id)
     const waiting = run?.status === 'queued' ? await this.waitingFor(run.id, row.project_id) : null
     const kept = row.state === 'failed' ? await planToKeepFor(this.db, id) : undefined
@@ -304,6 +318,8 @@ export class TaskRepository {
       title_suggestion: readTitleSuggestion(title),
       rephrase: await latestRephrase(this.db, id, row.description_md),
       has_pull_request: delivery?.pr_number != null,
+      awaiting_start: row.state === 'ready' && queuedRuns.length === 0,
+      continuing_pr: queuedRuns.some((r) => r.branch !== null && r.pr_number !== null),
       waiting_for: waiting,
     }
   }

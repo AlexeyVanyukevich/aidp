@@ -153,7 +153,8 @@ export class SpecService {
     specId: string,
     note?: string,
     startedBy: string | null = null,
-  ): Promise<{ spec: SpecView; run_id: string }> {
+    queueRun = true,
+  ): Promise<{ spec: SpecView; run_id: string | null }> {
     return this.db.transaction().execute(async (trx) => {
       const spec = await this.specs.get(trx, specId)
       if (spec === undefined) throw new NotFoundError('No such spec')
@@ -175,7 +176,9 @@ export class SpecService {
       const kept = note?.trim() ?? ''
       const approvalNote = kept === '' ? null : kept
       await this.specs.approve(trx, spec.id, parsed.criteria, at, approvalNote)
-      const runId = await queueDeliveryRun(trx, spec.task_id, spec.version, at, startedBy)
+      const runId = queueRun
+        ? await queueDeliveryRun(trx, spec.task_id, spec.version, at, startedBy)
+        : null
       return {
         spec: toSpecView(
           { ...spec, status: 'approved', approved_at: at, approval_note: approvalNote },

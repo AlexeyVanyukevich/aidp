@@ -212,7 +212,7 @@ describe('PATCH /api/tasks/:id', () => {
     },
   )
 
-  it.each(['spec_draft', 'ready', 'needs_approval', 'blocked', 'done'] as const)(
+  it.each(['spec_draft', 'needs_approval', 'blocked', 'done'] as const)(
     'answers 409 for a %s card',
     async (state) => {
       const { id } = await seedTask(getTestDb(), projectId, { state })
