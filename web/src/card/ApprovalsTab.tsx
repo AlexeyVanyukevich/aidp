@@ -391,7 +391,7 @@ function SpecGate({
   onProblem: (text: string) => void
   onAnnounce: (message: string) => void
   /** The card moves focus to its state line before the form goes. */
-  onDecided: () => void
+  onDecided: (announcement?: string) => void
   onEditOnSpec: () => void
 }) {
   const client = useQueryClient()
@@ -455,9 +455,11 @@ function SpecGate({
     },
     onMutate: () => setRefused(undefined),
     onSuccess: (_done, what) => {
-      onDecided()
-      if (what.action === 'approve' && what.queueRun === false)
-        onAnnounce(`${task.key}: spec v${latest.version} approved; no run was queued.`)
+      onDecided(
+        what.action === 'approve' && what.queueRun === false
+          ? `${task.key}: spec v${latest.version} approved; no run was queued.`
+          : undefined,
+      )
     },
     onError: (error, what) => {
       const refusal = specRefusal(what.action, error)
@@ -596,7 +598,7 @@ export function ApprovalsTab({
   /** Writes to the card's status region, announcing a message equal to the last one again. */
   onAnnounce: (message: string) => void
   /** A spec decision was sent: focus goes to the state line before the form goes. */
-  onSpecDecided: () => void
+  onSpecDecided: (announcement?: string) => void
   /** Edit on the Spec tab: the Spec tab opens with its editor. */
   onEditOnSpec: () => void
 }) {
