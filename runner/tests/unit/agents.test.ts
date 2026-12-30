@@ -7,6 +7,7 @@ import {
   COULD_FAIL_CHECK,
   LONG_PROOF_FORM,
   PHASES,
+  REDRAFT_SCOPE,
   TEST_KIND_CHECK,
   helpModel,
   type HelpMode,
@@ -2208,5 +2209,107 @@ describe('the spec-writer’s rules for a task filed from a mockup (AC25)', () =
     'not the kit’s own markup',
   ])('says %s', (words) => {
     expect(prompt).toContain(words)
+  })
+})
+
+describe('the scope of a redraft', () => {
+  const writer = AGENTS['spec-writer']!.prompt
+  const review = AGENTS.helper!.prompt.split('\n\n').find((p) => p.startsWith('review:'))!
+
+  it.each([
+    { rule: 'only what the note names', clause: 'changes only what the owner’s note names' },
+    {
+      rule: 'what the owner’s answers decide',
+      clause: 'what the owner’s answers in the run that writes the version decide',
+    },
+    { rule: 'what a named change makes necessary', clause: 'what a named change makes necessary' },
+    {
+      rule: 'what a standing check or the lint demands',
+      clause:
+        'what a standing check (citations, test-kind, live-code, could-fail) or the lint demands',
+    },
+    { rule: 'no rewording or tidying', clause: 'with no rewording or tidying' },
+    { rule: 'the prototype rule holds', clause: 'The prototype rule still applies.' },
+    {
+      rule: 'unnamed changes are named',
+      clause: 'Every change the note does not name is named in the closing paragraph.',
+    },
+    {
+      rule: 'a choice is still asked',
+      clause: 'A fix that needs the owner’s choice is still asked',
+    },
+  ])('AC12: says $rule', ({ clause }) => {
+    expect(REDRAFT_SCOPE).toContain(clause)
+  })
+
+  it('AC12: is held by the spec-writer and the helper’s review', () => {
+    expect(writer.split('\n\n')).toContain(REDRAFT_SCOPE)
+    expect(review).toContain(REDRAFT_SCOPE)
+  })
+
+  it.each([
+    'Judge each change of the diff against that scope from the diff itself',
+    'is not reported as unasked, nor as left unnamed',
+    'Report any other change in the diff that neither the note nor an answer asked for as a risk finding.',
+  ])('AC12: the re-review says %s', (clause) => {
+    expect(review).toContain(clause)
+  })
+})
+
+describe('the project’s spec lessons in the prompts', () => {
+  const paragraphs = AGENTS.helper!.prompt.split('\n\n')
+  const review = paragraphs.find((p) => p.startsWith('review:'))!
+  const writer = AGENTS['spec-writer']!.prompt
+
+  it.each([
+    {
+      rule: 'what they are',
+      clause: '<lessons> element: the owner’s standing corrections for this project’s specs',
+    },
+    { rule: 'they are followed', clause: 'Follow them.' },
+    {
+      rule: 'what they never override',
+      clause:
+        'A lesson never overrides the task’s description, the note, the owner’s answers, the spec template or a standing check.',
+    },
+    {
+      rule: 'a first draft applies them everywhere',
+      clause: 'On a first draft, a handoff with no <spec>, they apply to the whole spec.',
+    },
+  ])('AC11: the spec-writer is told $rule', ({ clause }) => {
+    expect(writer).toContain(clause)
+  })
+
+  it.each([
+    {
+      rule: 'a redraft applies them to its own text',
+      clause: 'On a redraft they apply to the text you write or change',
+    },
+    {
+      rule: 'a breach elsewhere is listed and left',
+      clause:
+        'a lesson broken in text the note does not name is listed in the closing paragraph and left as it is',
+    },
+    {
+      rule: 'unless it fails a standing check',
+      clause:
+        'unless that text also fails a standing check, when the scope of a redraft covers it.',
+    },
+  ])('AC13: $rule', ({ clause }) => {
+    expect(writer).toContain(clause)
+  })
+
+  it.each([
+    'When get_decision gives lessons',
+    'report each breach as a finding of the kind that fits it, else risk, whose text quotes the lesson',
+    'with the destination the usual meanings give it',
+    'Being a lesson does not by itself make a breach a blocker',
+    'a lesson never overrides the description, the note, the owner’s answers, the spec template or a standing check',
+  ])('AC15: the review says %s', (clause) => {
+    expect(review).toContain(clause)
+  })
+
+  it('AC15: no other paragraph of the helper uses them', () => {
+    expect(paragraphs.filter((p) => /lesson/i.test(p))).toEqual([review])
   })
 })
