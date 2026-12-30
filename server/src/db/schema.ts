@@ -1,4 +1,4 @@
-import type { ColumnType, Generated, JSONColumnType } from 'kysely'
+import type { ColumnType, Generated, GeneratedAlways, JSONColumnType } from 'kysely'
 import type { Platform } from '../shared/platforms.js'
 import type {
   ApprovalKind,
@@ -379,6 +379,14 @@ export interface ProjectLinksTable {
   created_at: Generated<Date>
 }
 
+export interface ProjectLessonsTable {
+  id: Generated<string>
+  project_id: string
+  /** The order the lessons were added in. */
+  seq: GeneratedAlways<string>
+  text: string
+}
+
 export interface UsersTable {
   id: Generated<string>
   /** Null for the built-in user. */
@@ -553,6 +561,7 @@ export interface Database {
   projects: ProjectsTable
   claude_accounts: ClaudeAccountsTable
   project_links: ProjectLinksTable
+  project_lessons: ProjectLessonsTable
   project_paths: ProjectPathsTable
   project_test_commands: ProjectTestCommandsTable
   tasks: TasksTable
