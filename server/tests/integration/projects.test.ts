@@ -1147,3 +1147,111 @@ describe('PATCH /api/projects/:key claude sign-in (AC5)', () => {
     expect(response.json()).toMatchObject({ claude_signin: null, claude_account: null })
   })
 })
+
+describe('spec lessons', () => {
+  const base = (key: string) => `/api/projects/${key}/lessons`
+  const add = (key: string, payload: object) =>
+    app.inject({ method: 'POST', url: base(key), payload })
+  const edit = (key: string, id: string, payload: object) =>
+    app.inject({ method: 'PATCH', url: `${base(key)}/${id}`, payload })
+  const remove = (key: string, id: string) =>
+    app.inject({ method: 'DELETE', url: `${base(key)}/${id}` })
+  async function lessons(key: string): Promise<{ id: string; text: string }[]> {
+    const list = await app.inject({ method: 'GET', url: '/api/projects' })
+    return list.json().find((project: { key: string }) => project.key === key).lessons
+  }
+  const texts = async (key: string) => (await lessons(key)).map((lesson) => lesson.text)
+  async function added(key: string, text: string): Promise<string> {
+    const response = await add(key, { text })
+    expect(response.statusCode).toBe(201)
+    return response.json().id
+  }
+
+  it('adds trimmed lessons, listed in order under their project alone', async () => {
+    await seedProject(getTestDb(), { key: 'PAY' })
+    await seedProject(getTestDb(), { key: 'OTH' })
+    const first = await add('PAY', { text: '  Name the file.\nAnd the line.  ' })
+    expect(first.statusCode).toBe(201)
+    expect(first.json()).toEqual({ id: expect.any(String), text: 'Name the file.\nAnd the line.' })
+    const second = await add('PAY', { text: ' Zebra, then apple. ' })
+    expect(second.statusCode).toBe(201)
+    expect(await lessons('PAY')).toEqual([first.json(), second.json()])
+    expect(await lessons('OTH')).toEqual([])
+  })
+
+  const REFUSED = [
+    { name: 'an empty text', payload: { text: '' }, field: 'text' },
+    { name: 'a text of spaces', payload: { text: '   ' }, field: 'text' },
+    { name: '501 characters', payload: { text: 'a'.repeat(501) }, field: 'text' },
+    { name: 'an extra field', payload: { text: 'Fine.', extra: true }, field: undefined },
+  ]
+  it.each(REFUSED)('refuses $name on an add and an edit', async ({ payload, field }) => {
+    await seedProject(getTestDb(), { key: 'PAY' })
+    const id = await added('PAY', 'Kept.')
+    for (const response of [await add('PAY', payload), await edit('PAY', id, payload)]) {
+      expect(response.statusCode).toBe(400)
+      expect(response.json().error).toBe('validation_error')
+      if (field !== undefined) expect(response.json().details).toMatchObject({ field })
+    }
+    expect(await texts('PAY')).toEqual(['Kept.'])
+  })
+
+  it('accepts 500 characters padded with spaces', async () => {
+    await seedProject(getTestDb(), { key: 'PAY' })
+    const long = 'a'.repeat(500)
+    const id = await added('PAY', `  ${long}  `)
+    const edited = await edit('PAY', id, { text: ` ${'b'.repeat(500)} ` })
+    expect(edited.statusCode).toBe(200)
+    expect(await texts('PAY')).toEqual(['b'.repeat(500)])
+  })
+
+  it('refuses a 31st lesson, another project still taking one', async () => {
+    await seedProject(getTestDb(), { key: 'PAY' })
+    await seedProject(getTestDb(), { key: 'OTH' })
+    for (let n = 1; n <= 30; n++) await added('PAY', `Lesson ${n}`)
+    const refused = await add('PAY', { text: 'One more.' })
+    expect(refused.statusCode).toBe(400)
+    expect(refused.json()).toMatchObject({
+      error: 'validation_error',
+      details: { field: 'text', reason: 'lesson_limit' },
+    })
+    expect(await texts('PAY')).toHaveLength(30)
+    await added('OTH', 'Another.')
+  })
+
+  it('keeps an edited lesson in its place', async () => {
+    await seedProject(getTestDb(), { key: 'PAY' })
+    const first = await added('PAY', 'One')
+    const second = await added('PAY', 'Two')
+    await added('PAY', 'Three')
+    const edited = await edit('PAY', second, { text: ' Two, edited ' })
+    expect(edited.statusCode).toBe(200)
+    expect(edited.json()).toEqual({ id: second, text: 'Two, edited' })
+    expect((await remove('PAY', first)).statusCode).toBe(204)
+    expect(await texts('PAY')).toEqual(['Two, edited', 'Three'])
+  })
+
+  it('answers 404 for an unknown lesson or another project’s', async () => {
+    await seedProject(getTestDb(), { key: 'PAY' })
+    await seedProject(getTestDb(), { key: 'OTH' })
+    const id = await added('PAY', 'Kept.')
+    const unknown = '00000000-0000-4000-8000-000000000000'
+    const wrong = [
+      { key: 'PAY', id: unknown },
+      { key: 'PAY', id: 'not-a-uuid' },
+      { key: 'OTH', id },
+      { key: 'ZZZ', id },
+    ]
+    for (const row of wrong) {
+      for (const response of [
+        await edit(row.key, row.id, { text: 'Changed.' }),
+        await remove(row.key, row.id),
+      ]) {
+        expect(response.statusCode).toBe(404)
+        expect(response.json().message).not.toContain('Route')
+      }
+    }
+    expect((await add('ZZZ', { text: 'Fine.' })).statusCode).toBe(404)
+    expect(await texts('PAY')).toEqual(['Kept.'])
+  })
+})

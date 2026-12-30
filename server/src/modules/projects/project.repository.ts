@@ -54,11 +54,27 @@ export interface ProjectLinkView {
   note: string
 }
 
+export interface LessonView {
+  id: string
+  text: string
+}
+
+/** A project's spec lessons, in the order they were added. */
+export function lessonsOf(db: Kysely<Database>, projectId: string): Promise<LessonView[]> {
+  return db
+    .selectFrom('project_lessons')
+    .select(['id', 'text'])
+    .where('project_id', '=', projectId)
+    .orderBy('seq')
+    .execute()
+}
+
 export interface ProjectWithLinks extends ProjectView {
   /** Whether a token is saved; the token itself is never read out. */
   has_github_token: boolean
   links: ProjectLinkView[]
   test_commands: TestCommandView[]
+  lessons: LessonView[]
 }
 
 const COLUMNS = [
@@ -263,8 +279,16 @@ export class ProjectRepository {
       .select(['project_id', ...TEST_COMMAND_COLUMNS])
       .orderBy(sql`lower(name)`)
       .execute()
+    const lessons = await this.db
+      .selectFrom('project_lessons')
+      .select(['project_id', 'id', 'text'])
+      .orderBy('seq')
+      .execute()
     return projects.map((project) => ({
       ...project,
+      lessons: lessons
+        .filter((row) => row.project_id === project.id)
+        .map(({ id, text }) => ({ id, text })),
       test_commands: commands
         .filter((row) => row.project_id === project.id)
         .map(({ project_id: _, ...command }) => command),
@@ -574,6 +598,53 @@ export class ProjectRepository {
       const project = await this.byKey(input.key, trx)
       if (project === undefined) throw new Error('The project just inserted is gone')
       return project
+    })
+  }
+
+  /** Adds the lesson in `trx`, which holds the project's row. */
+  async addLesson(
+    trx: Transaction<Database>,
+    project: { id: string; key: string },
+    text: string,
+  ): Promise<LessonView> {
+    const added = await trx
+      .insertInto('project_lessons')
+      .values({ project_id: project.id, text })
+      .returning(['id', 'text'])
+      .executeTakeFirstOrThrow()
+    await publish(trx, { topic: 'project.updated', key: project.key })
+    return added
+  }
+
+  updateLesson(
+    project: { id: string; key: string },
+    id: string,
+    text: string,
+  ): Promise<LessonView | undefined> {
+    return this.db.transaction().execute(async (trx) => {
+      const updated = await trx
+        .updateTable('project_lessons')
+        .set({ text })
+        .where('project_id', '=', project.id)
+        .where('id', '=', id)
+        .returning(['id', 'text'])
+        .executeTakeFirst()
+      if (updated !== undefined) await publish(trx, { topic: 'project.updated', key: project.key })
+      return updated
+    })
+  }
+
+  /** Whether the project had the lesson. */
+  deleteLesson(project: { id: string; key: string }, id: string): Promise<boolean> {
+    return this.db.transaction().execute(async (trx) => {
+      const result = await trx
+        .deleteFrom('project_lessons')
+        .where('project_id', '=', project.id)
+        .where('id', '=', id)
+        .executeTakeFirst()
+      const deleted = Number(result.numDeletedRows) > 0
+      if (deleted) await publish(trx, { topic: 'project.updated', key: project.key })
+      return deleted
     })
   }
 
