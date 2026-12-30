@@ -464,7 +464,10 @@ export function CardDrawer() {
           }}
           onProblem={(text) => setProblem({ text })}
           onAnnounce={announceAgain}
-          onSpecDecided={leave}
+          onSpecDecided={(text) => {
+            leave()
+            if (text !== undefined) announce(text)
+          }}
           onEditOnSpec={() => {
             setEditOnSpec(true)
             setTab('spec')
