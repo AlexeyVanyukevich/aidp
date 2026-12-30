@@ -602,7 +602,7 @@ export function CardDrawer() {
                       start.mutate(undefined, {
                         onSuccess: () => {
                           leave()
-                          setMessage(`${t.key}: run queued.`)
+                          announce(`${t.key}: run queued.`)
                         },
                       })
                     }
