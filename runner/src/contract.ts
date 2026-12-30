@@ -216,6 +216,8 @@ export interface RunWork {
   spec_version: number | null
   /** What the owner asked a redraft to change. */
   note: string | null
+  /** A spec run's: the project's spec lessons, in order; absent with none or from an older board. */
+  lessons?: string[]
   /** A spec run queued from Failed: the newest delivery run and why it failed; absent from an older board. */
   failed_run?: { run: number; reason: string } | null
   /** A rephrase run's: the description as it stood when queued; absent from an older board. */

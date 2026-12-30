@@ -12,6 +12,8 @@ export interface HandoffInput {
   specMd?: string
   /** What a spec run drafts from. */
   description?: string
+  /** Spec phase: the owner's standing lessons for the project's specs, in order. */
+  lessons?: string[]
   /** What the owner asked a redraft to change. */
   note?: string
   /** The owner's note on the earlier run, from a Re-run; apart from `note` (the redraft's, the verifier's). */
@@ -353,6 +355,10 @@ export function buildHandoff(input: HandoffInput): string {
   const parts = [
     `<task id="${attr(input.taskKey)}" phase="${input.phase}" attempt="${input.attempt}">${escape(input.title)}</task>`,
   ]
+  if (input.phase === 'spec' && input.lessons !== undefined && input.lessons.length > 0)
+    parts.push(
+      `<lessons>\n${input.lessons.map((l) => `<lesson>${escape(l)}</lesson>`).join('\n')}\n</lessons>`,
+    )
   if (input.description !== undefined)
     parts.push(`<description>\n${escape(input.description)}\n</description>`)
   if (input.specVersion !== undefined && input.specMd !== undefined)

@@ -227,6 +227,42 @@ describe('a spec run end to end', () => {
     ])
   })
 
+  const addLesson = (key: string, text: string) =>
+    api('POST', `/api/projects/${key}/lessons`, { text })
+
+  it('gives the spec-writer the project’s lessons, escaped, before the description', async () => {
+    await addLesson('PAY', 'Zebra: name <file> & line.')
+    await addLesson('PAY', 'Apple: say how to see it.')
+    await draftingTask()
+    const f = fleet({ 'spec-writer': [[SAVE]] })
+
+    expect(await f.daemon().runOnce()).toBe('drafted')
+
+    const [call] = f.calls()
+    const element =
+      '<lessons>\n<lesson>Zebra: name &lt;file&gt; &amp; line.</lesson>\n' +
+      '<lesson>Apple: say how to see it.</lesson>\n</lessons>'
+    expect(call?.prompt).toMatch(/<\/task>\n<lessons>/)
+    expect(call?.prompt).toContain(`${element}\n<description>`)
+  })
+
+  it('writes no lessons element for a project that has none', async () => {
+    await db
+      .insertInto('projects')
+      .values({ key: 'OTH', name: 'Other', github_repo: 'owner/oth', base_branch: 'main' })
+      .execute()
+    await addLesson('OTH', 'Only for the other project.')
+    await draftingTask()
+    const f = fleet({ 'spec-writer': [[SAVE]] })
+
+    expect(await f.daemon().runOnce()).toBe('drafted')
+
+    const [call] = f.calls()
+    expect(call?.prompt).toContain('<description>')
+    expect(call?.prompt).not.toContain('<lessons>')
+    expect(call?.prompt).not.toContain('Only for the other project.')
+  })
+
   it('returns its card to Backlog, saying why, when the spec-writer saves nothing', async () => {
     const taskId = await draftingTask()
     expect(
