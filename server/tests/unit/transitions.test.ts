@@ -36,7 +36,7 @@ const ALLOWED: [TaskState, Move, TaskState, Facts?][] = [
   ['review', 'merge', 'done'],
   ['review', 'drag_done', 'done'],
   ['review', 'close_pr', 'failed'],
-  // AIDP-22: a fix made outside a run closes its task from the three states with no PR.
+  // AIDP-22: a fix made outside a run closes its task from Backlog, Spec review, Failed, and Ready with no PR to continue.
   ['backlog', 'mark_done', 'done'],
   ['spec_review', 'mark_done', 'done'],
   ['failed', 'mark_done', 'done'],
