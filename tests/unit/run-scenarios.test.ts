@@ -951,3 +951,31 @@ describe('a moved variable still set (AC20)', () => {
     },
   )
 })
+
+// `./run` installs the project's plugins unless a run's runner tells it not to.
+describe('CHARTER_SKIP_PLUGINS', () => {
+  const VALUES: { name: string; env: NodeJS.ProcessEnv; installs: number }[] = [
+    { name: 'exactly 1', env: { CHARTER_SKIP_PLUGINS: '1' }, installs: 0 },
+    { name: 'unset', env: {}, installs: 1 },
+    { name: '0', env: { CHARTER_SKIP_PLUGINS: '0' }, installs: 1 },
+    { name: 'empty', env: { CHARTER_SKIP_PLUGINS: '' }, installs: 1 },
+    { name: 'true', env: { CHARTER_SKIP_PLUGINS: 'true' }, installs: 1 },
+  ]
+  const ROWS = ['test', 'test:ui', 'check:all'].flatMap((command) =>
+    VALUES.map((value) => ({ command, ...value })),
+  )
+
+  it.each(ROWS)('$command, $name: needPlugins calls: $installs', async (row) => {
+    const w = new World({ platform: 'linux', env: row.env })
+    const calls: string[] = []
+    const record = (name: string) => () => void calls.push(name)
+    w.core.needNode = record('node')
+    w.core.needDeps = record('dependencies')
+    w.core.needPlugins = record('plugins')
+    w.core.needHooks = record('hooks')
+    await main([row.command], w.machine())
+    const made = (name: string) => calls.filter((call) => call === name).length
+    expect(made('plugins')).toBe(row.installs)
+    for (const name of ['node', 'dependencies', 'hooks']) expect(made(name)).toBe(1)
+  })
+})
