@@ -308,6 +308,7 @@ export function daemon(
       BOARD_HOME: join(dir, 'home'),
       CLAIM_WAIT_MS: '1',
       HEARTBEAT_MS: '200',
+      RETRY_WAITS_MS: '200,200,200',
       GITHUB_API_URL: github.url,
     }),
     { keepAwake: NO_HOLD, ...noCredential(), ...overrides },
@@ -360,6 +361,7 @@ export function fleet(script: object, env: Record<string, string> = {}) {
     PAUSE_GRACE_MS: '400',
     STOP_GRACE_MS: '400',
     MARKER_POLL_MS: '50',
+    RETRY_WAITS_MS: '200,200,200',
     GITHUB_API_URL: github.url,
     ...env,
   }
