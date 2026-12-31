@@ -7,6 +7,12 @@ const REMOVED = new Set(['RUNNER_KEY', 'SECRETS_KEY', 'DATABASE_URL', 'PORT', 'I
 export const BOARD_CHECKOUT = dirname(dirname(dirname(CLI_PATH)))
 
 /**
+ * What every setup command, test command and agent session of a run is given over anything
+ * inherited: a project's script installs no Claude Code plugins for a worktree that will go.
+ */
+export const RUN_ENV: Readonly<Record<string, string>> = { CHARTER_SKIP_PLUGINS: '1' }
+
+/**
  * Whether `entry` lies in `root` or below it, by the platform's own rules for paths. A relative
  * entry is relative to the child's own directory, not the runner's, and is kept.
  */
