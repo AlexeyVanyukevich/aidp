@@ -27,7 +27,8 @@ export const PatchTaskBody = Type.Object(
     test_command_id: Type.Optional(Type.Union([Uuid, Type.Null()])),
     // Replaces the task's set, in every state; [] clears it.
     platforms: Type.Optional(PlatformList),
-    // Marks the task done: a drag from Review, or Mark done from Backlog, Spec review or Failed.
+    // Marks the task done: a drag from Review, or Mark done from Backlog, Spec review, Ready or Failed.
+    // From Ready it cancels the queued runs, and is refused when one continues a pull request.
     // Every other move is a button with its own endpoint.
     state: Type.Optional(Type.Literal('done')),
   },
