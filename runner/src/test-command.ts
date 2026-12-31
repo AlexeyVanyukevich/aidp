@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AwakeTime } from './awake-time.js'
-import { childEnv } from './child-env.js'
+import { childEnv, RUN_ENV } from './child-env.js'
 import type { RunContainer } from './container/run-container.js'
 import { endTree, nodeHost, projectShell } from '@board/platform'
 import type { Refusal } from './refusal.js'
@@ -79,6 +79,7 @@ export async function runTestCommand(
       stopped: true,
     }
   const { box } = options
+  const extra = { ...options.env, ...RUN_ENV }
   // A run that cannot be isolated blocks: the error is the caller's, not the command's result.
   await box?.ensure()
   let shell = 'sh'
@@ -116,7 +117,7 @@ export async function runTestCommand(
   const contained =
     box === undefined
       ? null
-      : await box.spawn([shell, '-c', command], box.commandEnv(options.env), {
+      : await box.spawn([shell, '-c', command], box.commandEnv(extra), {
           temporaryHome: true,
         })
   contained?.stdin.end()
@@ -125,7 +126,7 @@ export async function runTestCommand(
       contained ??
       spawn(shell, ['-c', command], {
         cwd,
-        env: { ...machineCommandEnv(process.env, options.env), BOARD_HOME: home },
+        env: { ...machineCommandEnv(process.env, extra), BOARD_HOME: home },
         // A process group of its own, which `endTree` ends; on Windows `detached` would only
         // give it a console window of its own, and `endTree` follows its children instead.
         detached: process.platform !== 'win32',

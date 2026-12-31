@@ -263,6 +263,18 @@ setInterval(() => {}, 1000)
       expect(run.output).toBe(`[${seen}]\n`)
     })
 
+    it.each([
+      { name: 'a setup command', extra: undefined },
+      { name: 'a test command', extra: { BOARD_TESTS_PASSED_AT: 'abc123' } },
+    ])('AC1: gives $name CHARTER_SKIP_PLUGINS=1 over an inherited value', async ({ extra }) => {
+      process.env.CHARTER_SKIP_PLUGINS = '0'
+      const run = await runTestCommand('echo "[$CHARTER_SKIP_PLUGINS]"', tmpdir(), {
+        timeoutMs: 10_000,
+        ...(extra === undefined ? {} : { env: extra }),
+      })
+      expect(run.output).toBe('[1]\n')
+    })
+
     it('strips the board variables, keeps the rest and gives a temporary BOARD_HOME', async () => {
       Object.assign(process.env, {
         RUNNER_KEY: 'k',

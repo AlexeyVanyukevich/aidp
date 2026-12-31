@@ -7,7 +7,7 @@ import type { PhaseName, RunnerEvent, SessionTotals } from '../contract.js'
 import { describeProcess, endTree, isAlive, nodeHost, pathOf } from '@board/platform'
 import { newEvent, type EventSink } from '../sink.js'
 import { StreamNormalizer } from '../stream/normalize.js'
-import { childEnv } from '../child-env.js'
+import { childEnv, RUN_ENV } from '../child-env.js'
 import { accountEnv, type SignIn, type SignInChoice } from '../claude-env.js'
 import { hookless } from '../clone.js'
 import { isUntestedClaudeVersion, TESTED_CLAUDE_SERIES } from '../claude-version.js'
@@ -281,6 +281,7 @@ export async function runProcess(input: ProcessInput, deps: ProcessDeps): Promis
   })
   /** What the process is given beyond the environment it starts with. */
   const vars: Record<string, string> = {
+    ...RUN_ENV,
     BOARD_URL: deps.boardUrl,
     BOARD_RUN_TOKEN: input.token,
     BOARD_RUN_ID: input.runId,

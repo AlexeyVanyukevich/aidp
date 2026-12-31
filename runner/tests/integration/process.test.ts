@@ -141,6 +141,25 @@ describe('runProcess', () => {
     }
   })
 
+  // Every phase there is, so that one added later is covered too.
+  it.each(Object.keys(PHASES) as ProcessInput['phase'][])(
+    'AC3: gives a %s session CHARTER_SKIP_PLUGINS=1 over an inherited value',
+    async (phase) => {
+      const saved = process.env.CHARTER_SKIP_PLUGINS
+      process.env.CHARTER_SKIP_PLUGINS = '0'
+      try {
+        const { runDir, input, deps } = setUp(
+          "writeFileSync(dir + '/plugins.txt', String(process.env.CHARTER_SKIP_PLUGINS))",
+        )
+        await runProcess({ ...input, phase }, deps)
+        expect(readFileSync(join(runDir, 'plugins.txt'), 'utf8')).toBe('1')
+      } finally {
+        if (saved === undefined) delete process.env.CHARTER_SKIP_PLUGINS
+        else process.env.CHARTER_SKIP_PLUGINS = saved
+      }
+    },
+  )
+
   // R1, R2: Verify and help sessions write their cache at the five-minute rate.
   describe('FORCE_PROMPT_CACHING_5M', () => {
     const rows: { phase: ProcessInput['phase']; resume: boolean; set: boolean }[] = [

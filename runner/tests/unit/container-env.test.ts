@@ -31,7 +31,10 @@ afterAll(() => {
 })
 
 let runs = 0
-function isolated(onExec?: (exec: FakeExec) => { cmd: string; args: string[] }) {
+function isolated(
+  onExec?: (exec: FakeExec) => { cmd: string; args: string[] },
+  { env = RUNNER_ENV, names = ['NPM_TOKEN'] } = {},
+) {
   const runId = `r${++runs}`
   const engine = new FakeEngine(onExec)
   const worktree = join(home, 'worktrees', runId)
@@ -46,45 +49,50 @@ function isolated(onExec?: (exec: FakeExec) => { cmd: string; args: string[] }) 
     worktree,
     runDir,
     linked: () => [{ key: 'KIT', path: linked }],
-    isolation: { run_image: null, container_env: ['NPM_TOKEN'] },
+    isolation: { run_image: null, container_env: names },
     boardUrl: 'http://127.0.0.1:4100',
-    env: RUNNER_ENV,
+    env,
     identity: () => Promise.resolve({ name: 'Owner', email: 'owner@example.com' }),
   })
   return { engine, box, runId, worktree, runDir, linked }
 }
 
+/** One build session in the run's container, signed in with an account's token. */
+async function session(run: ReturnType<typeof isolated>) {
+  await runProcess(
+    {
+      runId: run.runId,
+      phaseId: 'p1',
+      phase: 'build',
+      attempt: 1,
+      prompt: 'go',
+      sessionId: 's1',
+      resume: false,
+      worktree: run.worktree,
+      runDir: run.runDir,
+      budgetUsd: null,
+      baseline: {},
+      token: 'run-token',
+    },
+    {
+      sink: { send: () => Promise.resolve() } as unknown as EventSink,
+      claudeBin: join(home, 'no-such-claude'),
+      boardUrl: 'http://127.0.0.1:4100',
+      allowUntested: false,
+      runnerCode: 'code',
+      pauseGraceMs: 100,
+      stopGraceMs: 100,
+      markerPollMs: 50,
+      box: run.box,
+      signIn: () => Promise.resolve({ account: 'Work', token: 'account-token' }),
+    },
+  )
+}
+
 describe('what an isolated run’s processes are given (AC20)', () => {
   it('runs Claude in the container with the token, the listed names and container paths', async () => {
     const run = isolated()
-    await runProcess(
-      {
-        runId: run.runId,
-        phaseId: 'p1',
-        phase: 'build',
-        attempt: 1,
-        prompt: 'go',
-        sessionId: 's1',
-        resume: false,
-        worktree: run.worktree,
-        runDir: run.runDir,
-        budgetUsd: null,
-        baseline: {},
-        token: 'run-token',
-      },
-      {
-        sink: { send: () => Promise.resolve() } as unknown as EventSink,
-        claudeBin: join(home, 'no-such-claude'),
-        boardUrl: 'http://127.0.0.1:4100',
-        allowUntested: false,
-        runnerCode: 'code',
-        pauseGraceMs: 100,
-        stopGraceMs: 100,
-        markerPollMs: 50,
-        box: run.box,
-        signIn: () => Promise.resolve({ account: 'Work', token: 'account-token' }),
-      },
-    )
+    await session(run)
     const [claude] = run.engine.execs
     expect(claude?.argv[0]).toBe('claude')
     expect(claude?.argv).toEqual(
@@ -102,6 +110,7 @@ describe('what an isolated run’s processes are given (AC20)', () => {
       BOARD_WORKTREE: '/board/worktree',
       BOARD_LINKED_DIR: '/board/linked',
       CLAUDE_CODE_USE_POWERSHELL_TOOL: '0',
+      CHARTER_SKIP_PLUGINS: '1',
     })
     expect(claude?.env).not.toHaveProperty('RUNNER_KEY')
     expect(claude?.env).not.toHaveProperty('HOME_ONLY')
@@ -110,11 +119,15 @@ describe('what an isolated run’s processes are given (AC20)', () => {
   })
 
   it.each([
-    { name: 'a setup command', env: undefined, given: { NPM_TOKEN: 'npm-token' } },
+    {
+      name: 'a setup command',
+      env: undefined,
+      given: { NPM_TOKEN: 'npm-token', CHARTER_SKIP_PLUGINS: '1' },
+    },
     {
       name: 'a test command',
       env: { BOARD_TESTS_PASSED_AT: 'abc' },
-      given: { NPM_TOKEN: 'npm-token', BOARD_TESTS_PASSED_AT: 'abc' },
+      given: { NPM_TOKEN: 'npm-token', BOARD_TESTS_PASSED_AT: 'abc', CHARTER_SKIP_PLUGINS: '1' },
     },
   ])('gives $name the listed names and never the token', async ({ env, given }) => {
     const run = isolated(() => ({ cmd: process.execPath, args: ['-e', 'console.log("ran")'] }))
@@ -126,6 +139,25 @@ describe('what an isolated run’s processes are given (AC20)', () => {
     expect(result).toMatchObject({ exitCode: 0, output: 'ran\n' })
     expect(run.engine.execs[0]?.argv).toEqual(['sh', '-c', 'npm test'])
     expect(run.engine.execs[0]?.env).toEqual(given)
+  })
+
+  it('AC2, AC4: CHARTER_SKIP_PLUGINS=1 replaces a listed name’s inherited value', async () => {
+    const listed = {
+      env: { ...RUNNER_ENV, CHARTER_SKIP_PLUGINS: '0' },
+      names: ['NPM_TOKEN', 'CHARTER_SKIP_PLUGINS'],
+    }
+    const ran = () => ({ cmd: process.execPath, args: ['-e', 'console.log("ran")'] })
+    const commands = isolated(ran, listed)
+    for (const env of [undefined, { BOARD_TESTS_PASSED_AT: 'abc' }])
+      await runTestCommand('npm test', commands.worktree, {
+        timeoutMs: 30_000,
+        box: commands.box,
+        ...(env === undefined ? {} : { env }),
+      })
+    const claude = isolated(undefined, listed)
+    await session(claude)
+    const given = [...commands.engine.execs, claude.engine.execs[0]]
+    expect(given.map((exec) => exec?.env.CHARTER_SKIP_PLUGINS)).toEqual(['1', '1', '1'])
   })
 
   it('gives a host process neither the board’s keys nor its Claude token', () => {
