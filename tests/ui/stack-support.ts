@@ -559,6 +559,7 @@ export const SCRIPT = {
         ],
       ],
     },
+    'Planner dies': { planner: [[{ exit: 1 }]] },
     'Push fails once': {
       planner: [[{ tool: 'save_plan', args: PLAN }]],
       builder: [BUILD],
@@ -721,6 +722,8 @@ export interface Runtime {
   tokenPath: string
   /** The repository of the attach journey's project. */
   attachPath: string
+  /** The repository of the project whose planner ends without a result. */
+  mutePath: string
   /** The server's database, for a journey that seeds a card. */
   databaseUrl: string
   /** The fake GitHub the server and the runner are pointed at. */
