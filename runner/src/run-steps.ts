@@ -146,8 +146,6 @@ export class TakenAwaySink extends EventSink {
   }
 }
 
-/** The waits before the three in-place retries of a refused process (R3). */
-export const RETRY_WAITS_MS = [60_000, 300_000, 900_000] as const
 const IN_PLACE_KINDS: readonly string[] = ['api_error', 'no_result']
 
 const realSleep = (ms: number, signal: AbortSignal) =>
@@ -937,13 +935,15 @@ export function runSteps(work: Extract<Work, { kind: 'start' | 'resume' }>, deps
       if (result.refusal === undefined) return result
       const { refusal } = result
       if (endsFailed) throw new End('failed', refusedReason(run.kind, refusal))
-      if (!IN_PLACE_KINDS.includes(refusal.kind) || retries >= RETRY_WAITS_MS.length)
+      const waits = deps.config.retryWaitsMs
+      if (!IN_PLACE_KINDS.includes(refusal.kind) || retries >= waits.length)
         return blockRefused(refusal)
-      const wait = RETRY_WAITS_MS[retries] ?? 0
+      const wait = waits[retries] ?? 0
       retries += 1
+      const after = wait % 60_000 === 0 ? `${wait / 60_000} min` : `${wait} ms`
       await runnerEvent({
         tool: 'refusal_retry',
-        target: `retry ${retries} of ${RETRY_WAITS_MS.length} after ${wait / 60_000} min: ${refusal.kind}`,
+        target: `retry ${retries} of ${waits.length} after ${after}: ${refusal.kind}`,
         status: 'error',
         payload: {
           refusal: refusal.kind,

@@ -4586,6 +4586,52 @@ describe('a refused phase (AIDP-14)', () => {
     expect(h.of('error')).toEqual([])
   })
 
+  it('retries once for each configured wait, then blocks', async () => {
+    const api = refused('api_error')
+    const h = harness({ retryWaitsMs: [10, 20], refusals: { 'build-1': [api, api, api] } })
+    expect(await carryOut(START_RUN, h.deps)).toBe('released')
+    expect(h.sleeps).toEqual([10, 20])
+    expect(h.of('tool_call').filter((e) => e.tool === 'refusal_retry')).toHaveLength(2)
+    expect(h.of('error').at(-1)).toMatchObject({
+      payload: { blocks: true, cause: 'refused', refusal: 'api_error' },
+    })
+  })
+
+  it('retries more than three times when more waits are configured', async () => {
+    const none = refused('no_result')
+    const h = harness({
+      retryWaitsMs: [1, 2, 3, 4],
+      refusals: { 'build-1': [none, none, none, none] },
+    })
+    expect(await carryOut(START_RUN, h.deps)).toBe('review')
+    expect(h.sleeps).toEqual([1, 2, 3, 4])
+    expect(h.of('error')).toEqual([])
+  })
+
+  it.each<[string, number[] | undefined, string[]]>([
+    [
+      'waits under a minute or not whole minutes',
+      [200, 90_000, 120_000],
+      ['1 of 3 after 200 ms', '2 of 3 after 90000 ms', '3 of 3 after 2 min'],
+    ],
+    [
+      'the default waits',
+      undefined,
+      ['1 of 3 after 1 min', '2 of 3 after 5 min', '3 of 3 after 15 min'],
+    ],
+  ])('words each retry’s wait: %s', async (_name, retryWaitsMs, expected) => {
+    const api = refused('api_error')
+    const h = harness({
+      ...(retryWaitsMs === undefined ? {} : { retryWaitsMs }),
+      refusals: { 'build-1': [api, api, api] },
+    })
+    await carryOut(START_RUN, h.deps)
+    const retries = h.of('tool_call').filter((e) => e.tool === 'refusal_retry')
+    expect(retries.map((e) => e.target)).toEqual(
+      expected.map((words) => `retry ${words}: api_error`),
+    )
+  })
+
   it('a retry refused with a usage limit blocks at once', async () => {
     const h = harness({ refusals: { 'build-1': [refused('api_error'), LIMIT] } })
     expect(await carryOut(START_RUN, h.deps)).toBe('released')
