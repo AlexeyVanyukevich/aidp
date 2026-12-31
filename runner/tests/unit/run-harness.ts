@@ -62,6 +62,8 @@ export type Act =
 export type Verdict =
   'pass' | 'fail' | 'fail-twice' | 'owner-pass' | 'owner-fail' | 'withdrawn-pass' | 'no-report'
 export interface Script {
+  /** The runner's `retryWaitsMs`; absent, the default 1, 5 and 15 minutes. */
+  retryWaitsMs?: number[]
   /** The board's own project key; the default `PAY` makes the harness's runs the board's own. */
   boardProjectKey?: string
   /** Per phase and attempt, what each of its processes does in turn: `{ 'build-1': ['paused', 'ok'] }`. */
@@ -710,6 +712,7 @@ export function harness(script: Script) {
       ghBin: 'gh',
       home,
       claimWaitMs: 1,
+      retryWaitsMs: script.retryWaitsMs ?? [60_000, 300_000, 900_000],
       heartbeatMs: 1000,
       pauseGraceMs: 1000,
       stopGraceMs: 1000,

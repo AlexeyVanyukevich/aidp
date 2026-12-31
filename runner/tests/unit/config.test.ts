@@ -15,6 +15,7 @@ describe('loadRunnerConfig', () => {
       ghBin: null,
       home: join(homedir(), '.aidp'),
       claimWaitMs: 30_000,
+      retryWaitsMs: [60_000, 300_000, 900_000],
       heartbeatMs: 30_000,
       pauseGraceMs: 60_000,
       stopGraceMs: 10_000,
@@ -57,6 +58,30 @@ describe('loadRunnerConfig', () => {
       expect(loadRunnerConfig(BASE)[row.field]).toBe(row.fallback)
     }
   })
+
+  const DEFAULT_WAITS = [60_000, 300_000, 900_000]
+  it.each<[string, NodeJS.ProcessEnv, number[]]>([
+    ['unset', {}, DEFAULT_WAITS],
+    ['empty', { RETRY_WAITS_MS: '' }, DEFAULT_WAITS],
+    ['blank', { RETRY_WAITS_MS: '  ' }, DEFAULT_WAITS],
+    ['one wait', { RETRY_WAITS_MS: '200' }, [200]],
+    ['three waits', { RETRY_WAITS_MS: '200,200,200' }, [200, 200, 200]],
+    ['spaces around entries', { RETRY_WAITS_MS: ' 10 , 20 ' }, [10, 20]],
+    ['five waits', { RETRY_WAITS_MS: '1,2,3,4,5' }, [1, 2, 3, 4, 5]],
+  ])('reads RETRY_WAITS_MS, %s', (_name, extra, expected) => {
+    expect(loadRunnerConfig({ ...BASE, ...extra }).retryWaitsMs).toEqual(expected)
+  })
+
+  it.each(['0', '-1', '1.5', 'abc', '100,,200', '100,', ',', '100,0'])(
+    'refuses RETRY_WAITS_MS=%s',
+    (value) => {
+      const load = () => loadRunnerConfig({ ...BASE, RETRY_WAITS_MS: value })
+      expect(load).toThrow(ConfigurationError)
+      expect(load).toThrow(
+        'Invalid configuration: RETRY_WAITS_MS must be a comma-separated list of positive integers',
+      )
+    },
+  )
 
   it('ignores a RUN_SLOTS still set (AC4)', () => {
     const loaded = loadRunnerConfig({ ...BASE, RUN_SLOTS: 'abc' })
