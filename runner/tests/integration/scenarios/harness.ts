@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import { afterAll, beforeAll, beforeEach, expect, inject, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, expect, inject, it, onTestFinished } from 'vitest'
 import { type FastifyInstance } from 'fastify'
 import { sql, type Kysely } from 'kysely'
 import { buildApp } from '../../../../server/src/app.js'
@@ -12,7 +12,8 @@ import { Daemon } from '../../../src/daemon.js'
 import { type KeepAwake } from '../../../src/keep-awake.js'
 import { loadRunnerConfig } from '../../../src/config.js'
 import { pushToMain, targetRepository, useTestGitIdentity } from '../target-repo.js'
-import { endTree, nodeHost, STOP_REQUEST } from '@board/platform'
+import { STOP_REQUEST } from '@board/platform'
+import { endSpawned, hasExited } from '../spawned.js'
 import { fakeClaude, fakeGh } from '../../fake/programs.js'
 import { fakeGithub, type FakeGithub } from '../../fake/fake-github.js'
 import { TEST_MACHINE_ID } from '../../../../server/tests/integration/fixtures.js'
@@ -388,7 +389,11 @@ export function fleet(script: object, env: Record<string, string> = {}) {
         windowsHide: true,
       })
       children.push(child)
+      const exited = () => hasExited(child)
+      // A test that fails or times out first leaves no daemon behind.
+      onTestFinished(() => endSpawned(child.pid!, { exited }))
       return {
+        pid: child.pid!,
         // A stop goes to the wrapper alone, as `./run stop` sends it, and the daemon stops its own
         // children. The same signal to the whole group also kills the fake agent under the daemon,
         // and a loaded machine shows the daemon seeing that death before the stop.
@@ -398,7 +403,7 @@ export function fleet(script: object, env: Record<string, string> = {}) {
             ? writeFileSync(join(vars.BOARD_HOME!, STOP_REQUEST), '')
             : process.kill(child.pid!, 'SIGTERM'),
         /** Ends the runner at once, as a crash does. */
-        crash: () => killDaemon(child),
+        crash: () => endSpawned(child.pid!, { exited }),
         // Off Windows the whole group, not its first process: the wrapper can exit on SIGTERM
         // before the daemon under it has blocked or failed its run, which a loaded machine shows.
         // On Windows the wrapper waits for its daemon, so its own exit is the end.
@@ -429,24 +434,10 @@ export function fleet(script: object, env: Record<string, string> = {}) {
         )
         // An interrupt line is logged as `{ interrupted }`, with no `agent`: it is no call.
         .filter((c) => 'agent' in c),
-    stopAll: () => Promise.all(children.map(killDaemon)),
-  }
-}
-
-/**
- * Ends a daemon's process and all it started, with no grace: SIGKILL to its group off Windows,
- * its tree on Windows. One already gone is left alone.
- */
-async function killDaemon(child: ChildProcess): Promise<void> {
-  if (child.exitCode !== null || child.signalCode !== null) return
-  if (WINDOWS) {
-    await endTree(child.pid!, { platform: process.platform, host: nodeHost, graceMs: 0 })
-    return
-  }
-  try {
-    process.kill(-child.pid!, 'SIGKILL')
-  } catch {
-    // Already gone.
+    stopAll: () =>
+      Promise.all(children.map((c) => endSpawned(c.pid!, { exited: () => hasExited(c) }))).then(
+        () => undefined,
+      ),
   }
 }
 
