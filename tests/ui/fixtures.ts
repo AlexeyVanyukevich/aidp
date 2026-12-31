@@ -170,6 +170,7 @@ async function startStack(cleanup: Cleanup): Promise<void> {
   // Each of these journeys saves a token, so each has a project no other journey reads.
   const tokenPath = targetRepository(root, 'tokens')
   const attachPath = targetRepository(root, 'attach')
+  const mutePath = targetRepository(root, 'mute')
   const githubURL = await cleanup.github()
 
   const env = {
@@ -215,6 +216,8 @@ async function startStack(cleanup: Cleanup): Promise<void> {
     GIT_CLONE_BASE: gitCloneBase,
     CLAIM_WAIT_MS: '1000',
     HEARTBEAT_MS: '1000',
+    // A fake claude that exits without a result blocks its run at once, not after 21 minutes.
+    RETRY_WAITS_MS: '200,200,200',
     FAKE_CLAUDE_SCRIPT: scriptPath,
   })
 
@@ -228,6 +231,7 @@ async function startStack(cleanup: Cleanup): Promise<void> {
     draftPath,
     tokenPath,
     attachPath,
+    mutePath,
     databaseUrl,
     githubURL,
     keptHome: serverHome,
