@@ -66,6 +66,8 @@ test('the heading and Board link show while the list loads, and an unknown key i
   await page.goto(appUrl(`/p/${key}/settings`))
   await expect(page.getByRole('heading', { level: 1, name: `${key} settings` })).toBeVisible()
   await expect(page.getByRole('link', { name: `Board of ${key}` })).toBeVisible()
+  // The page's other sections load too: once they have, only the held list is still loading.
+  await expect(page.locator('.zl-loading')).toHaveCount(1)
   await expect(page.locator('.zl-loading')).toBeVisible()
   release()
   await expect(page.getByRole('list', { name: `Test commands of ${key}` })).toBeVisible()
