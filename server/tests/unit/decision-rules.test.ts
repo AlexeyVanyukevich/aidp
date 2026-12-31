@@ -188,6 +188,19 @@ describe('stands', () => {
       expected: false,
     },
     {
+      name: 'Mark done on a Ready card whose queued run continues a pull request',
+      decision: 'mark_done',
+      subject: { task_state: 'ready', spec_version: 1, delivery_run_id: 'a' },
+      facts: {
+        ...base,
+        taskState: 'ready',
+        continuingPr: true,
+        approvedSpecVersion: 1,
+        latestDeliveryRunId: 'a',
+      },
+      expected: false,
+    },
+    {
       name: 'a review of the same latest delivery run',
       decision: 'pull_request',
       subject: { pr_run_id: 'a' },

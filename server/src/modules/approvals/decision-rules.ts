@@ -60,6 +60,8 @@ export interface DecisionFacts {
   openProposals: readonly string[]
   /** Whether the task's latest delivery run has a pull request. */
   hasPullRequest: boolean
+  /** A Ready card whose queued run continues a pull request: Mark done is refused there. */
+  continuingPr?: boolean
   /** The ids of the project's mockups a helper may advise on: open or kept, latest round succeeded. */
   offeredMockups?: readonly string[]
   /** The newest succeeded kits run with suggestions, which a helper may advise on; else null. */
@@ -83,7 +85,10 @@ export function offered(decision: Decision, facts: DecisionFacts): boolean {
     case 'stopped_run':
       return stopped(facts)
     case 'mark_done':
-      return ['backlog', 'spec_review', 'ready', 'review', 'failed'].includes(facts.taskState)
+      return (
+        ['backlog', 'spec_review', 'review', 'failed'].includes(facts.taskState) ||
+        (facts.taskState === 'ready' && facts.continuingPr !== true)
+      )
     case 'proposal':
       return facts.openProposals.length > 0
     case 'pull_request':

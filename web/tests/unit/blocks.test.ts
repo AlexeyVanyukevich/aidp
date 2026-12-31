@@ -84,6 +84,9 @@ describe('actionsFor on a Ready card', () => {
   it.each([true, false])('decisionsFor offers mark_done on Ready (%s)', () => {
     expect(decisionsFor('ready', null, 0, false)).toContain('mark_done')
   })
+  it('decisionsFor offers no mark_done on a Ready card whose queued run continues a pull request', () => {
+    expect(decisionsFor('ready', null, 0, false, true)).not.toContain('mark_done')
+  })
 })
 
 // AC4: a Failed card always offers planning again, and keeping only when there is a plan.

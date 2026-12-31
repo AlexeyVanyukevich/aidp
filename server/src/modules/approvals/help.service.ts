@@ -257,6 +257,19 @@ export async function readSubjectFacts(db: Db, taskId: string): Promise<SubjectF
     .orderBy('created_at', 'desc')
     .limit(1)
     .executeTakeFirst()
+  const queuedContinuing =
+    task.state === 'ready'
+      ? await db
+          .selectFrom('runs')
+          .select('id')
+          .where('task_id', '=', taskId)
+          .where('kind', '=', 'delivery')
+          .where('status', '=', 'queued')
+          .where('branch', 'is not', null)
+          .where('pr_number', 'is not', null)
+          .limit(1)
+          .executeTakeFirst()
+      : undefined
   const specs = await db
     .selectFrom('specs')
     .select(['version', 'status'])
@@ -304,6 +317,7 @@ export async function readSubjectFacts(db: Db, taskId: string): Promise<SubjectF
       }),
     openProposals,
     hasPullRequest: delivery?.pr_number !== null && delivery?.pr_number !== undefined,
+    continuingPr: queuedContinuing !== undefined,
     latestSpecVersion: latest,
     approvedSpecVersion: approved,
     latestRunId: run?.id ?? null,
