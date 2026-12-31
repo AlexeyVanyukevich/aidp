@@ -118,7 +118,13 @@ export function CardDrawer() {
   const offeredDecisions =
     task.data === undefined
       ? []
-      : decisionsFor(task.data.state, task.data.block, openProposals, task.data.has_pull_request)
+      : decisionsFor(
+          task.data.state,
+          task.data.block,
+          openProposals,
+          task.data.has_pull_request,
+          task.data.continuing_pr,
+        )
   // A proposal that arrives while the card is open is announced once; the first load is not.
   const seenProposals = useRef<Set<string> | undefined>(undefined)
   useEffect(() => {
@@ -523,7 +529,13 @@ export function CardDrawer() {
             t.awaiting_start,
             t.continuing_pr,
           )
-          const decisions = decisionsFor(t.state, t.block, openProposals, t.has_pull_request)
+          const decisions = decisionsFor(
+            t.state,
+            t.block,
+            openProposals,
+            t.has_pull_request,
+            t.continuing_pr,
+          )
           const check = decisionMode(
             'check',
             'Check what is unfinished',

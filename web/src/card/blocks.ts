@@ -236,12 +236,17 @@ export function decisionsFor(
   block: Block | null,
   openProposals: number,
   hasPullRequest: boolean,
+  /** A Ready card whose queued run continues a pull request: Mark done is refused there. */
+  continuingPr = false,
 ): CardDecision[] {
   const found: CardDecision[] = []
   if (state === 'spec_review') found.push('spec_review')
   if (state === 'failed' || (state === 'blocked' && block?.cause !== 'approval_expired'))
     found.push('stopped_run')
-  if (['backlog', 'spec_review', 'ready', 'review', 'failed'].includes(state))
+  if (
+    ['backlog', 'spec_review', 'review', 'failed'].includes(state) ||
+    (state === 'ready' && !continuingPr)
+  )
     found.push('mark_done')
   if (openProposals > 0) found.push('proposal')
   if (state === 'review' && hasPullRequest) found.push('pull_request')
