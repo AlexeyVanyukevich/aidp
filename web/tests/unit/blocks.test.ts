@@ -4,6 +4,7 @@ import { keptPlanLine } from '../../src/card/timeline'
 import {
   actionsFor,
   allowFilesOffered,
+  blockParts,
   blockText,
   decisionsFor,
   initialTab,
@@ -337,18 +338,20 @@ describe('blockText for a refused block', () => {
     {
       name: 'an API error with a status',
       block: refused({ refusal: 'api_error', api_status: 529 }),
-      has: ['529', 'three retries failed'],
+      has: ['529', 'and its retries failed.'],
+      hasNot: ['three'],
     },
     {
       name: 'an API error with no status',
       block: refused({ refusal: 'api_error' }),
-      has: ['three retries failed'],
-      hasNot: ['null'],
+      has: ['and its retries failed.'],
+      hasNot: ['null', 'three'],
     },
     {
       name: 'a process with no result, at the tests',
       block: refused({ refusal: 'no_result', stage: 'tests' }),
-      has: ['ended without a result', 'during the tests', 'three retries failed'],
+      has: ['ended without a result', 'during the tests', 'and its retries failed.'],
+      hasNot: ['three'],
     },
   ]
   it.each(ROWS)('AC9: $name', ({ block, has, hasNot = [] }) => {
@@ -356,6 +359,47 @@ describe('blockText for a refused block', () => {
     for (const part of has) expect(text).toContain(part)
     for (const part of hasNot) expect(text).not.toContain(part)
     expect(text.endsWith('Claude said this')).toBe(true)
+  })
+
+  const NO_RESULT = refused({ refusal: 'no_result', stage: 'plan' })
+  const NO_RESULT_SENTENCE =
+    'The Claude Code process ended without a result during Plan, and its retries failed.'
+
+  it.each<[string, Block, string]>([
+    [
+      'an API error with a status',
+      refused({ refusal: 'api_error', api_status: 529 }),
+      'The Claude API returned an error (status 529) during Build, and its retries failed.',
+    ],
+    [
+      'an API error with no status',
+      refused({ refusal: 'api_error' }),
+      'The Claude API returned an error during Build, and its retries failed.',
+    ],
+    ['a process with no result', NO_RESULT, NO_RESULT_SENTENCE],
+  ])('words %s exactly, with no retry count', (_name, block, sentence) => {
+    expect(blockText(block)).toBe(`${sentence} Claude Code said: Claude said this`)
+  })
+
+  it('announces a card blocked by a process with no result with that sentence', () => {
+    expect(
+      stateAnnouncement({
+        key: 'PAY-1',
+        from: 'running',
+        to: 'blocked',
+        latestVersion: null,
+        draftFailure: null,
+        block: NO_RESULT,
+      }),
+    ).toBe(`PAY-1 is now in Blocked. ${NO_RESULT_SENTENCE} Claude Code said: Claude said this`)
+  })
+
+  it('keeps a long message whole, apart from the sentence', () => {
+    const message = 'x'.repeat(8000)
+    expect(blockParts({ ...NO_RESULT, message })).toEqual({
+      paragraph: NO_RESULT_SENTENCE,
+      message: `Claude Code said: ${message}`,
+    })
   })
 
   it('AC14: a machine sign-in keeps its text exactly', () => {
