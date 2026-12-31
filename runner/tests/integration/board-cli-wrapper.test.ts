@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import {
   copyFileSync,
   existsSync,
@@ -10,8 +10,9 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { describe, expect, it, onTestFinished } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { CLI_PATH } from '../../src/self.js'
+import { spawnEnding } from './spawned.js'
 
 /** How a stand-in root's `tsx` behaves: a loader that does nothing, one that throws, or none. */
 type Loader = 'quiet' | 'throws' | 'missing'
@@ -219,8 +220,7 @@ describe('board-cli.mjs running the daemon', () => {
     async (row) => {
       const { wrapper, count, env } = scripted(row.statuses, row.body)
       const during = row.statuses.length > 1
-      const child = spawn(process.execPath, [wrapper, 'daemon'], {
-        detached: true,
+      const child = spawnEnding(process.execPath, [wrapper, 'daemon'], {
         stdio: 'ignore',
         env: env({ BOARD_CLI_RETRY_SECONDS: during ? '30' : '0' }),
       })
@@ -250,7 +250,10 @@ while (!existsSync(${JSON.stringify(join(root, 'home', 'runner.stop'))})) await 
   it('AC10: a stop request ends the loop, starts nothing more, and is removed', async () => {
     // 75 would start the daemon again: the request stands, so it does not.
     const { wrapper, root, count, env, request } = scripted([75], awaitsRequest)
-    const child = spawn(process.execPath, [wrapper, 'daemon'], { stdio: 'ignore', env: env(FAST) })
+    const child = spawnEnding(process.execPath, [wrapper, 'daemon'], {
+      stdio: 'ignore',
+      env: env(FAST),
+    })
     const ended = new Promise<number | null>((done) => child.on('close', (code) => done(code)))
     await started(count)
     writeFileSync(request, '')
@@ -264,7 +267,7 @@ while (!existsSync(${JSON.stringify(join(root, 'home', 'runner.stop'))})) await 
     'AC11: %s sent to the wrapper alone writes the request and signals no daemon',
     async (signal) => {
       const { wrapper, root, count, env, request } = scripted([0], awaitsRequest)
-      const child = spawn(process.execPath, [wrapper, 'daemon'], {
+      const child = spawnEnding(process.execPath, [wrapper, 'daemon'], {
         stdio: 'ignore',
         env: env(FAST),
       })
@@ -310,9 +313,11 @@ process.exit(75)
       BOARD_URL: 'https://board.example.com',
       BOARD_HOME: '',
     }
-    const child = spawn(process.execPath, [holder.wrapper, 'daemon'], { stdio: 'ignore', env })
-    // A wrapper that watches the wrong home starts the stand-in again and again: end it.
-    onTestFinished(() => void child.kill('SIGKILL'))
+    // A wrapper that watches the wrong home starts the stand-in again and again: it is ended.
+    const child = spawnEnding(process.execPath, [holder.wrapper, 'daemon'], {
+      stdio: 'ignore',
+      env,
+    })
     const ended = new Promise<number | null>((done) => child.on('close', (code) => done(code)))
     await started(holder.count)
     // The old request was removed, or the stand-in would have gone and the loop ended with it.
