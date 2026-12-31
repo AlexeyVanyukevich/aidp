@@ -669,11 +669,19 @@ const DB_HOST_PORT = 5435
 const COMPOSE_DB_URL = `postgres://postgres:postgres@localhost:${DB_HOST_PORT}/board`
 const JOURNEYS = 'The browser journeys against the whole product'
 
+/**
+ * The project's Claude Code plugins, installed for this directory unless the runner of a run says
+ * not to with exactly `1`: its worktree goes, and the registry would keep the entry.
+ */
+function needPlugins(m: Machine): void {
+  if (m.env.CHARTER_SKIP_PLUGINS !== '1') m.core.needPlugins()
+}
+
 /** What most scenarios check first. */
 function prepare(m: Machine): void {
   m.core.needNode()
   m.core.needDeps()
-  m.core.needPlugins()
+  needPlugins(m)
   m.core.needHooks()
 }
 
@@ -1005,7 +1013,7 @@ function prepareJourneys(m: Machine): void {
   m.core.needDeps()
   needDatabase(m)
   needChromium(m)
-  m.core.needPlugins()
+  needPlugins(m)
   m.core.needHooks()
 }
 
