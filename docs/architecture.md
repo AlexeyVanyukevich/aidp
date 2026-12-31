@@ -1301,7 +1301,9 @@ the runner's. Claude Code gets the phase's board variables, its two Claude setti
 from the board before each process; on a hosted board the registered runner's own
 `BOARD_CLAUDE_TOKEN`, never sent to the board) and the names in `container_env` with the runner's
 values. A setup or test command gets those names, a temporary `BOARD_HOME` and, for a test
-command, `BOARD_TESTS_PASSED_AT`, and never a token. The values go to the launcher in the
+command, `BOARD_TESTS_PASSED_AT`, and never a token. A session and a setup or test command also
+get `CHARTER_SKIP_PLUGINS=1`, which replaces the runner's value when `container_env` lists that
+name. The values go to the launcher in the
 container (`runner/src/container/launch.ts`) on stdin, so none is in a `docker` command line. A
 local board ignores `BOARD_CLAUDE_TOKEN`: the runner daemon prints one line saying so, and takes
 the variable out of its own environment, so it reaches no process the runner starts on its own
@@ -1830,7 +1832,11 @@ that Chromium starts (it launches and closes `chromium` from `@playwright/test`)
 the scenario exits non-zero naming `npx playwright install chromium`, before any step, so `Types`
 is never printed. `./run test:ui` makes the same checks in the same order as `check:all`:
 `needNode`, `needDeps`, Docker unless `TEST_DATABASE_URL` is set, then Chromium, before the plugins
-and hooks checks and before the journeys' step line. When Chromium does not start, it exits
+and hooks checks and before the journeys' step line. The plugins check is `needPlugins`, which
+installs the Claude Code plugins the project enables for the current directory: `check:all`,
+`test:ui` and every other scenario that prepares skip it when `CHARTER_SKIP_PLUGINS` is exactly
+`1`, as the runner sets it for a run, and make every other check; unset or any other value leaves
+it made. When Chromium does not start, it exits
 non-zero naming `npx playwright install chromium`, and Playwright does not run. Every step of `./run test`, `./run check` and `./run check:all` runs whatever the
 earlier ones returned: the five type checks, Lint, Formatting, the five suites and, in
 `check:all`, the journeys, so one round shows every layer that failed. `check` needs Docker
@@ -2110,7 +2116,13 @@ no repository's config is written. Every `claude` process also gets
 `CLAUDE_CODE_USE_POWERSHELL_TOOL=0`, which turns off the `PowerShell` tool Claude Code offers on
 Windows. A `verify` or `help` process also gets `FORCE_PROMPT_CACHING_5M=1`, set after the inherited environment so it overrides it: those sessions rarely pause past five minutes, so they write the cheaper five-minute cache entries; no other phase gets it and keeps the one-hour entries. A session keeps only the nine run variables the runner sets for it: `BOARD_URL`,
 `BOARD_RUN_TOKEN`, `BOARD_RUN_ID`, `BOARD_PHASE_ID`, `BOARD_PHASE`, `BOARD_AGENT`,
-`BOARD_RUN_DIR`, `BOARD_WORKTREE` and `BOARD_RUNNER_CODE` (the runner's code fingerprint, below). The test command alone may also get `BOARD_TESTS_PASSED_AT`, the commit it last passed on in this run (see the test command's result), which `runTestCommand` takes as an extra option; the setup command never does. The setup command and the test command each get their own
+`BOARD_RUN_DIR`, `BOARD_WORKTREE` and `BOARD_RUNNER_CODE` (the runner's code fingerprint, below).
+The setup command, the test command and every `claude` session, of every phase, are also given
+`CHARTER_SKIP_PLUGINS=1`, on the runner's machine and in a run's container, over any inherited
+value: a run's worktree is deleted, and a Claude Code plugin installed for it would stay
+registered. `./run` then installs none ("`check:all` and the browser journeys", above). The
+runner's own `git` and `gh` are not given it. charter does not read the variable yet, so another
+project's plugin step still installs (CHR-36). The test command alone may also get `BOARD_TESTS_PASSED_AT`, the commit it last passed on in this run (see the test command's result), which `runTestCommand` takes as an extra option; the setup command never does. The setup command and the test command each get their own
 temporary `BOARD_HOME`, a fresh `aidp-command-*` directory under the OS temporary directory,
 deleted before `runTestCommand` resolves (after exit, non-zero exit and timeout alike; a failed
 removal is ignored). When that directory cannot be made, the command does not run: the result has
