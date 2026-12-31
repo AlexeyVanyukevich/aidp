@@ -21,6 +21,8 @@ export interface RunnerConfig {
   /** Worktrees and run directories live here, outside every repository. */
   home: string
   claimWaitMs: number
+  /** The wait before each in-place retry of a refused process; its length is the number of retries. */
+  retryWaitsMs: readonly number[]
   heartbeatMs: number
   /** How long a paused process has to end its turn before the runner ends it. */
   pauseGraceMs: number
@@ -61,6 +63,18 @@ function positiveInt(env: NodeJS.ProcessEnv, key: string, fallback: number): num
   return value
 }
 
+function positiveInts(env: NodeJS.ProcessEnv, key: string, fallback: number[]): number[] {
+  const raw = env[key]?.trim()
+  if (raw === undefined || raw === '') return fallback
+  // An empty entry reads as 0, which is refused with the rest.
+  const values = raw.split(',').map((entry) => Number(entry.trim()))
+  if (!values.every((value) => Number.isInteger(value) && value > 0))
+    throw new ConfigurationError(
+      `Invalid configuration: ${key} must be a comma-separated list of positive integers`,
+    )
+  return values
+}
+
 /** Plain http would carry the runner's key in the clear to any board but this machine's. */
 function boardUrl(env: NodeJS.ProcessEnv): string {
   const url = (env.BOARD_URL?.trim() || 'http://127.0.0.1:4100').replace(/\/+$/, '')
@@ -87,6 +101,7 @@ export function loadRunnerConfig(env: NodeJS.ProcessEnv): RunnerConfig {
     ...(env.GITHUB_API_URL?.trim() ? { githubApiUrl: env.GITHUB_API_URL.trim() } : {}),
     home: runnerHome(env, homedir()),
     claimWaitMs: positiveInt(env, 'CLAIM_WAIT_MS', 30_000),
+    retryWaitsMs: positiveInts(env, 'RETRY_WAITS_MS', [60_000, 300_000, 900_000]),
     heartbeatMs: positiveInt(env, 'HEARTBEAT_MS', 30_000),
     pauseGraceMs: positiveInt(env, 'PAUSE_GRACE_MS', 60_000),
     stopGraceMs: positiveInt(env, 'STOP_GRACE_MS', 10_000),

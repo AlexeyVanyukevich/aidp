@@ -187,6 +187,7 @@ function setUp(options: Options = {}) {
     ghBin: 'gh',
     home: tmpdir(),
     claimWaitMs: 1,
+    retryWaitsMs: [60_000, 300_000, 900_000],
     heartbeatMs: 1000,
     pauseGraceMs: 500,
     stopGraceMs: 3000,
