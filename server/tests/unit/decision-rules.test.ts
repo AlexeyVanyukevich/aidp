@@ -257,6 +257,15 @@ describe('stands for a proposal', () => {
   })
 })
 
+describe('offered mark_done on a Ready card', () => {
+  it.each([
+    [false, true],
+    [true, false],
+  ])('with a continuing pull request %s is %s', (continuingPr, expected) => {
+    expect(offered('mark_done', { ...base, taskState: 'ready', continuingPr })).toBe(expected)
+  })
+})
+
 describe('DECISION_MODES.question', () => {
   it('offers suggest, explain, the whole-batch suggestion and review plan', () => {
     expect([...DECISION_MODES.question]).toEqual([
