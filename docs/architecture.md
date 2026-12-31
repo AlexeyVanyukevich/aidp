@@ -3542,9 +3542,11 @@ followed it, since one that has was recovered from. In Plan, Build, Verify and S
 `error` with cause `refused`, the stage, `refusal`, `message`, `api_status`, `window` and
 `resets_at`; the server stores that as `runs.block` (the message cut to its last 8,000 characters)
 and Resume continues the same session through the usual path. `api_error` and `no_result` are first
-retried in place, three times, after 1, 5 and 15 minutes (each retry is a runner `tool_call` named
-`refusal_retry`, and a cancel or a daemon stop during a wait ends or blocks the run as between
-steps), and block when the third retry is refused too. A retry continues the session as Resume does:
+retried in place, after the waits `RETRY_WAITS_MS` lists (comma-separated milliseconds; by default
+1, 5 and 15 minutes), the list's length being the number of retries (each retry is a runner
+`tool_call` named `refusal_retry`, and a cancel or a daemon stop during a wait ends or blocks the
+run as between steps), and block when the last retry is refused too. A retry continues the session
+as Resume does:
 a session found gone fails the run when its phase held messages, and starts the phase again
 otherwise. A title or rephrase run is never blocked: it fails at once, its reason naming the kind,
 the message and any reset time.
