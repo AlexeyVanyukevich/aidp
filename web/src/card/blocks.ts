@@ -36,7 +36,7 @@ const WINDOWS = { five_hour: 'five-hour', seven_day: 'seven-day' } as const
 /** The words for a block the runner raised because something outside the run refused it. */
 function refusedParagraph(block: Block, format: TimeFormat): string {
   const where = block.stage === null ? 'mid-run' : DURING[block.stage]
-  const retried = 'three retries failed'
+  const retried = 'its retries failed'
   let text = ''
   switch (block.refusal) {
     case 'usage_limit': {
